@@ -6,7 +6,7 @@
 - The iQOO Neo 10R is not connected, so device gates run on an x86_64 emulator and are **provisional**.
 
 ## Working agreement (user, 2026-12-16)
-- Orchestrator + reviewer: Claude. Worker: `codex exec -m gpt-6-luna`, medium effort. Fallback worker: `omp --model deepseek-v4.1-flash --thinking high`.
+- Orchestrator + reviewer: Claude. Workers run through **Orca** (`orca orchestration worker-start --worktree current --agent codex --model gpt-6-luna --effort medium`), never headless `codex exec`. Fallback: `--agent omp` with deepseek-v4.1-flash, high effort.
 - One ticket at a time; never run a worker's tests and the emulator in parallel (old machine).
 - Workers edit only. The orchestrator re-runs the checks, reviews, commits and merges into `develop`.
 - Learning tickets are implemented by the worker, with a short Rust explanation in the PR.
@@ -28,3 +28,4 @@ Lowest-numbered open issue whose `Depends on` tickets are closed. Order: T02, T0
 - 2026-12-16 — User decision: on failed insertion the transcript is copied to the clipboard **automatically** (previously only on an explicit Copy tap). Updated `PRODUCT.md`, `MVP-PLAN.md` invariant 3, decision 0004. Trade-off accepted: it replaces the current clipboard content and keyboards may keep it in history.
 - 2026-12-16 — T03 (#4): dependency licenses checked at crates.io / Maven Central / npm. `uniffi` 0.33.0 is MPL-2.0; `jna` 5.19.1 is LGPL-2.1-or-later **or** Apache-2.0 (we take Apache-2.0); `typescript` 7.0.2 is Apache-2.0, not MIT as listed. All GPL-3.0-compatible.
 - 2026-12-16 — T00 (#1) laptop half done: NDK r28c, SDK 35/36, `aarch64-linux-android` target. Phone half waits for the device.
+- 2026-12-16 — T02 (#3): Cargo workspace, pinned toolchain 1.100.1, `wispr-core` with `join` stub + `VERSION`. 1 test green.
