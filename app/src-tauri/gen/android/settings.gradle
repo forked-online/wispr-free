@@ -1,0 +1,5 @@
+include ':app', ':dictation'
+
+project(':dictation').projectDir = file('../../../../android/dictation')
+
+apply from: 'tauri.settings.gradle'

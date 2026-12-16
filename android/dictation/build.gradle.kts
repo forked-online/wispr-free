@@ -3,7 +3,7 @@ plugins {
     id("org.jetbrains.kotlin.android")
 }
 
-val repoRoot: File = rootProject.projectDir.parentFile
+val repoRoot: File = project.projectDir.parentFile.parentFile
 val hostTarget = layout.buildDirectory.dir("rustHost")
 val hostLibrary = hostTarget.map { it.file("debug/libwispr_android.so") }
 val generatedBindings = layout.buildDirectory.dir("generated/uniffi")
@@ -21,8 +21,8 @@ android {
         minSdk = 33
         consumerProguardFiles("consumer-rules.pro")
     }
-    sourceSets["main"].java.srcDir(generatedBindings)
-    sourceSets["main"].jniLibs.srcDir(rustJniLibs)
+    sourceSets["main"].java.srcDir(generatedBindings.get().asFile)
+    sourceSets["main"].jniLibs.srcDir(rustJniLibs.get().asFile)
     compileOptions {
         sourceCompatibility = JavaVersion.VERSION_21
         targetCompatibility = JavaVersion.VERSION_21
@@ -67,7 +67,7 @@ val generateBindings by tasks.registering(Exec::class) {
         "--config", "android/uniffi.toml", "--out-dir", generatedBindings.get().asFile,
     )
     inputs.file(hostLibrary)
-    inputs.file(rootProject.file("uniffi.toml"))
+    inputs.file(repoRoot.resolve("android/uniffi.toml"))
     outputs.dir(generatedBindings)
 }
 

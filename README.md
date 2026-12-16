@@ -6,7 +6,7 @@ Wispr Free is a planned on-device dictation app. Focus a supported text field, t
 
 ## Status
 
-This repository contains a landing page and product spec. There is no Android build or installable APK yet. The first release will be a sideloaded APK for testers; a Google Play launch comes later, subject to policy review.
+An unsigned arm64 development APK can be built locally; there is no signed release yet. The first release will be a sideloaded APK for testers; a Google Play launch comes later, subject to policy review.
 
 ## Preview
 
