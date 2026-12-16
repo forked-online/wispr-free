@@ -174,8 +174,15 @@ impl ModelManifest {
         if json.len() > MAX_MANIFEST_BYTES {
             return Err(invalid("manifest", "exceeds 1 MiB"));
         }
-        let raw: RawManifest =
-            serde_json::from_str(json).map_err(|e| CoreError::InvalidManifest(e.to_string()))?;
+        let raw: RawManifest = serde_json::from_str(json).map_err(|e| {
+            let message = e.to_string();
+            // RawEngine is the only enum parsed here, so an unknown variant is always its tag.
+            if message.starts_with("unknown variant") {
+                invalid("engine.type", &message)
+            } else {
+                CoreError::InvalidManifest(message)
+            }
+        })?;
         Self::try_from(raw)
     }
     pub fn version(&self) -> u32 {
