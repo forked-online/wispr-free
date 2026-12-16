@@ -10,6 +10,10 @@ pub enum CoreError {
     ChecksumMismatch,
     #[error("download exceeds {limit} bytes")]
     TooLarge { limit: u64 },
+    #[error("download was cancelled")]
+    Cancelled,
+    #[error("download truncated: expected {expected} bytes, received {actual}")]
+    Truncated { expected: u64, actual: u64 },
 }
 
 pub type Result<T> = std::result::Result<T, CoreError>;
