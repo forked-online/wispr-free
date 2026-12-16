@@ -1,5 +1,6 @@
 package online.forked.wisprfree.dictation.capture
 
+import android.annotation.SuppressLint
 import android.media.AudioFormat
 import android.media.AudioRecord
 import android.media.MediaRecorder
@@ -17,6 +18,8 @@ interface PcmSource {
     fun release()
 }
 
+// Without the permission AudioRecord stays uninitialized, which the init block reports.
+@SuppressLint("MissingPermission")
 class AndroidPcmSource : PcmSource {
     private val recorder: AudioRecord
 

@@ -7,4 +7,17 @@
     <string name="insert_problem_field_gone">The text box is gone. Your text is copied; paste it where you want it.</string>
     <string name="insert_problem_field_unusable">This text box didn’t accept the text. Your text is copied; paste it where you want it.</string>
     <string name="insert_problem_unconfirmed">Couldn’t confirm that your text was added. Check the text box first; a copy is on your clipboard.</string>
+    <string name="overlay_start">Wispr Free: start dictation</string>
+    <string name="overlay_inserted">Text inserted</string>
+    <string name="overlay_cancel">Cancel recording</string>
+    <string name="overlay_confirm">Insert text</string>
+    <string name="overlay_busy">Transcribing on your phone…</string>
+    <string name="overlay_copy_again">Copy again</string>
+    <string name="overlay_close">Close</string>
+    <string name="notice_needs_microphone">Allow the microphone in Wispr Free first.</string>
+    <string name="notice_needs_model">Choose a speech model in Wispr Free first.</string>
+    <string name="notice_microphone_unavailable">The microphone isn’t available. Another app may be using it.</string>
+    <string name="notice_nothing_heard">No speech heard. Try again.</string>
+    <string name="notice_transcription_failed">Couldn’t turn that into text. Try again.</string>
+    <string name="notice_copy_failed">Couldn’t copy the text. Tap “Copy again”.</string>
 </resources>
