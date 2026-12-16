@@ -73,6 +73,8 @@ jobs:
         run: pnpm tsc --noEmit
       - name: Run tests
         run: pnpm test
+      - name: Run license script tests
+        run: node --test ../scripts/licenses.test.mjs
 
   android:
     name: Android
@@ -118,7 +120,9 @@ jobs:
         run: pnpm tauri android build --apk --target aarch64
       - name: Check APK ABI and 16 KB alignment
         run: scripts/check-apk.sh app/src-tauri/gen/android/app/build/outputs/apk/universal/release/app-universal-release-unsigned.apk
-      # After the APK build, which generates the Tauri sources this project compiles.
+      # Both need the files the APK build generates.
+      - name: Check that NOTICE.md and the licenses screen are complete
+        run: node scripts/licenses.mjs --check
       - name: Run app unit tests
         working-directory: app/src-tauri/gen/android
         run: ./gradlew :app:testUniversalDebugUnitTest

@@ -1,0 +1,304 @@
+{
+  "sherpa-onnx": {
+    "version": "2.0.4",
+    "components": [
+      {
+        "name": "sherpa-onnx",
+        "version": "2.0.4",
+        "license": "Apache-2.0",
+        "source": "https://github.com/k2-fsa/sherpa-onnx/tree/v2.0.4",
+        "texts": [
+          "sherpa-onnx.txt"
+        ],
+        "note": "libsherpa-onnx-c-api.so"
+      },
+      {
+        "name": "onnxruntime",
+        "version": "1.28.2",
+        "license": "MIT",
+        "source": "https://github.com/microsoft/onnxruntime/tree/v1.28.2",
+        "texts": [
+          "onnxruntime.txt",
+          "onnxruntime-third-party.txt"
+        ],
+        "note": "libonnxruntime.so, built by github.com/csukuangfj/onnxruntime-libs. Its third-party notices cover every onnxruntime build, so some parts they name are not in the Android library."
+      },
+      {
+        "name": "eigen",
+        "version": "5.0.1",
+        "license": "MPL-2.0",
+        "source": "https://gitlab.com/libeigen/eigen/-/tree/5.0.1",
+        "texts": [
+          "eigen-README.txt",
+          "eigen-MPL2.txt",
+          "eigen-BSD.txt",
+          "eigen-MINPACK.txt",
+          "eigen-APACHE.txt"
+        ],
+        "note": "Part of libsherpa-onnx-c-api.so. Some files are under other licenses; their texts are included."
+      },
+      {
+        "name": "hclust-cpp",
+        "version": "2026-02-25",
+        "license": "BSD-2-Clause",
+        "source": "https://github.com/csukuangfj/hclust-cpp/tree/2026-02-25",
+        "texts": [
+          "hclust-cpp.txt"
+        ],
+        "note": "Part of libsherpa-onnx-c-api.so."
+      },
+      {
+        "name": "kaldi-decoder",
+        "version": "0.6.5",
+        "license": "Apache-2.0",
+        "source": "https://github.com/k2-fsa/kaldi-decoder/tree/v0.6.5",
+        "texts": [
+          "kaldi-decoder.txt"
+        ],
+        "note": "Part of libsherpa-onnx-c-api.so."
+      },
+      {
+        "name": "kaldi-hmm-gmm",
+        "version": "1.4.0",
+        "license": "Apache-2.0",
+        "source": "https://github.com/csukuangfj/kaldi-hmm-gmm/tree/v1.4.0",
+        "texts": [
+          "kaldi-hmm-gmm.txt"
+        ],
+        "note": "Part of libsherpa-onnx-c-api.so."
+      },
+      {
+        "name": "kaldi-native-fbank",
+        "version": "1.23.3",
+        "license": "Apache-2.0",
+        "source": "https://github.com/csukuangfj/kaldi-native-fbank/tree/v1.23.3",
+        "texts": [
+          "kaldi-native-fbank.txt"
+        ],
+        "note": "Part of libsherpa-onnx-c-api.so."
+      },
+      {
+        "name": "kaldi_native_io",
+        "version": "1.23.2",
+        "license": "Apache-2.0",
+        "source": "https://github.com/csukuangfj/kaldi_native_io/tree/v1.23.2",
+        "texts": [
+          "kaldi-native-io.txt"
+        ],
+        "note": "Part of libsherpa-onnx-c-api.so."
+      },
+      {
+        "name": "kaldifst",
+        "version": "1.9.2",
+        "license": "Apache-2.0",
+        "source": "https://github.com/k2-fsa/kaldifst/tree/v1.9.2",
+        "texts": [
+          "kaldifst.txt"
+        ],
+        "note": "Part of libsherpa-onnx-c-api.so."
+      },
+      {
+        "name": "kissfft",
+        "version": "febd4caeed32",
+        "license": "BSD-3-Clause",
+        "source": "https://github.com/mborgerding/kissfft/tree/febd4caeed32e33ad8b2e0bb5ea77542c40f18ec",
+        "texts": [
+          "kissfft.txt"
+        ],
+        "note": "Part of libsherpa-onnx-c-api.so."
+      },
+      {
+        "name": "nlohmann/json",
+        "version": "3.12.0",
+        "license": "MIT",
+        "source": "https://github.com/nlohmann/json/tree/v3.12.0",
+        "texts": [
+          "json.txt"
+        ],
+        "note": "Part of libsherpa-onnx-c-api.so."
+      },
+      {
+        "name": "openfst",
+        "version": "1.8.5-2026-11-21",
+        "license": "Apache-2.0",
+        "source": "https://github.com/csukuangfj/openfst/tree/v1.8.5-2026-11-21",
+        "texts": [
+          "openfst.txt",
+          "Apache-2.0.txt"
+        ],
+        "note": "Part of libsherpa-onnx-c-api.so."
+      },
+      {
+        "name": "simple-sentencepiece",
+        "version": "0.7",
+        "license": "Apache-2.0",
+        "source": "https://github.com/pkufool/simple-sentencepiece/tree/v0.7",
+        "texts": [
+          "simple-sentencepiece.txt"
+        ],
+        "note": "Part of libsherpa-onnx-c-api.so."
+      },
+      {
+        "name": "utf8proc",
+        "version": "2.12.0",
+        "license": "MIT",
+        "source": "https://github.com/JuliaStrings/utf8proc/tree/v2.12.0",
+        "texts": [
+          "utf8proc.txt"
+        ],
+        "note": "Part of libsherpa-onnx-c-api.so. Includes Unicode data; its license is in the same text."
+      },
+      {
+        "name": "LLVM libc++, libc++abi and libunwind",
+        "version": null,
+        "license": "Apache-2.0 WITH LLVM-exception",
+        "source": "https://github.com/llvm/llvm-project/blob/llvmorg-19.1.0/libcxx/LICENSE.TXT",
+        "texts": [
+          "llvm-runtimes.txt"
+        ],
+        "note": "C++ runtime from the Android NDK, linked into the native libraries. Upstream doesn't publish which NDK built them."
+      }
+    ]
+  },
+  "jna": {
+    "version": "5.19.1",
+    "components": [
+      {
+        "name": "libffi",
+        "version": null,
+        "license": "MIT",
+        "source": "https://github.com/java-native-access/jna/tree/5.19.1/native/libffi",
+        "texts": [
+          "libffi.txt"
+        ],
+        "note": "Part of libjnidispatch.so, which comes with JNA 5.19.1."
+      }
+    ]
+  },
+  "rust": {
+    "version": "1.100.1",
+    "components": [
+      {
+        "name": "Rust standard library",
+        "version": "1.100.1",
+        "license": "MIT OR Apache-2.0",
+        "source": "https://github.com/rust-lang/rust/tree/1.100.1/library",
+        "texts": [
+          "rust-std.txt",
+          "rust-std-unicode.txt"
+        ],
+        "note": "Linked into both Rust libraries. Includes Unicode data under Unicode-3.0."
+      },
+      {
+        "name": "compiler_builtins",
+        "version": "0.1.160",
+        "license": "MIT AND Apache-2.0 WITH LLVM-exception",
+        "source": "https://github.com/rust-lang/rust/tree/1.100.1/library/compiler-builtins",
+        "texts": [
+          "compiler-builtins.txt"
+        ],
+        "note": "Part of the Rust standard library."
+      },
+      {
+        "name": "addr2line",
+        "version": "0.27.1",
+        "license": "MIT OR Apache-2.0",
+        "source": "https://crates.io/crates/addr2line/0.27.1",
+        "texts": [
+          "rust-std-addr2line.txt"
+        ],
+        "note": "Part of the Rust standard library."
+      },
+      {
+        "name": "adler2",
+        "version": "2.0.1",
+        "license": "0BSD OR MIT OR Apache-2.0",
+        "source": "https://crates.io/crates/adler2/2.0.1",
+        "texts": [
+          "rust-std-adler2.txt"
+        ],
+        "note": "Part of the Rust standard library."
+      },
+      {
+        "name": "cfg-if",
+        "version": "1.0.4",
+        "license": "MIT OR Apache-2.0",
+        "source": "https://crates.io/crates/cfg-if/1.0.4",
+        "texts": [
+          "rust-std-cfg-if.txt"
+        ],
+        "note": "Part of the Rust standard library."
+      },
+      {
+        "name": "gimli",
+        "version": "0.34.0",
+        "license": "MIT OR Apache-2.0",
+        "source": "https://crates.io/crates/gimli/0.34.0",
+        "texts": [
+          "rust-std-gimli.txt"
+        ],
+        "note": "Part of the Rust standard library."
+      },
+      {
+        "name": "hashbrown",
+        "version": "0.17.1",
+        "license": "MIT OR Apache-2.0",
+        "source": "https://crates.io/crates/hashbrown/0.17.1",
+        "texts": [
+          "rust-std-hashbrown.txt"
+        ],
+        "note": "Part of the Rust standard library."
+      },
+      {
+        "name": "libc",
+        "version": "0.2.189",
+        "license": "MIT OR Apache-2.0",
+        "source": "https://crates.io/crates/libc/0.2.189",
+        "texts": [
+          "rust-std-libc.txt"
+        ],
+        "note": "Part of the Rust standard library."
+      },
+      {
+        "name": "memchr",
+        "version": "2.8.3",
+        "license": "Unlicense OR MIT",
+        "source": "https://crates.io/crates/memchr/2.8.3",
+        "texts": [
+          "rust-std-memchr.txt"
+        ],
+        "note": "Part of the Rust standard library."
+      },
+      {
+        "name": "miniz_oxide",
+        "version": "0.9.1",
+        "license": "MIT OR Zlib OR Apache-2.0",
+        "source": "https://crates.io/crates/miniz_oxide/0.9.1",
+        "texts": [
+          "rust-std-miniz_oxide.txt"
+        ],
+        "note": "Part of the Rust standard library."
+      },
+      {
+        "name": "object",
+        "version": "0.39.1",
+        "license": "MIT OR Apache-2.0",
+        "source": "https://crates.io/crates/object/0.39.1",
+        "texts": [
+          "rust-std-object.txt"
+        ],
+        "note": "Part of the Rust standard library."
+      },
+      {
+        "name": "rustc-demangle",
+        "version": "0.1.28",
+        "license": "MIT OR Apache-2.0",
+        "source": "https://crates.io/crates/rustc-demangle/0.1.28",
+        "texts": [
+          "rust-std-rustc-demangle.txt"
+        ],
+        "note": "Part of the Rust standard library."
+      }
+    ]
+  }
+}

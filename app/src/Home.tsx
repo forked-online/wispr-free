@@ -29,9 +29,10 @@ interface Props {
   download: Download;
   refresh: () => Promise<void>;
   onOpenModels: () => void;
+  onOpenLicenses: () => void;
 }
 
-export function Home({ setup, download, refresh, onOpenModels }: Props) {
+export function Home({ setup, download, refresh, onOpenModels, onOpenLicenses }: Props) {
   const { status, models } = setup;
   const action = useAction(refresh);
   const active = activeModel(models);
@@ -97,6 +98,7 @@ export function Home({ setup, download, refresh, onOpenModels }: Props) {
         <h2>How to use it</h2>
         <HowTo />
       </section>
+      <button type="button" className="btn" onClick={onOpenLicenses}>Licenses</button>
     </main>
   );
 }

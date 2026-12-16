@@ -737,6 +737,57 @@ details[open] > summary::after {
   gap: 0.8rem;
 }
 
+/* Licenses */
+.url {
+  color: var(--soft);
+  overflow-wrap: anywhere;
+}
+
+.credit, .packages {
+  display: grid;
+  gap: 0.7rem;
+}
+
+/* Otherwise the browser holds the next entry in place, and opening a text jumps to its end. */
+.licenses {
+  overflow-anchor: none;
+}
+
+.nowrap {
+  white-space: nowrap;
+}
+
+/* Some texts are very long. The name stays in view, so it can be closed from anywhere. */
+.licenses details[open] > summary {
+  position: sticky;
+  top: env(safe-area-inset-top);
+  background: var(--bg);
+}
+
+.packages summary {
+  gap: 1rem;
+  padding-block: 0.6rem;
+  line-height: 1.3;
+}
+
+.packages summary > span {
+  display: grid;
+  min-width: 0;
+  overflow-wrap: anywhere;
+}
+
+.packages .fine {
+  font-weight: 400;
+}
+
+pre {
+  min-width: 0;
+  margin: 0;
+  font: 0.75rem/1.5 ui-monospace, monospace;
+  white-space: pre-wrap;
+  overflow-wrap: anywhere;
+}
+
 @media (prefers-reduced-motion: reduce) {
   * {
     animation: none !important;
