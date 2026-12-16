@@ -118,7 +118,11 @@ jobs:
         run: pnpm tauri android build --apk --target aarch64
       - name: Check APK ABI and 16 KB alignment
         run: scripts/check-apk.sh app/src-tauri/gen/android/app/build/outputs/apk/universal/release/app-universal-release-unsigned.apk
-      - name: Prove release binding classes survived R8
+      # After the APK build, which generates the Tauri sources this project compiles.
+      - name: Run app unit tests
+        working-directory: app/src-tauri/gen/android
+        run: ./gradlew :app:testUniversalDebugUnitTest
+      - name: Prove release classes called by name survived R8
         run: |
           apk=app/src-tauri/gen/android/app/build/outputs/apk/universal/release/app-universal-release-unsigned.apk
           for class in \
@@ -126,7 +130,8 @@ jobs:
             online.forked.wisprfree.core.UniffiLib \
             online.forked.wisprfree.core.EngineInterface \
             online.forked.wisprfree.core.FieldSnapshot \
-            online.forked.wisprfree.core.Decision; do
+            online.forked.wisprfree.core.Decision \
+            online.forked.wisprfree.SystemPlugin; do
             "$ANDROID_HOME/cmdline-tools/latest/bin/apkanalyzer" dex code --class "$class" "$apk" >/dev/null
             echo "$class present under its original name"
           done

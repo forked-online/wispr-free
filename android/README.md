@@ -16,7 +16,10 @@ The Tauri Gradle project in `app/src-tauri/gen/android` is committed; do not run
 (cd android && ./gradlew :dictation:testDebugUnitTest)
 (cd app && pnpm tauri android build --apk --target aarch64)
 scripts/check-apk.sh app/src-tauri/gen/android/app/build/outputs/apk/universal/release/app-universal-release-unsigned.apk
+(cd app/src-tauri/gen/android && ./gradlew :app:testUniversalDebugUnitTest)
 ```
+
+The last command tests the app's own Kotlin (`SystemPlugin`). It needs the Tauri sources that the APK build generates, so it runs after it.
 
 The `:dictation` Gradle tasks build the Rust binding and generate the Kotlin UniFFI bindings; no generated binding source is committed. The standalone `android/` build files use the same AGP and Kotlin versions as the Tauri Android template.
 

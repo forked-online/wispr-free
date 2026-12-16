@@ -1,9 +1,10 @@
 import { beforeEach, describe, expect, it, vi } from "vitest";
 import { invoke } from "@tauri-apps/api/core";
-import { activateModel, ApiError, cancelDownload, deleteModel, downloadModel, listModels, onDownloadProgress, storageUsed, type DownloadProgress, type ModelView } from "./api";
+import { activateModel, ApiError, cancelDownload, deleteModel, downloadModel, isApiError, keepScreenOn, listModels, onDownloadProgress, openSettings, requestMicrophone, storageUsed, systemStatus, type DownloadProgress, type ModelView, type SystemStatus } from "./api";
 import modelFixture from "../fixtures/model-view.json";
 import errorFixture from "../fixtures/api-error.json";
 import progressFixture from "../fixtures/download-progress.json";
+import systemFixture from "../fixtures/system-status.json";
 
 const models = [
   {
@@ -24,6 +25,10 @@ const models = [
 ] satisfies ModelView[];
 const apiError = { kind: "checksum", message: "checksum mismatch" } satisfies ApiError;
 const progress = { id: "moonshine-tiny-en-v2", doneBytes: 30, totalBytes: 100 } satisfies DownloadProgress;
+const status = {
+  platform: "android", accessibilityEnabled: true, microphone: "notAsked", batteryUnrestricted: false,
+  vendor: "vivo", androidVersion: 36, freeBytes: 52613349376,
+} satisfies SystemStatus;
 
 vi.mock("@tauri-apps/api/core", () => ({ invoke: vi.fn() }));
 vi.mock("@tauri-apps/api/event", () => ({ listen: vi.fn() }));
@@ -71,5 +76,34 @@ describe("typed model API", () => {
     await expect(onDownloadProgress(() => undefined)).rejects.toMatchObject<ApiError>({
       kind: "internal", message: "permission denied",
     });
+  });
+});
+
+describe("typed system API", () => {
+  beforeEach(() => vi.clearAllMocks());
+
+  it("uses the Tauri command names and arguments", async () => {
+    vi.mocked(invoke).mockResolvedValue(undefined);
+    await systemStatus();
+    await requestMicrophone();
+    await openSettings("appInfo");
+    await keepScreenOn(true);
+    expect(vi.mocked(invoke).mock.calls).toEqual([
+      ["system_status", undefined],
+      ["request_microphone", undefined],
+      ["open_settings", { target: "appInfo" }],
+      ["keep_screen_on", { on: true }],
+    ]);
+  });
+
+  it("keeps the shared status fixture type checked", () => {
+    expect(systemFixture).toEqual(status);
+  });
+
+  it("keeps the unsupported error kind", async () => {
+    const error = { kind: "unsupported", message: "only on Android" };
+    expect(isApiError(error)).toBe(true);
+    vi.mocked(invoke).mockRejectedValue(error);
+    await expect(openSettings("battery")).rejects.toEqual(error);
   });
 });
