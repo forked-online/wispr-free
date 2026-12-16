@@ -9,6 +9,7 @@ pub mod install;
 pub mod manifest;
 pub mod store;
 pub mod text;
+pub mod transcribe;
 
 pub use error::{CoreError, Result};
 
