@@ -11,3 +11,5 @@ mod tests {
         assert_eq!(join("", "Hello", ""), "Hello");
     }
 }
+
+pub fn  bad( ){}
