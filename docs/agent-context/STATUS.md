@@ -1,11 +1,20 @@
 # STATUS — Wispr Free
 
 ## Current state
-- Landing page (style C, floating-overlay demo) + `PRODUCT.md` spec pushed to `origin/main` (`c864720`).
-- Research done; decisions 0001–0005 accepted; end-to-end plan in `MVP-PLAN.md`. No app code yet.
+- Planning, license and toolchain done. Autonomous build started 2026-12-16; GitHub issues track per-ticket progress.
+- All work lands on `develop` through one reviewed PR per ticket. `main` gets a single final PR that the user merges.
+- The iQOO Neo 10R is not connected, so device gates run on an x86_64 emulator and are **provisional**.
+
+## Working agreement (user, 2026-12-16)
+- Orchestrator + reviewer: Claude. Worker: `codex exec -m gpt-6-luna`, medium effort. Fallback worker: `omp --model deepseek-v4.1-flash --thinking high`.
+- One ticket at a time; never run a worker's tests and the emulator in parallel (old machine).
+- Workers edit only. The orchestrator re-runs the checks, reviews, commits and merges into `develop`.
+- Learning tickets are implemented by the worker, with a short Rust explanation in the PR.
+- Dependency list in #4 approved. Anything beyond it still needs the user.
+- Only the user can: test on the iQOO, create the release key, merge to `main`, publish a release.
 
 ## Next step
-Start the three parallel tracks from the pinned epic #52 (GitHub issues #1–#51): Track B phone tests (T00 → T10…T15 Gate 1), Track A Rust learning (T02 → T20…), Track C infra (T01, T03 dependency approval → T04, T05).
+Lowest-numbered open issue whose `Depends on` tickets are closed. Order: T02, T04, T05, emulator spikes T10-T13, then Track A (T20 onward).
 
 ## Ledger
 - 2026-11-23 — User decisions: first test device **iQOO Neo 10R**; MVP language **English only**, Indian languages as the **final ticket**; license **GPL-3.0**; name **"Wispr Free" kept** (user accepts the trademark risk of being close to "Wispr Flow"). Proposed stack (pending verification): native Kotlin, sherpa-onnx, push-to-talk non-streaming ASR, ACTION_SET_TEXT splice insertion, Copy fallback, pinned-checksum model downloads, arm64 only.
@@ -16,3 +25,6 @@ Start the three parallel tracks from the pinned epic #52 (GitHub issues #1–#51
 - 2026-11-23 — Broke the MVP into 51 tickets (`tickets/T00`–`T80`, index + dependency graph + Rust learning order in `tickets/README.md`). Ticket headers validated by script: every dependency id exists.
 - 2026-11-23 — Tickets migrated to GitHub issues #1–#51 (milestones per phase, 94 `blocked by` links, labels) under pinned epic #52 (https://github.com/forked-online/wispr-free/issues/52); `tickets/` removed from the repo. Issues are now the source of truth for ticket scope/progress.
 - 2026-11-24 — T01 (#2) done on `chore/t01-license`, PR #53 (open): GPL-3.0 `LICENSE` downloaded verbatim from gnu.org (35149 bytes, sha256 `3972dc9744f6499f0f9b2dbf76696f2ae7ad8af9b23dde66d6af86c9dfb36986`, matches a second fresh GNU mirror fetch), `NOTICE.md` stub (three sections; filled later by T65/#45 and T22/#15), README License section.
+- 2026-12-16 — User decision: on failed insertion the transcript is copied to the clipboard **automatically** (previously only on an explicit Copy tap). Updated `PRODUCT.md`, `MVP-PLAN.md` invariant 3, decision 0004. Trade-off accepted: it replaces the current clipboard content and keyboards may keep it in history.
+- 2026-12-16 — T03 (#4): dependency licenses checked at crates.io / Maven Central / npm. `uniffi` 0.33.0 is MPL-2.0; `jna` 5.19.1 is LGPL-2.1-or-later **or** Apache-2.0 (we take Apache-2.0); `typescript` 7.0.2 is Apache-2.0, not MIT as listed. All GPL-3.0-compatible.
+- 2026-12-16 — T00 (#1) laptop half done: NDK r28c, SDK 35/36, `aarch64-linux-android` target. Phone half waits for the device.

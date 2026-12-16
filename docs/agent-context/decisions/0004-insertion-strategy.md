@@ -9,7 +9,7 @@ At record start, snapshot the focused `AccessibilityNodeInfo` (identity, text, s
 1. **Revalidate:** `node.equals(snapshot)` (node id + window id; never the hidden `getSourceNodeId`), still focused, still editable, text and selection unchanged. If any check fails, use **Copy fallback**.
 2. **Primary, API 33+:** `InputMethod.getCurrentInputConnection()?.commitText(spacedTranscript, 1, null)` inserts at the cursor or replaces the selection and keeps formatting.
 3. **Secondary:** `ACTION_SET_TEXT` with the full spliced text, passed as a **plain `String`** (Compose reads it with `getString`; a non-String `CharSequence` clears the field). Then `ACTION_SET_SELECTION` to put the cursor after the insert. Treat the text as empty when `isShowingHintText()` is true.
-4. **Fallback:** a transcript sheet with a Copy button. The clipboard is written only on an explicit tap.
+4. **Fallback (amended 2026-12-16, user decision):** copy the transcript to the clipboard automatically (`ClipDescription.EXTRA_IS_SENSITIVE` set) and show a transcript sheet that says so, with a Copy button to copy again. The clipboard is never written when insertion succeeds.
 
 ## Invariants (tests enforce these)
 - Never write to a field other than the snapshotted one. Never send or submit.

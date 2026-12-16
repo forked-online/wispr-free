@@ -9,7 +9,7 @@ Resumable from this file alone. Read first: `STATUS.md`, then `decisions/0001`�
 ## Steer: invariants no ticket may break
 1. Never write into a field other than the snapshotted one; never send/submit (0004).
 2. Mic opens only on an explicit tap and closes on ✓, ×, focus loss or service teardown. Audio never touches disk.
-3. Clipboard writes only on an explicit Copy tap.
+3. Clipboard writes only when an insertion fails (automatic, with a visible notice, flagged sensitive) or on an explicit Copy tap. Never on success.
 4. No field text, transcript or audio in logs, crash reports or analytics. There is no telemetry.
 5. A failed or partial model download never disables the active model (atomic install).
 6. Every size, offset or count from a file, the network or Android is bounds-checked before use; no `as usize` on untrusted values. Model file names are validated against path traversal.
@@ -88,7 +88,7 @@ A `wispr-bench` binary (in `crates/wispr-core/examples/`) built for `aarch64-lin
 - P4.2 State machine `Hidden → Idle → Recording → Transcribing → (Inserted | Fallback) → Idle`, with × and focus loss cancelling. JVM unit tests cover every transition, plus "focus change during Transcribing → Fallback".
 - P4.3 Overlay bubble + pill (Views, not Compose): drag, position persisted, matches the landing-page design.
 - P4.4 Capture: `AudioRecord(VOICE_RECOGNITION)`, plus an FGS only if Gate 1 said so; the mic is released on every exit path.
-- P4.5 Insertion executor: applies `decide()` via `InputMethod.commitText` → `SET_TEXT`(String) + `SET_SELECTION` → fallback sheet with Copy.
+- P4.5 Insertion executor: applies `decide()` via `InputMethod.commitText` → `SET_TEXT`(String) + `SET_SELECTION` → automatic clipboard copy + fallback sheet with Copy.
 - P4.6 Testbed app `spikes/testbed/` (debug only): EditText, Compose TextField, WebView textarea/contenteditable, password field. Instrumented tests drive real insertion end to end on device.
 - **Done:** instrumented suite green on the iQOO; manual WhatsApp/Gmail/Chrome pass recorded in `research/device-iqoo-neo-10r.md`.
 
