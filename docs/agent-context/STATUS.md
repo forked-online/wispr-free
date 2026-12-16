@@ -34,3 +34,4 @@ Lowest-numbered open issue whose `Depends on` tickets are closed. Order: Track A
 - 2026-12-16 — T10–T13 (#7–#10): spike app built and run on an API 35 emulator. Mic works without a foreground service; `commitText` works mid-draft and over a selection. Results and design findings in `research/emulator-api35-spikes.md`. The user then stopped emulator work: Linux first, phone later. Issues stay open for the iQOO run.
 - 2026-12-16 — T20 (#13): `CoreError` + `Result`; clippy denies unwrap/expect/panic outside tests.
 - 2026-12-16 — T21 (#14): validated `ModelManifest` (pinned Hugging Face URLs only, safe file names, size caps). Adds an `engine` field mapping files to recognizer roles.
+- 2026-12-16 — T22 (#15): `assets/models.json` with pinned, locally hashed files for all three tiers. Model files cached in `~/.cache/wispr-free/models` for later tests.
