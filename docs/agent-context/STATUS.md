@@ -44,3 +44,4 @@ Lowest-numbered open issue whose `Depends on` tickets are closed. Order: Track A
 - 2026-12-16 — T29 (#22): `Transcriber` trait and reusable `Session`; silence never reaches the engine and punctuation-only output means no speech.
 - 2026-12-16 — T30 (#23): `SherpaTranscriber` runs all three English models on Linux (one LibriSpeech clip, exact text). Native libraries come only from `scripts/fetch-sherpa.sh`, checked by SHA-256; the engine is behind the `sherpa` feature.
 - 2026-12-16 — T35 (#25): 20 licensed benchmark clips (LibriSpeech dev-clean-2) and a word-error scorer behind the `bench` feature. Own-voice clips are still wanted (KNOWN-GAPS).
+- 2026-12-16 — T36 (#26): `wispr-bench` plus laptop baselines (`research/bench-laptop-i5-1135g7.md`). One-pass decoding of long clips uses up to 4 GB and makes Moonshine loop, so long recordings will be split (new ticket T32, #72).
