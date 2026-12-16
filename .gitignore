@@ -1,5 +1,6 @@
 .playwright-mcp/
 /target
+/third_party/sherpa-onnx/
 node_modules/
 dist/
 app/src-tauri/gen/schemas/

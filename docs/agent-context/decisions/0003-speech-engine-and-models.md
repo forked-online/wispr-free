@@ -1,10 +1,10 @@
 # 0003 — Speech engine and models
 
 - **Status:** accepted 2026-11-23. The RAM thresholds are filled in by the BENCH spike.
-- **Evidence:** `research/speech-stack.md`. The crate version was re-verified on crates.io on 2026-11-23.
+- **Evidence:** `research/speech-stack.md`; T30 pins sherpa-onnx 2.0.4 per the implementation ticket.
 
 ## Decision
-- **Engine:** official `sherpa-onnx` Rust crate (2.0.3, Apache-2.0, k2-fsa). Offline (non-streaming) recognizer; the whole clip is transcribed after ✓.
+- **Engine:** official `sherpa-onnx` Rust crate (2.0.4, Apache-2.0, k2-fsa). Offline (non-streaming) recognizer; the whole clip is transcribed after ✓.
 - **English model tiers** (same NeMo transducer code path for both Parakeet models):
 
 | Tier | Model | Download | License | Notes |
@@ -18,7 +18,7 @@
 - **Whisper:** not a default, because sherpa-onnx truncates input at about 30 s.
 - **Long clips:** cap recording at 2 min. Whether long clips are transcribed in one pass or split with Silero VAD is decided by the BENCH comparison.
 - **Integrity:** every manifest entry pins a Hugging Face **commit hash** URL plus SHA-256 and byte size. Never pin by GitHub release tag name: the Parakeet int8 tarballs were re-uploaded under the same names on 2026-11-07.
-- **Supply chain:** the crate's build script downloads native libraries without checksum verification. Vendor or verify them in CI (KNOWN-GAPS).
+- **Supply chain:** the upstream build script does not checksum downloaded native libraries. `scripts/fetch-sherpa.sh` verifies pinned SHA-256 hashes and `.cargo/config.toml` directs the build script to that local archive cache; CI fetches the Linux archive before sherpa checks.
 - **Acceleration:** CPU-only for the MVP. NNAPI is measured in BENCH as information only; there are no QNN builds for SM8635.
 
 ## Indian languages (final ticket)
