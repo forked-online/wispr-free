@@ -5,6 +5,7 @@ pub mod download;
 pub mod error;
 pub mod install;
 pub mod manifest;
+pub mod store;
 pub mod text;
 
 pub use error::{CoreError, Result};

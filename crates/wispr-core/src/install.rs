@@ -40,6 +40,30 @@ impl Drop for TempFile {
     }
 }
 
+pub(crate) fn atomic_write(path: &Path, bytes: &[u8]) -> Result<()> {
+    let parent = path.parent().unwrap_or_else(|| Path::new("."));
+    let name = path
+        .file_name()
+        .ok_or_else(|| std::io::Error::other("destination has no file name"))?;
+    let temp_path = parent.join(format!(".tmp-{}", name.to_string_lossy()));
+    remove_stale_temp(&temp_path)?;
+    let mut temp = TempFile {
+        path: temp_path.clone(),
+        file: Some(
+            OpenOptions::new()
+                .write(true)
+                .create_new(true)
+                .open(&temp_path)?,
+        ),
+        committed: false,
+    };
+    temp.file
+        .as_mut()
+        .ok_or_else(|| std::io::Error::other("temporary file is closed"))?
+        .write_all(bytes)?;
+    temp.commit(path)
+}
+
 fn remove_stale_temp(path: &Path) -> Result<()> {
     match fs::symlink_metadata(path) {
         Ok(metadata) if metadata.file_type().is_file() || metadata.file_type().is_symlink() => {

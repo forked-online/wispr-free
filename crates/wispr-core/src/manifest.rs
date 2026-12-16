@@ -1,6 +1,7 @@
 use crate::{CoreError, Result};
 use serde::{Deserialize, Serialize};
 use std::collections::HashSet;
+use std::fmt;
 
 const MAX_MANIFEST_BYTES: usize = 1024 * 1024;
 const MAX_FILE_BYTES: u64 = 2 * 1024 * 1024 * 1024;
@@ -11,6 +12,36 @@ pub enum Tier {
     High,
     Standard,
     Lite,
+}
+
+#[derive(Clone, Debug, Eq, Hash, PartialEq, Serialize)]
+pub struct ModelId(String);
+
+impl ModelId {
+    pub fn as_str(&self) -> &str {
+        &self.0
+    }
+}
+
+impl fmt::Display for ModelId {
+    fn fmt(&self, formatter: &mut fmt::Formatter<'_>) -> fmt::Result {
+        formatter.write_str(&self.0)
+    }
+}
+
+impl TryFrom<String> for ModelId {
+    type Error = CoreError;
+    fn try_from(value: String) -> Result<Self> {
+        if value.is_empty()
+            || value.len() > 64
+            || !value
+                .bytes()
+                .all(|b| b.is_ascii_lowercase() || b.is_ascii_digit() || b == b'-')
+        {
+            return Err(invalid("id", "must match [a-z0-9-]{1,64}"));
+        }
+        Ok(Self(value))
+    }
 }
 
 #[derive(Clone, Debug, Eq, PartialEq, Serialize)]
@@ -132,7 +163,7 @@ impl ModelFile {
 
 #[derive(Clone, Debug, Eq, PartialEq, Serialize)]
 pub struct ModelEntry {
-    id: String,
+    id: ModelId,
     tier: Tier,
     languages: Vec<String>,
     license: String,
@@ -141,7 +172,7 @@ pub struct ModelEntry {
     files: Vec<ModelFile>,
 }
 impl ModelEntry {
-    pub fn id(&self) -> &str {
+    pub fn id(&self) -> &ModelId {
         &self.id
     }
     pub fn tier(&self) -> Tier {
@@ -252,16 +283,8 @@ impl TryFrom<RawManifest> for ModelManifest {
             .models
             .into_iter()
             .map(|entry| {
-                if entry.id.is_empty()
-                    || entry.id.len() > 64
-                    || !entry
-                        .id
-                        .bytes()
-                        .all(|b| b.is_ascii_lowercase() || b.is_ascii_digit() || b == b'-')
-                {
-                    return Err(invalid("id", "must match [a-z0-9-]{1,64}"));
-                }
-                if !ids.insert(entry.id.clone()) {
+                let id = ModelId::try_from(entry.id)?;
+                if !ids.insert(id.clone()) {
                     return Err(invalid("id", "duplicate model id"));
                 }
                 let tier = match entry.tier.as_str() {
@@ -361,7 +384,7 @@ impl TryFrom<RawManifest> for ModelManifest {
                     ));
                 }
                 Ok(ModelEntry {
-                    id: entry.id,
+                    id,
                     tier,
                     languages: entry.languages,
                     license: entry.license,

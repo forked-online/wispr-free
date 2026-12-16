@@ -16,6 +16,12 @@ pub enum CoreError {
     Http(String),
     #[error("download truncated: expected {expected} bytes, received {actual}")]
     Truncated { expected: u64, actual: u64 },
+    #[error("model {0} is not installed")]
+    ModelNotInstalled(String),
+    #[error("model {0} is active and cannot be deleted")]
+    ModelInUse(String),
+    #[error("model {0} is not in the manifest")]
+    UnknownModel(String),
 }
 
 pub type Result<T> = std::result::Result<T, CoreError>;
