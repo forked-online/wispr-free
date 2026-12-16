@@ -29,3 +29,4 @@ Lowest-numbered open issue whose `Depends on` tickets are closed. Order: T02, T0
 - 2026-12-16 — T03 (#4): dependency licenses checked at crates.io / Maven Central / npm. `uniffi` 0.33.0 is MPL-2.0; `jna` 5.19.1 is LGPL-2.1-or-later **or** Apache-2.0 (we take Apache-2.0); `typescript` 7.0.2 is Apache-2.0, not MIT as listed. All GPL-3.0-compatible.
 - 2026-12-16 — T00 (#1) laptop half done: NDK r28c, SDK 35/36, `aarch64-linux-android` target. Phone half waits for the device.
 - 2026-12-16 — T02 (#3): Cargo workspace, pinned toolchain 1.100.1, `wispr-core` with `join` stub + `VERSION`. 1 test green.
+- 2026-12-16 — T04 (#5): Tauri v2 + React scaffold in `app/`, identifier `online.forked.wisprfree`. Desktop window verified on Xvfb showing the core version. Open point for T41: `run()` returns `Result`, so check that startup errors surface on Android.

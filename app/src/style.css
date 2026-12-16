@@ -1,0 +1,92 @@
+:root {
+  font-family: Inter, ui-sans-serif, system-ui, sans-serif;
+  color: #f4f0e8;
+  background: #0f0e13;
+  font-synthesis: none;
+  text-rendering: optimizeLegibility;
+}
+
+* {
+  box-sizing: border-box;
+}
+
+body {
+  min-width: 320px;
+  min-height: 100vh;
+  margin: 0;
+}
+
+.shell {
+  display: grid;
+  min-height: 100vh;
+  place-content: center;
+  justify-items: center;
+  padding: 2rem;
+  text-align: center;
+}
+
+.brand-mark {
+  display: flex;
+  width: 4.5rem;
+  height: 4.5rem;
+  align-items: center;
+  justify-content: center;
+  gap: 0.32rem;
+  border-radius: 1.4rem;
+  background: #6a48ff;
+}
+
+.brand-mark span {
+  width: 0.22rem;
+  border-radius: 1rem;
+  background: #fff;
+}
+
+.brand-mark span:nth-child(1),
+.brand-mark span:nth-child(4) {
+  height: 0.8rem;
+}
+
+.brand-mark span:nth-child(2) {
+  height: 1.55rem;
+}
+
+.brand-mark span:nth-child(3) {
+  height: 2.2rem;
+}
+
+.eyebrow {
+  margin: 2rem 0 0.55rem;
+  color: #a7a3b3;
+  font-size: 0.72rem;
+  font-weight: 750;
+  letter-spacing: 0.18em;
+}
+
+h1 {
+  margin: 0;
+  font-size: clamp(2.8rem, 8vw, 5rem);
+  letter-spacing: -0.07em;
+}
+
+.summary {
+  margin: 0.8rem 0 0;
+  color: #a7a3b3;
+  font-size: 1.05rem;
+}
+
+.version,
+.error {
+  min-height: 1.5rem;
+  margin: 2rem 0 0;
+  font-size: 0.9rem;
+}
+
+.version {
+  color: #53e0a4;
+}
+
+.error {
+  max-width: 36rem;
+  color: #ff7a84;
+}
