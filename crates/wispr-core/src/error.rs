@@ -12,6 +12,8 @@ pub enum CoreError {
     InvalidAudio,
     #[error("no speech detected")]
     NoSpeech,
+    #[error("transcription failed: {0}")]
+    Transcription(String),
     #[error("download exceeds {limit} bytes")]
     TooLarge { limit: u64 },
     #[error("download was cancelled")]
@@ -46,6 +48,10 @@ mod tests {
                 "i/o error: disk full",
             ),
             (CoreError::ChecksumMismatch, "checksum mismatch"),
+            (
+                CoreError::Transcription("engine unavailable".into()),
+                "transcription failed: engine unavailable",
+            ),
             (
                 CoreError::TooLarge { limit: 10 },
                 "download exceeds 10 bytes",

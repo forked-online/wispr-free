@@ -41,3 +41,4 @@ Lowest-numbered open issue whose `Depends on` tickets are closed. Order: Track A
 - 2026-12-16 — T26 (#19): `AudioBuffer` with 2-minute cap, level meter and silence detection (-55 dBFS, unverified on a phone mic).
 - 2026-12-16 — T27 (#20): `join_parts` decides spacing, first-letter case and duplicate full stops around a transcript; 43 shared fixtures. Proper nouns at the start are lower-cased mid-sentence (KNOWN-GAPS).
 - 2026-12-16 — T28 (#21): `decide` picks commitText, SET_TEXT or clipboard fallback from two field snapshots; `verify` checks that the text landed; 15 shared fixtures plus an every-offset test.
+- 2026-12-16 — T29 (#22): `Transcriber` trait and reusable `Session`; silence never reaches the engine and punctuation-only output means no speech.
