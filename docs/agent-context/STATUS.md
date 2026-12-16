@@ -30,3 +30,4 @@ Lowest-numbered open issue whose `Depends on` tickets are closed. Order: T02, T0
 - 2026-12-16 — T00 (#1) laptop half done: NDK r28c, SDK 35/36, `aarch64-linux-android` target. Phone half waits for the device.
 - 2026-12-16 — T02 (#3): Cargo workspace, pinned toolchain 1.100.1, `wispr-core` with `join` stub + `VERSION`. 1 test green.
 - 2026-12-16 — T04 (#5): Tauri v2 + React scaffold in `app/`, identifier `online.forked.wisprfree`. Desktop window verified on Xvfb showing the core version. Open point for T41: `run()` returns `Result`, so check that startup errors surface on Android.
+- 2026-12-16 — T05 (#6): GitHub Actions CI (fmt, clippy, cargo test, tsc, vitest). PRs into `develop` now merge only on green.
