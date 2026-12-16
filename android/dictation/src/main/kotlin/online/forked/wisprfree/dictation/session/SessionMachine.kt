@@ -9,7 +9,8 @@ package online.forked.wisprfree.dictation.session
  *              Cancel, focus lost or moved, ScreenOff      → Ready         StopMic(discard)
  *              MicFailed                                   → Ready         StopMic(discard), Notice
  * Transcribing Transcribed                                 → Inserting     Insert
- *              NothingHeard, TranscriptionFailed           → Ready         Notice
+ *              NothingHeard, blank Transcribed             → Ready         Notice
+ *              TranscriptionFailed                         → Ready         Notice
  * Inserting    InsertSucceeded                             → Inserted      ScheduleTimeout(0.9 s)
  *              InsertFailed                                → Fallback      CopyToClipboard, ScheduleTimeout(60 s)
  * Inserted     PhaseTimeout                                → Ready
@@ -142,6 +143,9 @@ fun reduce(state: SessionState, event: Event): Transition {
         is Phase.Transcribing -> when {
             event is Event.FieldFocused -> focus(event.fieldId)
             event == Event.FieldLost -> focus(null)
+            // Never insert or copy a blank text: it would wipe the selection or the clipboard.
+            event is Event.Transcribed && event.sessionId == phase.sessionId && event.transcript.isBlank() ->
+                go(Phase.Ready, Effect.Notice(NoticeKind.NOTHING_HEARD))
             event is Event.Transcribed && event.sessionId == phase.sessionId ->
                 go(Phase.Inserting(phase.sessionId), Effect.Insert(phase.sessionId, event.transcript))
             event is Event.NothingHeard && event.sessionId == phase.sessionId ->

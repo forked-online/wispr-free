@@ -47,6 +47,20 @@ class SessionMachineTest {
         assertEquals(Transition(first.state, emptyList()), reduce(first.state, Event.Transcribed(1L, "hello")))
     }
 
+    @Test
+    fun emptyTranscriptionIsNothingHeardAndDoesNotCopy() {
+        val result = reduce(transcribing(), Event.Transcribed(1L, ""))
+        assertEquals(Phase.Ready, result.state.phase)
+        assertEquals(listOf(Effect.Notice(NoticeKind.NOTHING_HEARD)), result.effects)
+    }
+
+    @Test
+    fun whitespaceTranscriptionIsNothingHeardAndDoesNotCopy() {
+        val result = reduce(transcribing(), Event.Transcribed(1L, " \t\n"))
+        assertEquals(Phase.Ready, result.state.phase)
+        assertEquals(listOf(Effect.Notice(NoticeKind.NOTHING_HEARD)), result.effects)
+    }
+
     private fun usualNext(state: SessionState): Event = when (val phase = state.phase) {
         Phase.Ready -> if (state.focusedField == null) Event.FieldFocused(1L) else Event.Tap
         is Phase.Recording -> Event.Confirm
