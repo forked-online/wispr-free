@@ -2,4 +2,9 @@
     <string name="dictation_accessibility_label">Wispr Free dictation</string>
     <string name="dictation_accessibility_description">Watches which text box has focus so Wispr Free can show its microphone button. When you tap the button, it reads the text in that box to place your new words correctly; this stays on your phone and is never stored or sent. The microphone is on only after your tap, until you tap check or cancel. Password fields are never read.</string>
     <string name="dictation_accessibility_summary">Focus tracking for on-device voice dictation; never reads password fields.</string>
+    <string name="clipboard_label">Dictation</string>
+    <string name="insert_problem_field_changed">The text box changed while you were talking. Your text is copied; paste it where you want it.</string>
+    <string name="insert_problem_field_gone">The text box is gone. Your text is copied; paste it where you want it.</string>
+    <string name="insert_problem_field_unusable">This text box didn’t accept the text. Your text is copied; paste it where you want it.</string>
+    <string name="insert_problem_unconfirmed">Couldn’t confirm that your text was added. Check the text box first; a copy is on your clipboard.</string>
 </resources>
