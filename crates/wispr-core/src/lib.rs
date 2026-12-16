@@ -7,6 +7,8 @@ pub mod error;
 pub mod insertion;
 pub mod install;
 pub mod manifest;
+#[cfg(feature = "sherpa")]
+pub mod sherpa;
 pub mod store;
 pub mod text;
 pub mod transcribe;
