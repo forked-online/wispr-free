@@ -169,6 +169,7 @@ pub struct ModelEntry {
     languages: Vec<String>,
     license: String,
     attribution: String,
+    recommend_min_ram_bytes: Option<u64>,
     engine: Engine,
     files: Vec<ModelFile>,
 }
@@ -188,6 +189,9 @@ impl ModelEntry {
     pub fn attribution(&self) -> &str {
         &self.attribution
     }
+    pub fn recommend_min_ram_bytes(&self) -> Option<u64> {
+        self.recommend_min_ram_bytes
+    }
     pub fn engine(&self) -> &Engine {
         &self.engine
     }
@@ -200,6 +204,8 @@ impl ModelEntry {
 pub struct ModelManifest {
     version: u32,
     models: Vec<ModelEntry>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    recommendation_evidence: Option<String>,
 }
 impl ModelManifest {
     pub fn bundled() -> Result<Self> {
@@ -227,6 +233,22 @@ impl ModelManifest {
     pub fn models(&self) -> &[ModelEntry] {
         &self.models
     }
+    pub fn recommendation_evidence(&self) -> Option<&str> {
+        self.recommendation_evidence.as_deref()
+    }
+    /// The best model for a device with this much memory: the highest threshold that fits, or the
+    /// lowest one when none does. A validated manifest always has one, so this is `Some`.
+    pub fn recommend(&self, total_ram_bytes: u64) -> Option<&ModelEntry> {
+        let candidates = || {
+            self.models
+                .iter()
+                .filter(|model| model.recommend_min_ram_bytes.is_some())
+        };
+        candidates()
+            .filter(|model| model.recommend_min_ram_bytes <= Some(total_ram_bytes))
+            .max_by_key(|model| model.recommend_min_ram_bytes)
+            .or_else(|| candidates().min_by_key(|model| model.recommend_min_ram_bytes))
+    }
     pub fn to_json(&self) -> Result<String> {
         serde_json::to_string(self).map_err(|e| invalid("manifest", &e.to_string()))
     }
@@ -237,6 +259,7 @@ impl ModelManifest {
 struct RawManifest {
     version: u32,
     models: Vec<RawEntry>,
+    recommendation_evidence: Option<String>,
 }
 #[derive(Deserialize)]
 #[serde(deny_unknown_fields)]
@@ -246,6 +269,9 @@ struct RawEntry {
     languages: Vec<String>,
     license: String,
     attribution: String,
+    /// `null` means "never recommended". With `deserialize_with` the field can't be left out.
+    #[serde(deserialize_with = "Option::deserialize")]
+    recommend_min_ram_bytes: Option<u64>,
     engine: RawEngine,
     files: Vec<RawFile>,
 }
@@ -278,6 +304,13 @@ impl TryFrom<RawManifest> for ModelManifest {
     fn try_from(raw: RawManifest) -> Result<Self> {
         if raw.version != 1 {
             return Err(invalid("version", "only version 1 is supported"));
+        }
+        if raw
+            .recommendation_evidence
+            .as_ref()
+            .is_some_and(|evidence| evidence.trim().is_empty())
+        {
+            return Err(invalid("recommendation_evidence", "must not be empty"));
         }
         let mut ids = HashSet::new();
         let models = raw
@@ -390,14 +423,34 @@ impl TryFrom<RawManifest> for ModelManifest {
                     languages: entry.languages,
                     license: entry.license,
                     attribution: entry.attribution,
+                    recommend_min_ram_bytes: entry.recommend_min_ram_bytes,
                     engine,
                     files,
                 })
             })
             .collect::<Result<Vec<_>>>()?;
+        let mut thresholds = HashSet::new();
+        for threshold in models
+            .iter()
+            .filter_map(|model| model.recommend_min_ram_bytes)
+        {
+            if !thresholds.insert(threshold) {
+                return Err(invalid(
+                    "recommend_min_ram_bytes",
+                    "thresholds must be distinct",
+                ));
+            }
+        }
+        if thresholds.is_empty() {
+            return Err(invalid(
+                "recommend_min_ram_bytes",
+                "at least one model must have a threshold",
+            ));
+        }
         Ok(Self {
             version: raw.version,
             models,
+            recommendation_evidence: raw.recommendation_evidence,
         })
     }
 }

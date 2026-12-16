@@ -19,6 +19,7 @@ fn model_file(name: &str, content: &[u8]) -> ModelFile {
             "languages": ["en"],
             "license": "test",
             "attribution": "test",
+            "recommend_min_ram_bytes": 0,
             "engine": {"type":"moonshine-v2", "encoder":name, "merged_decoder":name, "tokens":name},
             "files": [{
                 "name":name,

@@ -1,9 +1,11 @@
 {
   "version": 1,
+  "recommendation_evidence": "research/bench-laptop-i5-1135g7.md (2026-12-16)",
   "models": [
     {
       "id": "parakeet-tdt-0-6b-v2-int8",
       "tier": "high",
+      "recommend_min_ram_bytes": null,
       "languages": ["en"],
       "license": "CC-BY-4.0",
       "attribution": "NVIDIA Parakeet TDT 0.6B v2, CC-BY-4.0 (https://huggingface.co/nvidia/parakeet-tdt-0.6b-v2), converted to ONNX and int8-quantized by k2-fsa/sherpa-onnx.",
@@ -44,6 +46,7 @@
     {
       "id": "parakeet-tdt-110m-int8",
       "tier": "standard",
+      "recommend_min_ram_bytes": 3500000000,
       "languages": ["en"],
       "license": "CC-BY-4.0",
       "attribution": "NVIDIA Parakeet TDT 110M, CC-BY-4.0 (https://huggingface.co/nvidia/parakeet-tdt_ctc-110m), converted to ONNX and int8-quantized by k2-fsa/sherpa-onnx.",
@@ -84,6 +87,7 @@
     {
       "id": "moonshine-tiny-en-v2",
       "tier": "lite",
+      "recommend_min_ram_bytes": 0,
       "languages": ["en"],
       "license": "MIT",
       "attribution": "Moonshine tiny-en by Useful Sensors, Inc. (dba Moonshine AI), MIT.",

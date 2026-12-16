@@ -239,6 +239,7 @@ mod tests {
         let manifest = crate::manifest::ModelManifest::parse(
             &serde_json::json!({"version":1,"models":[{
                 "id":"download-test","tier":"lite","languages":["en"],"license":"test","attribution":"test",
+                "recommend_min_ram_bytes":0,
                 "engine":{"type":"moonshine-v2","encoder":"model.bin","merged_decoder":"model.bin","tokens":"model.bin"},
                 "files":[{"name":"model.bin","url":"https://huggingface.co/example/model/resolve/0123456789abcdef0123456789abcdef01234567/model.bin","sha256":digest,"size_bytes":bytes.len()}]
             }]})

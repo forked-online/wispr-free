@@ -6,7 +6,7 @@
 - **Linux first (user, 2026-12-16):** no more emulator runs. Everything is implemented and verified on Linux (cargo, Vitest, JVM unit tests, Gradle compile). On-device tests wait for the iQOO Neo 10R; until then Gate 1 and Gate 2 are provisional and their issues stay open.
 
 ## Working agreement (user, 2026-12-16)
-- Orchestrator + reviewer: Claude. Workers run through **Orca** (`orca orchestration worker-start --worktree current --agent codex --model gpt-6-luna --effort medium`), never headless `codex exec`. Fallback: `--agent omp` with deepseek-v4.1-flash, high effort.
+- Orchestrator + reviewer: Claude. Workers, in this order (user, 2026-12-16): 1. a Claude Opus 5.5 subagent on low effort; 2. Codex `gpt-6-luna`, medium effort; 3. OMP with deepseek-v4.1-flash, high effort. Codex and OMP run through **Orca** (`orca orchestration worker-start --worktree current …`), never headless `codex exec`.
 - One ticket at a time; never run a worker's tests and the emulator in parallel (old machine).
 - Workers edit only. The orchestrator re-runs the checks, reviews, commits and merges into `develop`.
 - Learning tickets are implemented by the worker, with a short Rust explanation in the PR.
@@ -52,3 +52,4 @@ Lowest-numbered open issue whose `Depends on` tickets are closed. Order: Track A
 - 2026-12-16 — T54+T58 (#35, #39): `Recording` (in-memory, 120 s cap, mic released on every exit) and `EngineHolder` (one worker thread, reloads when the active model changes). 22 JVM tests with fakes. Not wired into the service yet; both stay open for the iQOO checks.
 - 2026-12-16 — T55+T56 (#36, #37): `Inserter` applies Rust's decision, never writes twice, and checks the field up to 600 ms later; failures give a plain reason and a sensitive clipboard copy. 16 JVM tests against the real Rust code. Card and wiring follow with T53 (#34).
 - 2026-12-16 — T53 (#34), with the card of T56 and the wiring of T58: bubble, recording bar, busy state and fallback card; `DictationController` runs the whole flow. 18 JVM tests run complete dictations with the real recorder, engine holder, inserter and Rust code. Look, touch, real mic and real apps are unverified until the iQOO session.
+- 2026-12-16 — T31+T60 (#24, #40): `recommend` by device memory with provisional laptop thresholds (KNOWN-GAPS), and typed Tauri commands for listing, downloading (one at a time, cancellable), activating and deleting models. Rust and TypeScript share JSON contract fixtures.
