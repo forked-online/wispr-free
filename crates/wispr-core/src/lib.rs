@@ -16,5 +16,3 @@ pub mod text;
 pub mod transcribe;
 
 pub use error::{CoreError, Result};
-
-pub const VERSION: &str = env!("CARGO_PKG_VERSION");

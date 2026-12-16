@@ -1,10 +1,5 @@
 use tauri::Manager;
 
-#[tauri::command]
-fn core_version() -> String {
-    wispr_core::VERSION.to_owned()
-}
-
 mod error;
 mod models;
 mod system;
@@ -22,7 +17,6 @@ pub fn run() {
             Ok(())
         })
         .invoke_handler(tauri::generate_handler![
-            core_version,
             models::list_models,
             models::download_model,
             models::cancel_download,

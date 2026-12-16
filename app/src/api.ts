@@ -51,7 +51,7 @@ export function isApiError(value: unknown): value is ApiError {
   ].includes(kind);
 }
 
-function normalizeError(error: unknown): ApiError {
+export function toApiError(error: unknown): ApiError {
   if (isApiError(error)) return error;
   const message = typeof error === "string" ? error : error instanceof Error ? error.message : "Unexpected application error";
   return { kind: "internal", message };
@@ -61,7 +61,7 @@ async function call<T>(command: string, args?: Record<string, string | boolean>)
   try {
     return await invoke<T>(command, args);
   } catch (error: unknown) {
-    throw normalizeError(error);
+    throw toApiError(error);
   }
 }
 
@@ -81,7 +81,7 @@ export async function onDownloadProgress(handler: (progress: DownloadProgress) =
   try {
     return await listen<DownloadProgress>("download-progress", (event) => handler(event.payload));
   } catch (error: unknown) {
-    throw normalizeError(error);
+    throw toApiError(error);
   }
 }
 

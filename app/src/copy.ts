@@ -1,0 +1,72 @@
+import type { ApiError, ModelView } from "./api";
+import type { DownloadOutcome } from "./actions";
+import { spaceNeeded } from "./setup";
+
+interface ModelInfo {
+  name: string;
+  /** The name the model's makers use. */
+  exactName: string;
+  description: string;
+}
+
+const MODELS = new Map<string, ModelInfo>([
+  ["lite", {
+    name: "Light", exactName: "Moonshine Tiny v2",
+    description: "The smallest download. Quick, but it makes a few more mistakes.",
+  }],
+  ["standard", {
+    name: "Balanced", exactName: "Parakeet TDT 110M",
+    description: "Quick, and gets most words right. A good pick for newer phones.",
+  }],
+  ["high", {
+    name: "Most accurate", exactName: "Parakeet TDT 0.6B v2",
+    description: "Makes the fewest mistakes. Slower, and needs a phone with lots of memory.",
+  }],
+]);
+
+export const modelInfo = (model: ModelView): ModelInfo =>
+  MODELS.get(model.tier) ?? { name: model.id, exactName: model.id, description: "" };
+
+const languages = new Intl.DisplayNames("en", { type: "language" });
+export const languageNames = (model: ModelView): string => model.languages.map((code) => languages.of(code) ?? code).join(", ");
+
+/** Counts in thousands, like Android's own storage screen. */
+export const formatBytes = (bytes: number): string =>
+  bytes >= 1e9 ? `${(bytes / 1e9).toFixed(1)} GB` : `${Math.round(bytes / 1e6)} MB`;
+
+const ERRORS: Record<ApiError["kind"], string> = {
+  network: "We couldn’t get the file. Check your internet connection, then try again.",
+  checksum: "The file arrived damaged, so we threw it away. Try again.",
+  storage: "Your phone couldn’t save the change. Free up some space, then try again.",
+  cancelled: "Download stopped.",
+  busy: "An earlier download is still running. Wait a few minutes, or stop it and try again.",
+  modelInUse: "You’re using this model. Switch to another one first, then delete it.",
+  notInstalled: "This model is no longer on your phone. Download it again.",
+  unknownModel: "This version of the app doesn’t know that model.",
+  unsupported: "This only works in the Android app.",
+  internal: "Something went wrong in the app. Try again.",
+};
+
+export const errorText = (error: ApiError): string => ERRORS[error.kind];
+
+export const settingsErrorText = (error: ApiError): string =>
+  error.kind === "unsupported" ? ERRORS.unsupported : "That screen didn’t open. Open your phone’s Settings and look for it there.";
+
+export function downloadText(outcome: DownloadOutcome, model: ModelView, active: ModelView | undefined, freeBytes: number | null): string {
+  switch (outcome) {
+    case "done":
+      return model.state === "active"
+        ? `${modelInfo(model).name} is ready and in use.`
+        : `${modelInfo(model).name} is on your phone. Switch to it whenever you like.`;
+    case "cancelled":
+      return ERRORS.cancelled;
+    case "stopRequested":
+      return "The earlier download is stopping. Try again in a moment.";
+    case "lowSpace": {
+      const free = freeBytes === null ? "" : ` Your phone has ${formatBytes(freeBytes)} free.`;
+      return `This model needs about ${formatBytes(spaceNeeded(model))} free.${free} Make some room, then try again.`;
+    }
+    default:
+      return active ? `${ERRORS[outcome]} ${modelInfo(active).name} still works.` : ERRORS[outcome];
+  }
+}

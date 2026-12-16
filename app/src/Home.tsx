@@ -1,0 +1,102 @@
+import type { ReactNode } from "react";
+import { useAction, type Download } from "./actions";
+import { downloadText, modelInfo } from "./copy";
+import { activeModel, needsBatteryHelp, type Setup } from "./setup";
+import { HowTo, Icon, Notice, Title } from "./ui";
+
+interface RowProps {
+  name: string;
+  ok: boolean;
+  text: string;
+  children?: ReactNode;
+}
+
+function Row({ name, ok, text, children }: RowProps) {
+  return (
+    <li className="row" data-ok={ok}>
+      <span className="mark"><Icon name={ok ? "check" : "alert"} /></span>
+      <div>
+        <h2>{name}</h2>
+        <p>{text}</p>
+        {!ok && <div className="fixes">{children}</div>}
+      </div>
+    </li>
+  );
+}
+
+interface Props {
+  setup: Setup;
+  download: Download;
+  refresh: () => Promise<void>;
+  onOpenModels: () => void;
+}
+
+export function Home({ setup, download, refresh, onOpenModels }: Props) {
+  const { status, models } = setup;
+  const action = useAction(refresh);
+  const active = activeModel(models);
+  const serviceOn = status.accessibilityEnabled;
+  const microphoneOn = status.microphone === "granted";
+  const vivo = needsBatteryHelp(status);
+
+  const missing = [
+    !serviceOn && "The service is off",
+    !microphoneOn && "The microphone is off",
+    !active && "No speech model yet",
+  ].filter((problem) => problem !== false);
+  const headline = missing.length > 1 ? `${missing.length} things to fix` : missing[0] ?? "Ready to talk";
+
+  const downloading = models.find((model) => model.id === download.running?.id);
+  const finished = models.find((model) => model.id === download.result?.id);
+  const percent = download.running ? Math.floor((download.running.doneBytes / download.running.totalBytes) * 100) : 0;
+
+  return (
+    <main className="page">
+      <p className="logo">wispr<span>free</span></p>
+      <section className="hero" data-ready={missing.length === 0} role="status">
+        <Title>{headline}</Title>
+        <p>{missing.length === 0 ? "Tap a text box in another app. Your voice stays on your phone." : "Fix what’s marked below, then you can dictate again."}</p>
+        <span className="bubble" aria-hidden="true"><Icon name="mic" /></span>
+      </section>
+
+      <Notice>{action.problem}</Notice>
+      <Notice>{finished && download.result && downloadText(download.result.outcome, finished, active, status.freeBytes)}</Notice>
+      {downloading && <p className="notice">Downloading {modelInfo(downloading).name}: {percent}%</p>}
+
+      <ul className="rows">
+        {/* Home only opens after the setup, so a service that is off now was on before. */}
+        <Row name="Service" ok={serviceOn} text={serviceOn
+          ? "On. The round button shows up next to text boxes."
+          : `Turn on “Wispr Free dictation” in your Accessibility settings.${vivo ? " Your phone may have switched it off by itself." : ""}`}>
+          <button type="button" className="btn go" onClick={action.openAccessibility}>Turn on the service</button>
+        </Row>
+        <Row name="Microphone" ok={microphoneOn} text={microphoneOn
+          ? "Allowed. It listens only while you dictate."
+          : status.microphone === "denied"
+            ? "If your phone doesn’t ask, open the app settings and allow it under Permissions."
+            : "Wispr Free needs it to hear you."}>
+          <button type="button" className="btn go" disabled={action.busy} onClick={action.askForMicrophone}>Allow microphone</button>
+          {status.microphone === "denied" && <button type="button" className="btn" onClick={action.openAppInfo}>Open app settings</button>}
+        </Row>
+        <Row name="Speech model" ok={active !== undefined} text={active
+          ? `${modelInfo(active).name} (${modelInfo(active).exactName})`
+          : "A speech model turns your voice into text. Download one to start."}>
+          <button type="button" className="btn go" onClick={onOpenModels}>Choose a model</button>
+        </Row>
+        {vivo && (
+          <Row name="Battery" ok={status.batteryUnrestricted} text={status.batteryUnrestricted
+            ? "Wispr Free may run in the background."
+            : "Your phone may stop Wispr Free to save power. Let it run without limits."}>
+            <button type="button" className="btn" onClick={action.openBattery}>Open battery settings</button>
+          </Row>
+        )}
+      </ul>
+      {active && <button type="button" className="btn" onClick={onOpenModels}>See all models</button>}
+
+      <section className="section">
+        <h2>How to use it</h2>
+        <HowTo />
+      </section>
+    </main>
+  );
+}
