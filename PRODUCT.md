@@ -11,13 +11,13 @@ Dictate into supported Android text fields without replacing the user’s keyboa
 1. **Set up.** Explain why Accessibility access is needed to detect the active field and insert text. Guide the user to enable it in Android Settings. Offer a model download, then request microphone access on the first recording attempt.
 2. **Start.** Show a non-focus-stealing floating mic only for supported editable fields. Hide it for password fields and when no eligible field is focused. Recording starts only after an explicit tap.
 3. **Record.** Expand into a pill with an elapsed timer, a live level visualizer, Cancel, and ✓. Cancel discards the recording. Confirm stops microphone capture immediately and shows **Transcribing…**.
-4. **Insert.** Transcribe locally, then revalidate the original field, cursor or selection, and draft before inserting. Preserve text outside the selection. Never submit, send, or write into a different field. If validation or insertion fails, show the transcript with an explicit **Copy** action.
+4. **Insert.** Transcribe locally, then revalidate the original field, cursor or selection, and draft before inserting. Preserve text outside the selection. Never submit, send, or write into a different field. If validation or insertion fails, copy the transcript to the clipboard, say so, and show it with a **Copy** action.
 
 ## Models and privacy
 
 - Start with two tested options: a Parakeet candidate and a smaller fallback. Select the default after on-device testing. Show model download size, supported languages, active state, and license. Let users keep multiple downloaded models, switch between them offline, and delete models they no longer need.
 - Verify the exact model artifact, runtime license, redistribution terms, and download integrity before listing a model. A failed download or switch must not disable a working model.
-- Keep audio and drafts on-device. Do not log field contents or retain recordings or transcript history by default. Use the clipboard only when the user explicitly taps Copy.
+- Keep audio and drafts on-device. Do not log field contents or retain recordings or transcript history by default. Use the clipboard only when insertion fails or the user taps Copy.
 
 ## Proof before release
 
