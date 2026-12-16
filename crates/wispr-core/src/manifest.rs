@@ -60,7 +60,8 @@ pub enum Engine {
     },
 }
 
-#[derive(Clone, Debug, Eq, Hash, PartialEq, Serialize)]
+#[derive(Clone, Debug, Deserialize, Eq, Hash, PartialEq, Serialize)]
+#[serde(try_from = "String")]
 pub struct SafeFileName(String);
 impl SafeFileName {
     pub fn as_str(&self) -> &str {

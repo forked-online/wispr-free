@@ -2,6 +2,8 @@
 #![cfg_attr(test, allow(clippy::unwrap_used, clippy::expect_used, clippy::panic))]
 
 pub mod audio;
+#[cfg(feature = "bench")]
+pub mod bench;
 pub mod download;
 pub mod error;
 pub mod insertion;
