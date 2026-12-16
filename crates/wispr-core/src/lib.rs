@@ -4,6 +4,7 @@
 pub mod audio;
 pub mod download;
 pub mod error;
+pub mod insertion;
 pub mod install;
 pub mod manifest;
 pub mod store;

@@ -1,0 +1,17 @@
+[
+  {"name":"commit at the end","start":{"text":"I was ","selection":[6,6]},"transcript":"Running fast.","input_connection":true,"expect":{"commit":"running fast."}},
+  {"name":"commit replaces a selected emoji","start":{"text":"Hi 😀there","selection":[3,5]},"transcript":"hello","input_connection":true,"expect":{"commit":"hello "}},
+  {"name":"set text replaces exactly the selection","start":{"text":"Hi 😀there","selection":[3,5]},"transcript":"hello","input_connection":false,"expect":{"set":"Hi hello there","cursor_utf16":9}},
+  {"name":"set text cursor counts UTF-16 units","start":{"text":"a😀b","selection":[3,3]},"transcript":"x","input_connection":false,"expect":{"set":"a😀 x b","cursor_utf16":6}},
+  {"name":"hint counts as empty","start":{"text":"Message","selection":[-1,-1],"hint":true},"transcript":"Hello","input_connection":false,"expect":{"set":"Hello","cursor_utf16":5}},
+  {"name":"empty field without a cursor","start":{"text":"","selection":[-1,-1]},"transcript":"Hello","input_connection":false,"expect":{"set":"Hello","cursor_utf16":5}},
+  {"name":"hint replaced by an empty field is not a change","start":{"text":"Message","selection":[-1,-1],"hint":true},"now":{"text":"","selection":[0,0]},"transcript":"Hello","input_connection":true,"expect":{"commit":"Hello"}},
+  {"name":"text changed meanwhile","start":{"text":"one","selection":[3,3]},"now":{"text":"two","selection":[3,3]},"transcript":"x","input_connection":true,"expect":{"fallback":"Changed"}},
+  {"name":"selection moved meanwhile","start":{"text":"one","selection":[3,3]},"now":{"text":"one","selection":[0,0]},"transcript":"x","input_connection":true,"expect":{"fallback":"Changed"}},
+  {"name":"reversed selection","start":{"text":"one","selection":[3,1]},"transcript":"x","input_connection":true,"expect":{"fallback":"InvalidSelection"}},
+  {"name":"selection past the end","start":{"text":"one","selection":[3,4]},"transcript":"x","input_connection":false,"expect":{"fallback":"InvalidSelection"}},
+  {"name":"no cursor in a field with text","start":{"text":"one","selection":[-1,-1]},"transcript":"x","input_connection":false,"expect":{"fallback":"InvalidSelection"}},
+  {"name":"cursor inside a surrogate pair","start":{"text":"a😀b","selection":[2,2]},"transcript":"x","input_connection":false,"expect":{"fallback":"InvalidSelection"}},
+  {"name":"whitespace-only transcript keeps the selection","start":{"text":"keep me","selection":[0,7]},"transcript":" \n ","input_connection":true,"expect":{"fallback":"EmptyTranscript"}},
+  {"name":"a lone full stop before punctuation keeps the selection","start":{"text":"keep me, ok","selection":[0,7]},"transcript":".","input_connection":true,"expect":{"fallback":"EmptyTranscript"}}
+]
