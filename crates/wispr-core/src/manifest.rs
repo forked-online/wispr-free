@@ -170,6 +170,10 @@ pub struct ModelManifest {
     models: Vec<ModelEntry>,
 }
 impl ModelManifest {
+    pub fn bundled() -> Result<Self> {
+        Self::parse(include_str!("../assets/models.json"))
+    }
+
     pub fn parse(json: &str) -> Result<Self> {
         if json.len() > MAX_MANIFEST_BYTES {
             return Err(invalid("manifest", "exceeds 1 MiB"));

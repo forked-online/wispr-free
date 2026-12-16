@@ -56,7 +56,16 @@ fn rejects_manifest_fields_and_bounds() {
         value["tier"] = serde_json::json!(tier);
         cases.push(("tier", manifest_with(value), "tier"));
     }
-    for id in ["Upper", "has space", "", "a".repeat(65).as_str()] {
+    for id in [
+        "Upper",
+        "has space",
+        "",
+        ".",
+        "..",
+        "a.b",
+        "a/b",
+        "a".repeat(65).as_str(),
+    ] {
         let mut value = base.clone();
         value["id"] = serde_json::json!(id);
         cases.push(("id", manifest_with(value), "id"));
@@ -187,4 +196,17 @@ fn accepts_and_round_trips_realistic_manifest() {
     let encoded = parsed.to_json().expect("serialize validated manifest");
     let reparsed = ModelManifest::parse(&encoded).expect("round trip");
     assert_eq!(reparsed, parsed);
+}
+
+#[test]
+fn bundled_manifest_contains_each_english_tier_once() {
+    let manifest = ModelManifest::bundled().expect("bundled manifest is valid");
+    assert_eq!(manifest.models().len(), 3);
+
+    let tiers = manifest
+        .models()
+        .iter()
+        .map(|model| model.tier())
+        .collect::<std::collections::HashSet<_>>();
+    assert_eq!(tiers, [Tier::High, Tier::Standard, Tier::Lite].into());
 }

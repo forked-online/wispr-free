@@ -10,7 +10,8 @@ Live list. Remove an entry once it is verified or fixed.
 | Device facts (Android 16/OriginOS 6, SM8635, 16 KB pages) come from spec sites only | Build targets | `adb getprop` at P1 start | `research/distribution-device.md` |
 | No published peak-RAM figure for Parakeet 0.6B int8 | Tier thresholds | BENCH | `research/speech-stack.md` |
 | sherpa-onnx crate build script downloads native libs without a checksum | Supply chain | Vendor or verify in CI (P0.3/P3.2) | `research/speech-stack.md` |
-| Parakeet release tarballs were re-uploaded under the same names (2026-11-07) | Pinned hashes break | Pin HF commit URLs (0003) | `research/speech-stack.md` |
+| Parakeet release tarballs were re-uploaded under the same names (2026-11-07) | Pinned hashes break | Pin HF commit URLs (0003) | 0.6B pinned at `84b478d541cdbf0c296a7ab5f1e20a6f8f998114`; 110M pinned at `c15c8bf5d4d9b189fb45b423b285a2dffae39064`; `crates/wispr-core/assets/models.json` |
 | Play review of a non-`isAccessibilityTool` dictation service | Play launch | Deferred; F-Droid/GitHub first | `decisions/0005` |
 | Trademark status of "Wispr"/"Wispr Flow" seen only via aggregators | Name risk (accepted by user) | None planned | `research/distribution-device.md` |
 | Landing page model sizes/params predate research (0.6B / 39M Whisper / 61M Moonshine shown) | Page should match 0003 tiers | Update `index.html` model rows | `index.html`, `decisions/0003` |
+| The 110M int8 model downloads from a third-party Hugging Face mirror (`akm9191`); the maintainer's own int8 repo is empty | If the mirror is deleted, the Standard tier can't be downloaded. Tampering is already caught by the SHA-256 pin | Host our own mirror (user's HF account) before v0.1 | Files are byte-identical to the k2-fsa release tarball `f628312e…`, checked 2026-12-16 |
