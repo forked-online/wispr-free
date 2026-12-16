@@ -1,2 +1,10 @@
 .playwright-mcp/
 /target
+node_modules/
+dist/
+app/src-tauri/gen/schemas/
+app/src-tauri/icons/android/
+app/src-tauri/icons/ios/
+app/src-tauri/icons/Square*.png
+app/src-tauri/icons/StoreLogo.png
+app/src-tauri/icons/64x64.png
