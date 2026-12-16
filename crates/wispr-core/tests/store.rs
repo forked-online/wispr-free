@@ -8,8 +8,10 @@ use wispr_core::{CoreError, Result};
 fn manifest(ids: &[&str]) -> ModelManifest {
     let models = ids
         .iter()
-        .map(|id| serde_json::json!({
+        .enumerate()
+        .map(|(index, id)| serde_json::json!({
             "id": id, "tier": "lite", "languages": ["en"], "license": "test", "attribution": "test",
+            "recommend_min_ram_bytes": index as u64,
             "engine": {"type":"moonshine-v2", "encoder":"model.bin", "merged_decoder":"model.bin", "tokens":"model.bin"},
             "files": [{"name":"model.bin", "url":"https://huggingface.co/example/model/resolve/0123456789abcdef0123456789abcdef01234567/model.bin", "sha256":"0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef", "size_bytes":4}]
         }))

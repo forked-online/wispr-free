@@ -13,6 +13,7 @@ fn entry(id: &str, engine: serde_json::Value, files: Vec<serde_json::Value>) -> 
     serde_json::json!({
         "id": id,
         "tier": "standard",
+        "recommend_min_ram_bytes": 3_500_000_000u64,
         "languages": ["en"],
         "license": "CC-BY-4.0",
         "attribution": "NVIDIA Parakeet, converted and quantized",
@@ -202,6 +203,10 @@ fn accepts_and_round_trips_realistic_manifest() {
 fn bundled_manifest_contains_each_english_tier_once() {
     let manifest = ModelManifest::bundled().expect("bundled manifest is valid");
     assert_eq!(manifest.models().len(), 3);
+    assert_eq!(
+        manifest.recommendation_evidence(),
+        Some("research/bench-laptop-i5-1135g7.md (2026-12-16)")
+    );
 
     let tiers = manifest
         .models()
@@ -209,4 +214,63 @@ fn bundled_manifest_contains_each_english_tier_once() {
         .map(|model| model.tier())
         .collect::<std::collections::HashSet<_>>();
     assert_eq!(tiers, [Tier::High, Tier::Standard, Tier::Lite].into());
+}
+
+#[test]
+fn recommends_highest_threshold_that_fits_or_lowest_threshold_below_all() {
+    let mut standard = valid_entry();
+    standard["id"] = serde_json::json!("standard");
+    standard["recommend_min_ram_bytes"] = serde_json::json!(3_500_000_000u64);
+    let mut lite = valid_entry();
+    lite["id"] = serde_json::json!("lite");
+    lite["recommend_min_ram_bytes"] = serde_json::json!(0u64);
+    let mut high = valid_entry();
+    high["id"] = serde_json::json!("high");
+    high["recommend_min_ram_bytes"] = serde_json::json!(u64::MAX);
+    let manifest = ModelManifest::parse(
+        &serde_json::json!({"version":1,"models":[standard,lite,high]}).to_string(),
+    )
+    .expect("valid threshold manifest");
+    let recommend = |ram| manifest.recommend(ram).expect("a model").id().as_str();
+    assert_eq!(recommend(0), "lite");
+    assert_eq!(recommend(3_499_999_999), "lite");
+    assert_eq!(recommend(3_500_000_000), "standard");
+    assert_eq!(recommend(u64::MAX), "high");
+}
+
+#[test]
+fn threshold_null_is_never_chosen_and_thresholds_must_be_present_and_distinct() {
+    let mut high = valid_entry();
+    high["id"] = serde_json::json!("high");
+    high["recommend_min_ram_bytes"] = serde_json::Value::Null;
+    let mut lite = valid_entry();
+    lite["id"] = serde_json::json!("lite");
+    lite["recommend_min_ram_bytes"] = serde_json::json!(0u64);
+    let json = serde_json::json!({"version":1,"models":[high.clone(),lite.clone()]}).to_string();
+    let manifest = ModelManifest::parse(&json).expect("one threshold exists");
+    assert_eq!(
+        manifest
+            .recommend(u64::MAX)
+            .map(|model| model.id().as_str()),
+        Some("lite")
+    );
+    let none = serde_json::json!({"version":1,"models":[high.clone(),{
+        "id":"other","tier":"lite","languages":["en"],"license":"test","attribution":"test",
+        "recommend_min_ram_bytes":null,"engine":high["engine"],"files":high["files"]
+    }]})
+    .to_string();
+    assert!(ModelManifest::parse(&none).is_err());
+    lite["recommend_min_ram_bytes"] = serde_json::json!(0u64);
+    let duplicate = serde_json::json!({"version":1,"models":[lite,{
+        "id":"other","tier":"lite","languages":["en"],"license":"test","attribution":"test",
+        "recommend_min_ram_bytes":0,"engine":high["engine"],"files":high["files"]
+    }]})
+    .to_string();
+    assert!(ModelManifest::parse(&duplicate).is_err());
+    let mut missing_field = valid_entry();
+    missing_field
+        .as_object_mut()
+        .expect("object")
+        .remove("recommend_min_ram_bytes");
+    assert!(ModelManifest::parse(&manifest_with(missing_field)).is_err());
 }
