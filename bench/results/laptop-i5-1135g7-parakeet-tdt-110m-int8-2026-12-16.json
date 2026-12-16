@@ -6,19 +6,19 @@
     "model": "parakeet-tdt-110m-int8",
     "threads": 4,
     "repeat": 3,
-    "unix_time": 1797426743,
+    "unix_time": 1797427769,
     "build_profile": "release",
     "sherpa_version": "2.0.4",
-    "load_ms": 715.884294,
-    "peak_rss_mb": 1761.9609375,
-    "medium_p50_ms": 806.28875,
-    "medium_p95_ms": 1033.9532590000001,
-    "wer_total": 0.03414634146341464,
+    "load_ms": 725.038609,
+    "peak_rss_mb": 503.765625,
+    "medium_p50_ms": 777.469598,
+    "medium_p95_ms": 1089.5501610000001,
+    "wer_total": 0.03484320557491289,
     "wer_noisy": 0.11904761904761904,
     "silence_hypotheses": 0,
     "pass": {
       "latency": true,
-      "rss": false,
+      "rss": true,
       "wer": true
     }
   },
@@ -27,93 +27,93 @@
       "file": "long-01.wav",
       "class": "long",
       "duration_s": 87.29,
-      "latency_ms": 3065.242345,
+      "latency_ms": 2376.9542760000004,
       "latencies_ms": [
-        2609.9627490000003,
-        3065.242345,
-        3082.23688
+        1912.201931,
+        2376.9542760000004,
+        2385.919995
       ],
-      "rtf": 0.03511561857028296,
+      "rtf": 0.027230545033795395,
       "words": 238,
-      "errors": 11,
-      "wer": 0.046218487394957986,
-      "hypothesis": "He lives thy loss He dies, from every limb, mangled by thee, lightnings of godhead shine, From which thy darkness hath not where to hide Quintiumparasi in flesh was raimented How he was killed and buried from the dead how he arose to life with victory and reigned in heaven, how all of us shall be glorious like him whose hearts to his are wed, how they who die for love of reason give, hypocrites, tyrants, sophists all who sell their neighbors ill for holiness to hell how the dead saint condemns the bad who live, how all he does becomes a law for men how he at last to judge shall come again. This world's thick vapours whelm your eyes unworthy of that glorious show, blind to his splendour, bent upon his shame. Money is false and light, unless it be bought by a man's own worthy qualities, and blood is such that its corrupt disease and ignorant pretense are foul to see Opolo Bestia The people is a beast of muddy brain, that knows not its own force, and therefore stands loaded with wood and stone, the powerless hands of a mere child, guide it with bit and rein. One kick would be enough to break the chain, but the beast fears, and what the child demands, it does nor its own terror understands, confused and stupefied by bugbear's vain"
+      "errors": 13,
+      "wer": 0.0546218487394958,
+      "hypothesis": "He lives thy loss, he dies, from every limb, mangled by thee, lightnings of Godhead shine, from which thy darkness hath not where to hide Quintium Parasupierti in flesh was raimented How he was killed and buried from the dead, how he arose to life with victory, and reigned in heaven, how all of us shall be glorious like him whose hearts to his are wed, how they who die for love of reason give hypocrites, tyrants, sophists, all who sell their neighbors ill for holiness to hell How the dead saint condemns the bad who live how all he does becomes a law for men How he at last to judge shall come again This world's thick vapours whelm your eyes unworthy of that glorious show, Blind to his splendour, bent upon his shame Money is false, and light, unless it be bought by a man's own worthy qualities and blood is such that its corrupt disease and ignorant pretense are foul to see Opolo Bestia The people is a beast of muddy brain, that knows not its own force, and therefore stands loaded with wood and stone, the powerless hands of a mere child, guided with bit and rein. One kick would be enough to break the chain but the beast fears and what the child demands it does nor its own terror understands, confused and stupefied by Bugbear's vain."
     },
     {
       "file": "long-02.wav",
       "class": "long",
       "duration_s": 87.85,
-      "latency_ms": 3070.4235550000003,
+      "latency_ms": 2489.869761,
       "latencies_ms": [
-        3063.653766,
-        3070.4235550000003,
-        3109.359588
+        2335.148384,
+        2489.869761,
+        2656.3124949999997
       ],
-      "rtf": 0.03495075190665908,
+      "rtf": 0.028342285270347184,
       "words": 231,
-      "errors": 10,
-      "wer": 0.04329004329004329,
-      "hypothesis": "Because you are sleeping instead of conquering, the lovely rose princess has become a fiddle without a beau old poor Shaggy sits there a cooing dove. He has gone and gone for good, answered Polychrome, who had managed to squeeze into the room beside the dragon, and had witnessed the occurrences with much interest. I have remained a prisoner only because I wished to be one. And with this he stepped forward and burst the stout chains as easily as if they had been threads. The little girl had been asleep, but she heard the raps and opened the door. The king is flooded in disgrace, and your friends are asking for you. I begged Ruggedo long ago to send him away, but he would not do so. I also offered to help your brother to escape, but he would not go. He eats and sleeps very steadily, replied the new king. I hope he doesn't work too hard, said Shaggy. He doesn't work at all. In fact, there's nothing he can do in these dominions as well as our gnomes, whose numbers are so great that it worries us to keep them all busy. Not exactly returned Kalico. Where is my brother now? inquired Shaggy. In the metal forest. Where is that? The metal forest is in the great domed cavern, the largest in all our dominions, replied Kalico."
+      "errors": 7,
+      "wer": 0.030303030303030304,
+      "hypothesis": "Because you are sleeping instead of conquering, the lovely rose princess has become a fiddle without a bow while poor Shaggy sits there a cooing dove. He has gone and gone for good, answered Polychrome, who had managed to squeeze into the room beside the dragon, and had witnessed the occurrences with much interest. I have remained a prisoner only because I wish to be one And with this he stepped forward and burst the stout chains as easily as if they had been threads. The little girl had been asleep, but she heard the raps and opened the door. The king is flooded in disgrace and your friends are asking for you I begged Ruggedo long ago to send him away, but he would not do so. I also offered to help your brother to escape, but he would not go. He eats and sleeps very steadily, replied the new king. I hope he doesn't work too hard, said Shaggy. He doesn't work at all. In fact, there is nothing he can do in these dominions as well as our gnomes, whose numbers are so great that it worries us to keep them all busy. Not exactly, returned Kalico. Where is my brother now? inquired Shaggy. In the metal forest. Where is that? The Metal Forest is in the great domed cavern, the largest in all our dominions, replied Kalico."
     },
     {
       "file": "medium-01.wav",
       "class": "medium",
       "duration_s": 27.62,
-      "latency_ms": 784.598698,
+      "latency_ms": 720.719043,
       "latencies_ms": [
-        684.401857,
-        784.598698,
-        806.28875
+        717.028503,
+        720.719043,
+        767.362011
       ],
-      "rtf": 0.02840690434467777,
+      "rtf": 0.026094100036205648,
       "words": 87,
-      "errors": 1,
-      "wer": 0.011494252873563218,
-      "hypothesis": "She was four years older than I, to be sure, and had seen more of the world. But I was a boy, and she was a girl, and I resented her protecting manner. This change came about from an adventure we had together. One day when I rode over to the Shimerdas, I found Antonia starting off on foot for Russian Peter's house, to borrow a spade Ambroch needed. There had been another black frost the night before, and the air was clear and heady as wine."
+      "errors": 3,
+      "wer": 0.034482758620689655,
+      "hypothesis": "She was four years older than I, to be sure, and had seen more of the world. But I was a boy, and she was a girl, and I resented her protecting manner. This change came about from an adventure we had together. One day when I rode over to the Shimerdas, I found Antonio starting off on foot for Russian Peter's house, to borrow a spade ambrosche needed. There had been another black frost the night before, and the air was clear and heavy as wine"
     },
     {
       "file": "medium-02.wav",
       "class": "medium",
       "duration_s": 25.9,
-      "latency_ms": 660.638373,
+      "latency_ms": 702.7855050000001,
       "latencies_ms": [
-        658.679417,
-        660.638373,
-        666.2939660000001
+        682.584637,
+        702.7855050000001,
+        727.926422
       ],
-      "rtf": 0.025507273088803094,
+      "rtf": 0.027134575482625486,
       "words": 81,
       "errors": 1,
       "wer": 0.012345679012345678,
-      "hypothesis": "I imagine there were several kinds of old fashioned Christmases. But it could hardly be worse than a chop at my chambers, or horror of horrors at the club, or my cousin Lucy's notion of what she calls the festive season. Festive? Yes the reply was written in a sprawling feminine hand. It was a little vague it appeared that the terms would be five guineas, but there was no mention of the length of time which that fee would cover."
+      "hypothesis": "I imagine there were several kinds of old fashioned Christmases but it could hardly be worse than a chop at my chambers, or horror of horrors at the club, or my cousin Lucy's notion of what she calls the festive season Festive? Yes the reply was written in a sprawling feminine hand it was a little vague it appeared that the terms would be five guineas but there was no mention of the length of time which that fee would cover."
     },
     {
       "file": "medium-03.wav",
       "class": "medium",
       "duration_s": 32.84,
-      "latency_ms": 964.1166450000001,
+      "latency_ms": 824.154115,
       "latencies_ms": [
-        952.138693,
-        964.1166450000001,
-        1033.9532590000001
+        822.565716,
+        824.154115,
+        971.140247
       ],
-      "rtf": 0.029357997716199756,
+      "rtf": 0.025096044914738123,
       "words": 93,
-      "errors": 2,
-      "wer": 0.021505376344086023,
-      "hypothesis": "But, with full ravishment the hours of prime, singing, received they in the midst of leaves that ever bore a burden to their rhymes All waters that on earth most limpet are would seem to have within themselves some mixture, compared with that which nothing doth conceal Thou makest me remember where and what Prosipina that moment was when lost her mother her and she herself the spring. I do not think there shone so great a light under the lids of Venus when transfixed by her own son, beyond his usual custom"
+      "errors": 3,
+      "wer": 0.03225806451612903,
+      "hypothesis": "But, with full ravishment the hours of prime, singing, received they in the midst of leaves that ever bore a burden to their rhymes All waters that on earth most limp it are would seem to have within themselves some mixture compared with that which nothing doth conceal Thou makest me remember where and what Prosipina that moment was when lost her mother her, and she herself the spring. I do not think there shone so great a light under the lids of Venus when transfixed by her own son, beyond his usual custom."
     },
     {
       "file": "medium-04.wav",
       "class": "medium",
       "duration_s": 31.81,
-      "latency_ms": 893.203155,
+      "latency_ms": 900.754501,
       "latencies_ms": [
-        815.561735,
-        893.203155,
-        989.691915
+        812.286797,
+        900.754501,
+        1089.5501610000001
       ],
-      "rtf": 0.028079319553599498,
+      "rtf": 0.02831670861364351,
       "words": 83,
       "errors": 0,
       "wer": 0.0,
@@ -123,45 +123,45 @@
       "file": "medium-05.wav",
       "class": "medium",
       "duration_s": 25.27,
-      "latency_ms": 657.325333,
+      "latency_ms": 727.752176,
       "latencies_ms": [
-        654.182037,
-        657.325333,
-        664.2612439999999
+        698.575591,
+        727.752176,
+        777.469598
       ],
-      "rtf": 0.026012082825484763,
+      "rtf": 0.028799057222002374,
       "words": 64,
       "errors": 3,
       "wer": 0.046875,
-      "hypothesis": "Captain Frear says that the scenery is delightful abandoned indeed, by God and man, almost In the Valley of the Shadow of Death he is with us. You have not been long in the colony, mister Mekan. If you please, said Meakin gravely. Pray help yourself to wine. Have you many visitors, Captain Burgess? Very few. I was quartered with him at Sarah Island."
+      "hypothesis": "Captain Frear says that the scenery is delightful abandoned indeed, by God and man, almost. In the valley of the shadow of death he is with us. You have not been long in the colony, mister Mekan. if you please, said Meakin gravely Pray help yourself to wine. Have you many visitors, Captain Burgess? Very few. I was quartered with him at Sarah Island."
     },
     {
       "file": "medium-06.wav",
       "class": "medium",
       "duration_s": 32.33,
-      "latency_ms": 894.337239,
+      "latency_ms": 835.086508,
       "latencies_ms": [
-        849.802141,
-        894.337239,
-        899.9957320000001
+        799.842414,
+        835.086508,
+        897.868563
       ],
-      "rtf": 0.02766276643983916,
+      "rtf": 0.025830080668110114,
       "words": 78,
       "errors": 1,
       "wer": 0.01282051282051282,
-      "hypothesis": "In those very early times there was a man named Dukalian, and he was the son of Prometheus. After Jupiter had bound Prometheus on Mount Caucasus and had sent diseases and cares into the world, men became very, very wicked. These men, he said to his mighty company, are nothing but a source of trouble. But men kept on fighting and robbing, even while the rain was pouring down, and the sea was coming up over the land."
+      "hypothesis": "In those very early times there was a man named Dukalian, and he was the son of Prometheus. After Jupiter had bound Prometheus on Mount Caucasus and had sent diseases and cares into the world, men became very, very wicked. These men he said to his mighty company are nothing but a source of trouble. But men kept on fighting and robbing even while the rain was pouring down, and the sea was coming up over the land."
     },
     {
       "file": "short-01.wav",
       "class": "short",
       "duration_s": 6.24,
-      "latency_ms": 193.936623,
+      "latency_ms": 235.536228,
       "latencies_ms": [
-        188.748138,
-        193.936623,
-        217.911886
+        217.41007100000002,
+        235.536228,
+        244.334775
       ],
-      "rtf": 0.03107958701923077,
+      "rtf": 0.03774619038461538,
       "words": 16,
       "errors": 1,
       "wer": 0.0625,
@@ -171,13 +171,13 @@
       "file": "short-02.wav",
       "class": "short",
       "duration_s": 3.72,
-      "latency_ms": 148.42842100000001,
+      "latency_ms": 145.881075,
       "latencies_ms": [
-        125.592003,
-        148.42842100000001,
-        151.095375
+        144.492281,
+        145.881075,
+        150.225897
       ],
-      "rtf": 0.03990011317204301,
+      "rtf": 0.03921534274193548,
       "words": 11,
       "errors": 0,
       "wer": 0.0,
@@ -187,13 +187,13 @@
       "file": "short-03.wav",
       "class": "short",
       "duration_s": 4.72,
-      "latency_ms": 167.311615,
+      "latency_ms": 161.411005,
       "latencies_ms": [
-        153.55560200000002,
-        167.311615,
-        169.66894
+        153.21837499999998,
+        161.411005,
+        161.50832200000002
       ],
-      "rtf": 0.035447376059322036,
+      "rtf": 0.0341972468220339,
       "words": 16,
       "errors": 0,
       "wer": 0.0,
@@ -203,13 +203,13 @@
       "file": "short-04.wav",
       "class": "short",
       "duration_s": 9.83,
-      "latency_ms": 290.069744,
+      "latency_ms": 276.468943,
       "latencies_ms": [
-        259.43406600000003,
-        290.069744,
-        300.11079
+        264.44461800000005,
+        276.468943,
+        343.690881
       ],
-      "rtf": 0.029508620956256358,
+      "rtf": 0.028125019633774163,
       "words": 26,
       "errors": 1,
       "wer": 0.038461538461538464,
@@ -219,13 +219,13 @@
       "file": "short-05.wav",
       "class": "short",
       "duration_s": 9.49,
-      "latency_ms": 341.34056000000004,
+      "latency_ms": 257.33391700000004,
       "latencies_ms": [
-        261.97915,
-        341.34056000000004,
-        366.455356
+        248.409185,
+        257.33391700000004,
+        259.811957
       ],
-      "rtf": 0.035968446786090624,
+      "rtf": 0.027116324236037936,
       "words": 19,
       "errors": 0,
       "wer": 0.0,
@@ -235,13 +235,13 @@
       "file": "short-06.wav",
       "class": "short",
       "duration_s": 5.91,
-      "latency_ms": 267.517551,
+      "latency_ms": 179.266011,
       "latencies_ms": [
-        213.40598599999998,
-        267.517551,
-        280.85616600000003
+        178.418676,
+        179.266011,
+        200.761911
       ],
-      "rtf": 0.045265237055837564,
+      "rtf": 0.03033265837563452,
       "words": 12,
       "errors": 1,
       "wer": 0.08333333333333333,
@@ -251,13 +251,13 @@
       "file": "short-07.wav",
       "class": "short",
       "duration_s": 8.46,
-      "latency_ms": 242.765848,
+      "latency_ms": 242.752935,
       "latencies_ms": [
-        228.290158,
-        242.765848,
-        267.366484
+        229.40871299999998,
+        242.752935,
+        311.79041
       ],
-      "rtf": 0.02869572671394799,
+      "rtf": 0.028694200354609928,
       "words": 28,
       "errors": 0,
       "wer": 0.0,
@@ -267,13 +267,13 @@
       "file": "short-08.wav",
       "class": "short",
       "duration_s": 7.88,
-      "latency_ms": 308.662669,
+      "latency_ms": 238.329657,
       "latencies_ms": [
-        307.354207,
-        308.662669,
-        335.491027
+        202.406577,
+        238.329657,
+        250.91371
       ],
-      "rtf": 0.03917038946700507,
+      "rtf": 0.03024488032994924,
       "words": 17,
       "errors": 0,
       "wer": 0.0,
@@ -283,13 +283,13 @@
       "file": "short-09.wav",
       "class": "short",
       "duration_s": 3.94,
-      "latency_ms": 210.67094699999998,
+      "latency_ms": 147.858172,
       "latencies_ms": [
-        170.84572,
-        210.67094699999998,
-        227.74114
+        131.990538,
+        147.858172,
+        201.382361
       ],
-      "rtf": 0.053469783502538074,
+      "rtf": 0.03752745482233503,
       "words": 6,
       "errors": 3,
       "wer": 0.5,
@@ -299,13 +299,13 @@
       "file": "short-10.wav",
       "class": "short",
       "duration_s": 7.17,
-      "latency_ms": 224.71285699999999,
+      "latency_ms": 207.58461,
       "latencies_ms": [
-        196.85952600000002,
-        224.71285699999999,
-        233.37403700000002
+        198.717287,
+        207.58461,
+        217.770152
       ],
-      "rtf": 0.03134070529986053,
+      "rtf": 0.028951828451882846,
       "words": 19,
       "errors": 2,
       "wer": 0.10526315789473684,
@@ -315,13 +315,13 @@
       "file": "silence-01.wav",
       "class": "silence",
       "duration_s": 10.0,
-      "latency_ms": 0.24687,
+      "latency_ms": 0.28276100000000004,
       "latencies_ms": [
-        0.2468,
-        0.24687,
-        0.258722
+        0.279812,
+        0.28276100000000004,
+        0.28357099999999996
       ],
-      "rtf": 0.000024687,
+      "rtf": 0.000028276100000000002,
       "words": 0,
       "errors": 0,
       "wer": null,
@@ -331,17 +331,17 @@
       "file": "two-minute-01.wav",
       "class": "two-minute",
       "duration_s": 115.78,
-      "latency_ms": 4595.10853,
+      "latency_ms": 3265.965752,
       "latencies_ms": [
-        4568.999924,
-        4595.10853,
-        4613.900683
+        3021.0933560000003,
+        3265.965752,
+        3306.099473
       ],
-      "rtf": 0.03968827543617205,
+      "rtf": 0.028208375816203144,
       "words": 310,
-      "errors": 12,
-      "wer": 0.03870967741935484,
-      "hypothesis": "Fooks brought up a sack of potatoes, and a piece of cured pork from the cellar. And grandmother packed some loaves of Saturday's bread, a jar of butter, and several pumpkin pies in the straw of the wagon box. Occasionally, one of the horses would tear off, with his teeth, a plant full of blossoms and walk along munching it, the flowers nodding in time to his bites as he ate down toward them. It's no better than a badger hole, no proper dugout at all. Now, why is that, Otto? Presently, against one of those banks, I saw a sort of shed thatched with the same wine coloured grass that grew everywhere. Very glad, very glad she ejaculated Go get fixed up comfortable after a while, misses Schmirda. Make good house My grandmother always spoke in a very loud tone to foreigners, as if they were deaf. She made misses Shimerda understand the friendly intention of our visit, and the Bohemian woman handled the loaves of bread, and even smelled them, and examined the pies with lively curiosity, exclaiming much good, much thank. The family had been living on corn cakes and sorghum molasses for three days. I remembered what the conductor had said about her eyes. Her skin was brown too, and in her cheeks she had a glow of rich, dark color. Even from a distance one could see that there was something strange about this boy. He was born like that. The others are smart. Ambroch? He make good farmer He struck Ambroch on the back, and the boy smiled knowingly At that moment the father came out of the hole in the bank. It was so long that it bushed out behind his ears and made him look like the old portraits I remember in Virginia I noticed how white and well shaped his own hands were"
+      "errors": 11,
+      "wer": 0.035483870967741936,
+      "hypothesis": "Fooks brought up a sack of potatoes, and a piece of cured pork from the cellar, and grandmother packed some loaves of Saturday's bread, a jar of butter, and several pumpkin pies in the straw of the wagon box. Occasionally one of the horses would tear off, with his teeth, a plant full of blossoms and walk along munching it, the flowers nodding in time to his bites as he ate down toward them. It's no better than a badger hole, no proper dugout at all Now, why is that, Otto? Presently, against one of those banks, I saw a sort of shed, thatched with the same wine colored grass that grew everywhere. Very glad, very glad, she ejaculated. You'll get fixed up comfortable after a while, misses Schmirda. Make good house My grandmother always spoke in a very loud tone to foreigners, as if they were deaf. She made misses Chamera understand the friendly intention of our visit, and the Bohemian woman handled the loaves of bread, and even smelled them and examined the pies with lively curiosity, exclaiming Much good, much thank. The family had been living on corn cakes and sorghum molasses for three days. I remembered what the conductor had said about her eyes. Her skin was brown too, and in her cheeks she had a glow of rich, dark color. Even from a distance one could see that there was something strange about this boy He was born like that. The others are smart. Ambroch? He made good farmer He struck Ambrosch on the back. and the boy smiled knowingly. At that moment the father came out of the hole in the bank. It was so long that it bushed out behind his ears and made him look like the old portraits I remember in Virginia. I noticed how white and well shaped his own hands were"
     }
   ]
 }
