@@ -8,4 +8,4 @@ FOSS, on-device, open-model alternative to Wispr Flow. Android first (floating b
 - **Caveats:** [`KNOWN-GAPS.md`](KNOWN-GAPS.md)
 - **Product spec:** [`/PRODUCT.md`](../../PRODUCT.md)
 
-Next step: start the three tracks from epic #52: T00 #1 / T10 #7 (phone), T02 #3 (your Rust), T01 #2 / T03 #4 (infra).
+Next step: the app is built; test it on the iQOO with [`device-test.md`](device-test.md). Details in STATUS.md.

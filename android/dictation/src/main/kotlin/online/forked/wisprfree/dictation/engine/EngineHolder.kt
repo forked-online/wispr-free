@@ -7,6 +7,7 @@ import java.util.concurrent.Executors
 import java.util.concurrent.RejectedExecutionException
 import online.forked.wisprfree.core.BindException
 import online.forked.wisprfree.core.Engine
+import online.forked.wisprfree.core.activeModel
 
 interface SpeechEngine : AutoCloseable {
     val modelId: String
@@ -21,6 +22,14 @@ class RustSpeechEngine(private val engine: Engine) : SpeechEngine {
 
 /** Shared with the app's UI process: Tauri's `app_data_dir()` is `dataDir` on Android. */
 fun modelsRoot(context: Context) = File(context.dataDir, "speech")
+
+/** Where [EngineHolder] gets its model. Debug and release builds each have their own `engineSource`. */
+class EngineSource(val activeModel: () -> String?, val load: () -> SpeechEngine)
+
+fun realEngine(context: Context): EngineSource {
+    val root = modelsRoot(context).path
+    return EngineSource({ activeModel(root) }, { RustSpeechEngine(Engine.load(root)) })
+}
 
 sealed interface TranscriptionResult {
     data class Text(val text: String) : TranscriptionResult {

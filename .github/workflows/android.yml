@@ -47,6 +47,9 @@ jobs:
       - name: Run UniFFI and JNA binding tests
         working-directory: android
         run: ./gradlew :dictation:testDebugUnitTest
+      - name: Compile the on-device tests (they need a phone to run)
+        working-directory: android
+        run: ./gradlew :dictation:assembleDebugAndroidTest
       - name: Build unsigned arm64 APK
         working-directory: app
         run: pnpm tauri android build --apk --target aarch64

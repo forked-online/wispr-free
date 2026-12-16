@@ -1,7 +1,7 @@
 # STATUS — Wispr Free
 
 ## Current state
-- Planning, license and toolchain done. Autonomous build started 2026-12-16; GitHub issues track per-ticket progress.
+- Every MVP feature is built and on `develop`. Nothing has run on a real phone yet. GitHub issues track per-ticket progress; those still open need the phone or the user.
 - All work lands on `develop` through one reviewed PR per ticket. `main` gets a single final PR that the user merges.
 - **Linux first (user, 2026-12-16):** no more emulator runs. Everything is implemented and verified on Linux (cargo, Vitest, JVM unit tests, Gradle compile). On-device tests wait for the iQOO Neo 10R; until then Gate 1 and Gate 2 are provisional and their issues stay open.
 
@@ -14,7 +14,10 @@
 - Only the user can: test on the iQOO, create the release key, merge to `main`, publish a release.
 
 ## Next step
-Lowest-numbered open issue whose `Depends on` tickets are closed. Order: Track A (T20 onward), T35/T36 bench on Linux, T40-T42 binding, T50-T58 Kotlin service, T60-T65 UI, then the device session.
+1. The user installs the test APK (`~/Downloads/wispr-free-test.apk` on this laptop, debug-signed), tries everything and reports changes.
+2. With the phone on USB: `device-test.md` (core path, measurements, `scripts/device-tests.sh`), then fix what comes up and close the phone issues.
+3. Final model thresholds (#27, KNOWN-GAPS), then the signing key (#46), `develop` → `main` and the first release (`docs/release.md`); the last three are the user's.
+4. After the release: F-Droid (#50), Hindi/Tamil (#51).
 
 ## Ledger
 - 2026-11-23 — User decisions: first test device **iQOO Neo 10R**; MVP language **English only**, Indian languages as the **final ticket**; license **GPL-3.0**; name **"Wispr Free" kept** (user accepts the trademark risk of being close to "Wispr Flow"). Proposed stack (pending verification): native Kotlin, sherpa-onnx, push-to-talk non-streaming ASR, ACTION_SET_TEXT splice insertion, Copy fallback, pinned-checksum model downloads, arm64 only.
@@ -57,3 +60,4 @@ Lowest-numbered open issue whose `Depends on` tickets are closed. Order: Track A
 - 2026-12-16 — T62-T64 (#42-#44): onboarding from real phone state, home with one-tap fixes, model library with download/cancel/delete. 54 UI tests; looks checked in Chromium and the real desktop app. First installable test APK built (debug-signed); steps in `device-test.md`.
 - 2026-12-16 — T65 (#45): `scripts/licenses.mjs` generates `NOTICE.md` and the in-app licenses screen from cargo, pnpm and Gradle, and CI fails when they are incomplete. Rerun it after every dependency change.
 - 2026-12-16 — T72+T73 prepared (#48, #49): tag → check → build → sign → draft release (`release.yml`, `scripts/release.sh`, `docs/release.md`), install guide, README and landing page match the real app. `release.yml` has not run on GitHub yet. Open until the signing key, phone test and merge to `main`.
+- 2026-12-17 — T57 (#38) prepared: 15 device tests with a debug-only fake engine (`scripts/device-tests.sh`); they compile but have never run. Fixed on the way: the service now rechecks focus every 0.5 s, because Android 14+ sends no event for sensitive fields.
