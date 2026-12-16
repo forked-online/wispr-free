@@ -34,6 +34,12 @@ jobs:
       - uses: Swatinem/rust-cache@d1527c8f67ef9af357290475d4af4b0fab8f12e0 # v2
       - name: Fetch checksum-pinned sherpa-onnx libraries
         run: scripts/fetch-sherpa.sh linux
+      # The cache keeps the crate's build-script result but drops the libraries it
+      # unpacked, so linking would fail. Make the build script run again.
+      - name: Discard cached sherpa-onnx build state
+        run: |
+          rm -rf target/sherpa-onnx-prebuilt
+          cargo clean -p sherpa-onnx-sys
       - name: Check formatting
         run: cargo fmt --check
       - name: Run Clippy
