@@ -38,3 +38,4 @@ Lowest-numbered open issue whose `Depends on` tickets are closed. Order: Track A
 - 2026-12-16 — T23 (#16): `install_file` streams, hashes, size-caps and atomically publishes a model file.
 - 2026-12-16 — T24 (#17): `download_model` with stall timeout, cancel, progress and directory-level atomic publish. Real Moonshine download verified.
 - 2026-12-16 — T25 (#18): `ModelStore` (installed/active/activate/delete/bytes_used) with atomic state file and validated `ModelId`.
+- 2026-12-16 — T26 (#19): `AudioBuffer` with 2-minute cap, level meter and silence detection (-55 dBFS, unverified on a phone mic).

@@ -8,6 +8,10 @@ pub enum CoreError {
     Io(#[from] std::io::Error),
     #[error("checksum mismatch")]
     ChecksumMismatch,
+    #[error("invalid audio")]
+    InvalidAudio,
+    #[error("no speech detected")]
+    NoSpeech,
     #[error("download exceeds {limit} bytes")]
     TooLarge { limit: u64 },
     #[error("download was cancelled")]
