@@ -1,54 +1,70 @@
 import { useEffect, useState } from "react";
-import { invoke } from "@tauri-apps/api/core";
-
-type VersionState =
-  | { status: "loading" }
-  | { status: "loaded"; version: string }
-  | { status: "error"; message: string };
+import { useDownload } from "./actions";
+import { Home } from "./Home";
+import { Models } from "./Models";
+import { Onboarding } from "./Onboarding";
+import { firstIncompleteStep, hasConsent, useSetup, type Setup } from "./setup";
+import { Title } from "./ui";
 
 function App() {
-  const [versionState, setVersionState] = useState<VersionState>({ status: "loading" });
+  const { setup, error, refresh } = useSetup();
 
-  useEffect(() => {
-    let active = true;
+  if (setup) {
+    return (
+      <>
+        {error && (
+          <div className="banner" role="alert">
+            <p>We couldn’t check your phone just now.</p>
+            <button type="button" className="btn" onClick={() => void refresh()}>Check again</button>
+          </div>
+        )}
+        <Screens setup={setup} refresh={refresh} />
+      </>
+    );
+  }
+  if (error) {
+    return (
+      <main className="page">
+        <Title>We couldn’t check your phone</Title>
+        <p className="lead">Something went wrong while reading your setup. Nothing is lost.</p>
+        <p className="fine">Details: {error.message}</p>
+        <div className="actions"><button type="button" className="btn go" onClick={() => void refresh()}>Try again</button></div>
+      </main>
+    );
+  }
+  return <main className="page"><p role="status">Checking your phone…</p></main>;
+}
 
-    invoke<string>("core_version")
-      .then((version) => {
-        if (active) setVersionState({ status: "loaded", version });
-      })
-      .catch((error: unknown) => {
-        if (!active) return;
-        const message = error instanceof Error ? error.message : String(error);
-        setVersionState({ status: "error", message });
-      });
-
-    return () => {
-      active = false;
-    };
-  }, []);
-
-  return (
-    <main className="shell">
-      <div className="brand-mark" aria-hidden="true">
-        <span />
-        <span />
-        <span />
-        <span />
-      </div>
-      <p className="eyebrow">OFFLINE VOICE INPUT</p>
-      <h1>Wispr Free</h1>
-      <p className="summary">Your voice. Your model. Your phone.</p>
-      {versionState.status === "loading" && <p className="version">Loading core version…</p>}
-      {versionState.status === "loaded" && (
-        <p className="version">Core version: {versionState.version}</p>
-      )}
-      {versionState.status === "error" && (
-        <p className="error" role="alert">
-          Could not load core version: {versionState.message}
-        </p>
-      )}
-    </main>
+function Screens({ setup, refresh }: { setup: Setup; refresh: () => Promise<void> }) {
+  const download = useDownload(refresh);
+  const [screen, setScreen] = useState<"onboarding" | "home" | "models">(() =>
+    firstIncompleteStep(setup.status, setup.models, hasConsent()) ? "onboarding" : "home",
   );
+  const { dismiss } = download;
+
+  // Tauri turns Android's back gesture into "go back in the page's history", and closes the app
+  // when there is none. So Models gets a history entry.
+  function openModels() {
+    history.pushState(null, "");
+    setScreen("models");
+  }
+  useEffect(() => {
+    const leaveModels = () => {
+      dismiss();
+      setScreen((now) => (now === "models" ? "home" : now));
+    };
+    window.addEventListener("popstate", leaveModels);
+    return () => window.removeEventListener("popstate", leaveModels);
+  }, [dismiss]);
+
+  switch (screen) {
+    case "onboarding":
+      return <Onboarding setup={setup} download={download} refresh={refresh} onDone={() => setScreen("home")} />;
+    case "models":
+      return <Models setup={setup} download={download} refresh={refresh} onBack={() => history.back()} />;
+    case "home":
+      return <Home setup={setup} download={download} refresh={refresh} onOpenModels={openModels} />;
+  }
 }
 
 export default App;
