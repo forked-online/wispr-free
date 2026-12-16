@@ -12,6 +12,8 @@ pub enum CoreError {
     TooLarge { limit: u64 },
     #[error("download was cancelled")]
     Cancelled,
+    #[error("http download error: {0}")]
+    Http(String),
     #[error("download truncated: expected {expected} bytes, received {actual}")]
     Truncated { expected: u64, actual: u64 },
 }
