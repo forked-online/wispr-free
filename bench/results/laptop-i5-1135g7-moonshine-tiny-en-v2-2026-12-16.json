@@ -6,20 +6,20 @@
     "model": "moonshine-tiny-en-v2",
     "threads": 4,
     "repeat": 3,
-    "unix_time": 1797427051,
+    "unix_time": 1797427820,
     "build_profile": "release",
     "sherpa_version": "2.0.4",
-    "load_ms": 309.899514,
-    "peak_rss_mb": 4134.93359375,
-    "medium_p50_ms": 1032.97032,
-    "medium_p95_ms": 1191.322207,
-    "wer_total": 1.6843205574912892,
+    "load_ms": 321.699837,
+    "peak_rss_mb": 249.453125,
+    "medium_p50_ms": 743.7355620000001,
+    "medium_p95_ms": 994.146305,
+    "wer_total": 0.05574912891986063,
     "wer_noisy": 0.2619047619047619,
     "silence_hypotheses": 0,
     "pass": {
       "latency": true,
-      "rss": false,
-      "wer": false
+      "rss": true,
+      "wer": true
     }
   },
   "clips": [
@@ -27,141 +27,141 @@
       "file": "long-01.wav",
       "class": "long",
       "duration_s": 87.29,
-      "latency_ms": 23549.673955,
+      "latency_ms": 2109.0667089999997,
       "latencies_ms": [
-        23545.798536,
-        23549.673955,
-        25747.950961000002
+        1660.593231,
+        2109.0667089999997,
+        2524.472024
       ],
-      "rtf": 0.26978661879940424,
+      "rtf": 0.024161607389162558,
       "words": 238,
-      "errors": 838,
-      "wer": 3.5210084033613445,
-      "hypothesis": "\"He dies from every limb mangled by the lightnings of God had shine, from which the darkness had not been heard. \"And flesh was ramented.\" How he was killed and buried from the dead, how he rose to life with victory. And rain and heaven, how all of us shall be glorious like him whose hearts are found to see. \"All of us shall be glorious like him whose hearts are found to see.\" \"All of us shall be glorious like him whose hearts are found to see.\" \"All of us shall be glorious like him whose hearts are found to see.\" \"All of us shall be glorious like him whose hearts are found to see.\" \"All of us shall be glorious like him whose hearts are found to see.\" \"All of us shall be glorious like him whose hearts are found to see.\" \"All of us shall be glorious like him whose hearts are found to see.\" \"All of us shall be glorious like him whose hearts are found to see.\" \"All of us shall be glorious like him whose hearts are found to see.\" \"All of us shall be glorious like him whose hearts are found to see.\" \"All of us shall be glorious like him whose hearts are found to see.\" \"All of us shall be glorious like him whose hearts are found to see.\" \"All of us shall be glorious like him whose hearts are not destroyed.\" \"All of us shall be glorious like him who are notified by the dead, and the dead, and the dead, and the dead, and the dead, and the dead, and the dead, and the dead, and the dead, and the dead, and the dead, and the dead, and the dead, and the dead, and the dead, and the dead, and the dead, and the dead, and the dead, and the dead, and the dead, and the dead, and the dead, and the dead, and the dead, and the dead, and the dead, and the dead, and the dead, and the dead, and the dead, and the dead, and the dead, and the dead, and the dead, and the dead, and the dead, and the dead, and the dead, and the dead, and the dead, and the dead, and the dead, and the dead, and the dead, and the dead, and the dead, and the dead, the dead, the dead, and the dead, and the dead, and the dead, and the dead, and the dead, and the dead, and the dead, and the dead, the dead, and the dead, and the dead, and the dead, and the dead, and the dead, and the dead, and the dead, the dead, the dead, and the dead, and the dead, and the dead, and the dead, and the dead, and the dead, the dead, and the dead, and the dead, and the dead, and, and the dead, the dead, and the dead, and, and the dead, and the dead, and, and, and the dead, and the dead, the dead, the dead, and the dead, and, and the dead, and the dead, the dead, and, and, and, and, and the dead, and the dead, and the dead, and the dead, and the dead, and the dead, and the dead, and the dead, and the dead, and the dead, and the dead, and the dead, and the dead, and the dead, and the dead, and the dead, and the dead, and the dead, and the dead, and the dead, and the dead, and the dead, and the dead, and the dead, and the dead, and the dead, and the dead, and the dead, and the dead, and the dead, the dead, and the dead, the dead, and the dead, and the dead, and the dead, and the dead, the dead, and the dead, and the dead, the dead, the dead, and the dead, and the dead, the dead, the dead, the dead, and the dead, and the dead, and the dead, and the dead, and the dead, and the dead, and the dead, and the dead, and the dead, and the dead, and the dead, and the dead, and the dead, and the dead, and the dead, and the dead, and the dead, and the dead, and the dead, and, and, and, and, and, and, and, and, and, and, and, and, and, and, and, and, and, and, and, and, and, and, and, and, and, and, and, and, and, and, and, and, and, and, and, and, and, and, and, and, and, and, and, and, and, and, and, and, and, and, and, and, and, and, and, and, and, and, and, and, and, and, and, and, and, and, and, and, and, and, and, and, and, and, and, and, and, and, and, and, and, and, and, and, and, and, and, and, and, and, and, and, and, and, and, and, and, and, and, and, and, and, and, and, and, and, and, and, and, and, and, and, and, and, and, and, and, and, and, and, and, and, and, and, and, and, and, and, and, and, and, and, and, and, and, and, and, and, and, and, and, and, and, and, and, and, and, and, and, and, and, and, and, and, and, and, and, and, and, and, and, and, and, and, and, and, and, and, and, and, and, and, and, and, and, and, and, and, and, and, and, and, and, and, and,"
+      "errors": 23,
+      "wer": 0.09663865546218488,
+      "hypothesis": "He lives thy loss, he dies from every limb mangled by thee, lightnings of Godhead shine from which thy darkness hath not where to hide. Queen Chiampara, Stupierti, and flesh was ramented. How he was killed and buried from the dead, how he arose to life with victory, and reigned in heaven, how all of us shall be glorious like him whose hearts to his are wed, how they who die for love of reason, give hypocrites, tyrants, softest, all who sell their neighbours ill for holiness to hell. How the dead saint condemns the bad who live, how all he does becomes a law for men. How he at last to judge shall come again. The swirled thick vapors, whelb your eyes unworthy of that glorious show, blind his splendour bent upon his shame. Money is false and light unless it be bought by a man's own worthy qualities, and blood is such that its corrupt disease and ignorant pretense are foul to sea. The people is a beast of muddy brain, but knows not its own force, and therefore stands loaded with wood and stone, the powerless hands of a mere child, guide it with bit and rain. One kick would be enough to break the chain, but the beast fears, and what the child demands. It does, nor its own terror understands, confused and stupefied by Bugbear's vein."
     },
     {
       "file": "long-02.wav",
       "class": "long",
       "duration_s": 87.85,
-      "latency_ms": 23172.401990000002,
+      "latency_ms": 2299.831961,
       "latencies_ms": [
-        23058.165736,
-        23172.401990000002,
-        23221.044238000002
+        2293.127856,
+        2299.831961,
+        2428.421698
       ],
-      "rtf": 0.26377236186681846,
+      "rtf": 0.02617907752988048,
       "words": 231,
-      "errors": 858,
-      "wer": 3.7142857142857144,
-      "hypothesis": "\"The lovely rose princess has become a fiddle without a bow, all poor shaggy sits there, accusing love.\" He has gone and gone for good, answered Paul E. Crohm, who had managed to squeeze into the room beside the dragon, and had witnessed the occurrences with much interest. \"I have remained a prisoner only because I wish to be one.\" \"I have remained a prisoner only because I wish to be one.\" \"And with this he stepped forward and burst the stout chains as easily as if they had been threads.\" \"The little girl had been asleep, but she heard the raps and opened the door.\" \"The king has fled in disgrace in your friends, are asking for you.\" \"I beg to regulate the woman's life.\" \"The little girl had been asleep, but she heard the raps and opened the door.\" \"The little girl had been asleep, but she heard the raps and opened the door.\" \"The little girl had been asleep, but she heard the raps and opened the door.\" \"The little girl had been asleep, but she heard the raps and opened the door.\" \"The little girl had been asleep, but she heard the raps and opened the door.\" \"The little girl had been asleep, but she heard the little girl had been asleep, but she heard the little girl had been asleep, but she heard the little girl had been asleep, but she heard the little girl had been asleep, but she had been asleep, but she had been asleep. The little girl had been asleep, but she had been asleep. The little girl had been asleep, but she had been asleep, but she had been asleep. He had been asleep, but he had been asleep. He had been asleep. He had been asleep. He had been asleep, but he had been asleep. He had been asleep. He had been asleep, but he had been asleep. He had been asleep. He had been asleep. He had been asleep, but he had been asleep. He had been asleep. He had been asleep. He had been asleep. He had been asleep. He had been asleep. He had been asleep. He had been asleep. He had been asleep. He had stayed. I had been. He had. He had been asleep. He had been asleep. He had been asleep. He had been asleep, but the little girl had been a little girl had a little girl had been. He had been a little girl had been a little. He washed, but the little girl had a little girl had a little. She was a little girl had a little girl had a little girl. \"I. \"anded a little, shepheted, and she was a drag. He was a little, and the little, but she had little girl had little girl had little girl had little girl had little girl had little. The little girl. She was a little girl. I was a little girl had a little girl. She was a little. He was a little. She was a little. She was a little. He was a little girl had a little girl had a little girl had. She had a little, and little. She had a little. She had a little girl. She had a little. She was a little. She had. She had. She had. She had. The little girl had. The little girl had. She had. The little. The little girl had. The little girl had. The little. The little girl had. The little. The little girl had. The little girl. The little. The little girl had. The little. The little girl had. The little girl had. The little. The little. The little. The little girl had. The little girl. The little girl had the little girl had the little. The little girl had the little girl had the little. The little. The little girl had the little. The little. The little girl had been. The little. The little. The little girl had the little. The little. The little. The little. The little. the little. The little. the little. The little. The little, the little. The little. the little. The little. the little. The little. The little girl. The little. The little. the little. The little girl. the little. The little. the little. The little. The little. The little. the little. The little. the little. The little. The little, and little, the little. the little. The little. The little. the little. The little. little. the little, and a little. The little. The little. and the. and a little. the little. I. The. The little. And a. and the. and the little. The little. and a. The little. The little. and the little. The little. and the little. and a little. The little. The little. The little. the little. The little. the little. the little. The little. The little. The little. the little. and the little. and the little as little. The little. He. The little. The little. The little. The little. The little. and the little. The little. The little. The little. the little. The little. The little. He. The little of the little the little as little. The little. The little. The little as little as little as a little of the little. The little. The little little. The little. The little. The little. The little. The little. The little. The little. The little. the little. The little. The little. The little girl. The little. The little. The little. The little. The little girl. The little. The little little. The little. The little. The little. The little. The little. The little little little. The little. The little. the little girl. The little. the little. The little. The little. The little. the little. the little girl. the little. A little. A little. A little girl. A little."
+      "errors": 16,
+      "wer": 0.06926406926406926,
+      "hypothesis": "Because you are sleeping in the sun of conquering, the lovely rose princess has become a fiddle without a bow, or poor shaggy, sits there, a cooing dove. He has gone and gone for good, answered Polychrome, who had managed to squeeze into the room beside the dragon, and had witnessed the occurrences with much interest. I have remained a prisoner only because I wished to be one. And with this he stepped forward and burst the stout chains as easily as if they had been threads. The little girl had been asleep, but she heard the raps and opened the door. The king has fled in disgrace, and your friends are asking for you. I begged Rugged Owen to go to send him away, but he would not do so. I also offered to help you run it to escape, but he would not go. He eats and sleeps very steadily, replied the new king. I hope he doesn't work too hard, said Shaggy. He doesn't work at all. In fact, there is nothing he can do in these dominions as well as our loans whose numbers are so great that it worries us to keep them all busy. Not exactly returned Calico. Where is my brother now? inquired Shaggy, in the metal forest. Where is that? The middle forest is in the great domed cavern, the largest in all our dominions, replied Calico."
     },
     {
       "file": "medium-01.wav",
       "class": "medium",
       "duration_s": 27.62,
-      "latency_ms": 1069.0783050000002,
+      "latency_ms": 749.667777,
       "latencies_ms": [
-        933.131325,
-        1069.0783050000002,
-        1085.9399640000001
+        700.583745,
+        749.667777,
+        769.2885
       ],
-      "rtf": 0.03870667288196959,
+      "rtf": 0.027142207711803038,
       "words": 87,
-      "errors": 1,
-      "wer": 0.011494252873563218,
-      "hypothesis": "She was four years older than I to be sure, and had seen more of the world, but I was a boy and she was a girl, and I resented her protecting manner. This change came about from an adventure we had together. One day when I rode over to the Shimerdas, I found Antonia starting off on foot for Russian Peter's house, to borrow a spade ambroshe needed. There had been another black frost the night before, and the air was clear and heady as wine."
+      "errors": 4,
+      "wer": 0.04597701149425287,
+      "hypothesis": "She was four years older than I to be sure, and had seen more of the world, but I was a boy and she was a girl, and I resented her protecting manner. This change came about from an adventure we had together. One day when I rode over to the shamaredas, I found Antonia starting off on foot for Russian Peter's house to borrow a spade ambroshenated. There had been another black frost the night before, and the air was clear and heavy as wine."
     },
     {
       "file": "medium-02.wav",
       "class": "medium",
       "duration_s": 25.9,
-      "latency_ms": 900.574783,
+      "latency_ms": 657.956661,
       "latencies_ms": [
-        879.830476,
-        900.574783,
-        919.0103349999999
+        644.51259,
+        657.956661,
+        659.142013
       ],
-      "rtf": 0.034771227142857145,
+      "rtf": 0.02540373208494209,
       "words": 81,
       "errors": 1,
       "wer": 0.012345679012345678,
-      "hypothesis": "I imagine there were several kinds of old-fashioned Christmases, but it could hardly be worse than a chop at my chambers, or horror of horrors at the club, or my cousin Lucy's notion of what she calls the festive season. Festive? Yes, the reply was written in a sprawling feminine hand. It was a little vague. It appeared that the terms would be five guineas, but there was no mention of the length of time which that fee would cover."
+      "hypothesis": "I imagine there were several kinds of old-fashioned Christmases, but it could hardly be worse than a chop at my chambers, or horror of horrors at the club, or my cousin Lucy's notion of what she calls the festive season. Festive, yes, the reply was written in a sprawling feminine hand. It was a little vague. It appeared that the terms would be five guineas, but there was no mention of the length of time which that fee would cover."
     },
     {
       "file": "medium-03.wav",
       "class": "medium",
       "duration_s": 32.84,
-      "latency_ms": 1173.6656679999999,
+      "latency_ms": 817.553744,
       "latencies_ms": [
-        1111.890075,
-        1173.6656679999999,
-        1191.322207
+        815.555859,
+        817.553744,
+        839.831216
       ],
-      "rtf": 0.03573890584652862,
+      "rtf": 0.024895059196102312,
       "words": 93,
-      "errors": 3,
-      "wer": 0.03225806451612903,
-      "hypothesis": "But, with full ravishment the hours of prime, singing, received they in the midst of leaves that ever bore a burden to their rhymes. All waters that on earth most limpid are would seem to have within themselves some mixture compared with that which nothing doth conceal. Thou makest me remember where and what Prosopina that moment was when lost her mother her and she herself the spring. I do not think there's shown so great a light under the lids of Venus when transfixed by her own son beyond his usual custom."
+      "errors": 1,
+      "wer": 0.010752688172043012,
+      "hypothesis": "But with full ravishment, the hours of prime singing received they in the midst of leaves that ever bore a burden to their rhymes. All waters that on earth most limpid are would seem to have within themselves some mixture compared with that which nothing doth conceal. Thou makest me remember where and what Prosopina that moment was when lost her mother, her, and she herself the spring. I do not think there shone so great a light under the lids of Venus, when transfixed by her own son beyond his usual custom."
     },
     {
       "file": "medium-04.wav",
       "class": "medium",
       "duration_s": 31.81,
-      "latency_ms": 1083.772811,
+      "latency_ms": 779.8320749999999,
       "latencies_ms": [
-        1048.933185,
-        1083.772811,
-        1113.7062760000001
+        743.7355620000001,
+        779.8320749999999,
+        792.902525
       ],
-      "rtf": 0.03407019210939956,
+      "rtf": 0.024515312008802262,
       "words": 83,
-      "errors": 1,
-      "wer": 0.012048192771084338,
-      "hypothesis": "On the last Saturday in April, the New York Times published an account of the strike complications which were delaying Alexander's New Jersey Bridge, and stated that the engineer himself was in town and at his office on West 10th Street. Over the fireplace, there was a large, old-fashioned, gilt mirror. He rose and crossed the room quickly. Of course I know, Bartley, she said at last, that after this you won't owe me the least consideration. But we sail on Tuesday."
+      "errors": 0,
+      "wer": 0.0,
+      "hypothesis": "On the last Saturday in April, the New York Times published an account of the strike complications which were delaying Alexander's New Jersey Bridge, and stated that the engineer himself was in town and at his office on West Tenth Street. Over the fireplace there was a large old-fashioned gilt mirror. He rose and crossed the room quickly. Of course, I know, Bartley, she said, at last, that after this you won't owe me the least consideration, but we sail on Tuesday."
     },
     {
       "file": "medium-05.wav",
       "class": "medium",
       "duration_s": 25.27,
-      "latency_ms": 768.2101660000001,
+      "latency_ms": 555.673451,
       "latencies_ms": [
-        764.812801,
-        768.2101660000001,
-        794.9074270000001
+        555.62578,
+        555.673451,
+        574.494745
       ],
-      "rtf": 0.030400085714285714,
+      "rtf": 0.02198945195884448,
       "words": 64,
       "errors": 4,
       "wer": 0.0625,
-      "hypothesis": "Captain Frayer says that the scenery is delightful, abandoned indeed by God and man, almost. In the valley of the shadow of death, he is with us. You have not been long in the colony, Mr. Meeken. If you please, said Meeken gravely. Pray help yourself to whine. Have you many visitors, Captain Burgess? Very few. I was quartered with him at Sarah Island."
+      "hypothesis": "Captain Frayer says that the scenery is delightful, abandoned indeed by God and man, almost, and the valley of the shadow of death, he is with us. You have not been long in the colony, Mr. Meekin. If you please, said Meeken gravely, pray help yourself to wine. Have you any visitors, Captain Burgess? Very few. I was quartered with him at Sarah Island."
     },
     {
       "file": "medium-06.wav",
       "class": "medium",
       "duration_s": 32.33,
-      "latency_ms": 1032.97032,
+      "latency_ms": 824.187805,
       "latencies_ms": [
-        1031.447442,
-        1032.97032,
-        1067.950403
+        741.5077060000001,
+        824.187805,
+        994.146305
       ],
-      "rtf": 0.03195082957005877,
+      "rtf": 0.025492972626043924,
       "words": 78,
       "errors": 1,
       "wer": 0.01282051282051282,
-      "hypothesis": "In those very early times there was a man named Deukalian, and he was the son of Prometheus. After Jupiter had bound Prometheus on Mount Caucasus and had sent diseases and cares into the world, men became very, very wicked. These men, he said to his mighty company, are nothing but a source of trouble. But men kept on fighting and robbing, even while the rain was pouring down, and the sea was coming up over the land."
+      "hypothesis": "In those very early times, there was a man named Decalion, and he was the son of Prometheus. After Jupiter had bound Prometheus on Mount Caucasus, and had sent diseases and cares into the world, men became very, very wicked. These men, he said to his mighty company, are nothing but a source of trouble, but men kept on fighting and robbing, even while the rain was pouring down, and the sea was coming up over the land."
     },
     {
       "file": "short-01.wav",
       "class": "short",
       "duration_s": 6.24,
-      "latency_ms": 113.95590899999999,
+      "latency_ms": 149.268094,
       "latencies_ms": [
-        113.807087,
-        113.95590899999999,
-        114.600933
+        148.517018,
+        149.268094,
+        150.990447
       ],
-      "rtf": 0.01826216490384615,
+      "rtf": 0.023921168910256408,
       "words": 16,
       "errors": 0,
       "wer": 0.0,
@@ -171,13 +171,13 @@
       "file": "short-02.wav",
       "class": "short",
       "duration_s": 3.72,
-      "latency_ms": 60.140523,
+      "latency_ms": 75.657658,
       "latencies_ms": [
-        59.692751,
-        60.140523,
-        60.479301
+        74.068224,
+        75.657658,
+        76.489921
       ],
-      "rtf": 0.016166807258064516,
+      "rtf": 0.02033808010752688,
       "words": 11,
       "errors": 0,
       "wer": 0.0,
@@ -187,13 +187,13 @@
       "file": "short-03.wav",
       "class": "short",
       "duration_s": 4.72,
-      "latency_ms": 84.152907,
+      "latency_ms": 109.660503,
       "latencies_ms": [
-        82.339394,
-        84.152907,
-        84.43878000000001
+        108.128817,
+        109.660503,
+        112.883606
       ],
-      "rtf": 0.017829005720338985,
+      "rtf": 0.02323315741525424,
       "words": 16,
       "errors": 0,
       "wer": 0.0,
@@ -203,13 +203,13 @@
       "file": "short-04.wav",
       "class": "short",
       "duration_s": 9.83,
-      "latency_ms": 248.82812800000002,
+      "latency_ms": 239.39356,
       "latencies_ms": [
-        208.671127,
-        248.82812800000002,
-        264.99424300000004
+        238.19604,
+        239.39356,
+        256.600522
       ],
-      "rtf": 0.02531313611393693,
+      "rtf": 0.024353363173957275,
       "words": 26,
       "errors": 0,
       "wer": 0.0,
@@ -219,13 +219,13 @@
       "file": "short-05.wav",
       "class": "short",
       "duration_s": 9.49,
-      "latency_ms": 197.141848,
+      "latency_ms": 199.821299,
       "latencies_ms": [
-        192.477512,
-        197.141848,
-        209.059847
+        194.451346,
+        199.821299,
+        202.30452400000001
       ],
-      "rtf": 0.020773640463645944,
+      "rtf": 0.021055985142255006,
       "words": 19,
       "errors": 1,
       "wer": 0.05263157894736842,
@@ -235,13 +235,13 @@
       "file": "short-06.wav",
       "class": "short",
       "duration_s": 5.91,
-      "latency_ms": 145.133828,
+      "latency_ms": 145.480381,
       "latencies_ms": [
-        144.782071,
-        145.133828,
-        145.453173
+        112.10625300000001,
+        145.480381,
+        157.28762700000001
       ],
-      "rtf": 0.02455733130287648,
+      "rtf": 0.024615969712351943,
       "words": 12,
       "errors": 1,
       "wer": 0.08333333333333333,
@@ -251,13 +251,13 @@
       "file": "short-07.wav",
       "class": "short",
       "duration_s": 8.46,
-      "latency_ms": 203.79798,
+      "latency_ms": 209.977227,
       "latencies_ms": [
-        202.35803199999998,
-        203.79798,
-        205.328067
+        208.376942,
+        209.977227,
+        221.786593
       ],
-      "rtf": 0.024089595744680847,
+      "rtf": 0.02482000319148936,
       "words": 28,
       "errors": 0,
       "wer": 0.0,
@@ -267,13 +267,13 @@
       "file": "short-08.wav",
       "class": "short",
       "duration_s": 7.88,
-      "latency_ms": 180.270151,
+      "latency_ms": 180.869061,
       "latencies_ms": [
-        141.498085,
-        180.270151,
-        180.541536
+        180.718474,
+        180.869061,
+        189.010071
       ],
-      "rtf": 0.02287692271573604,
+      "rtf": 0.02295292652284264,
       "words": 17,
       "errors": 2,
       "wer": 0.11764705882352941,
@@ -283,13 +283,13 @@
       "file": "short-09.wav",
       "class": "short",
       "duration_s": 3.94,
-      "latency_ms": 53.580621,
+      "latency_ms": 71.9442,
       "latencies_ms": [
-        53.13822,
-        53.580621,
-        54.920281
+        70.457949,
+        71.9442,
+        72.826206
       ],
-      "rtf": 0.013599142385786803,
+      "rtf": 0.018259949238578682,
       "words": 6,
       "errors": 6,
       "wer": 1.0,
@@ -299,13 +299,13 @@
       "file": "short-10.wav",
       "class": "short",
       "duration_s": 7.17,
-      "latency_ms": 146.7851,
+      "latency_ms": 149.420509,
       "latencies_ms": [
-        133.417166,
-        146.7851,
-        154.27044
+        124.83744200000001,
+        149.420509,
+        187.062329
       ],
-      "rtf": 0.020472119944211994,
+      "rtf": 0.020839680474198048,
       "words": 19,
       "errors": 3,
       "wer": 0.15789473684210525,
@@ -315,13 +315,13 @@
       "file": "silence-01.wav",
       "class": "silence",
       "duration_s": 10.0,
-      "latency_ms": 0.253872,
+      "latency_ms": 0.276901,
       "latencies_ms": [
-        0.25376,
-        0.253872,
-        0.254186
+        0.27570900000000004,
+        0.276901,
+        0.276917
       ],
-      "rtf": 0.0000253872,
+      "rtf": 0.0000276901,
       "words": 0,
       "errors": 0,
       "wer": null,
@@ -331,17 +331,17 @@
       "file": "two-minute-01.wav",
       "class": "two-minute",
       "duration_s": 115.78,
-      "latency_ms": 38979.051127,
+      "latency_ms": 3779.265769,
       "latencies_ms": [
-        38421.226689999996,
-        38979.051127,
-        39133.81845100001
+        3571.652877,
+        3779.265769,
+        4794.499178
       ],
-      "rtf": 0.33666480503541196,
+      "rtf": 0.03264178415097599,
       "words": 310,
-      "errors": 697,
-      "wer": 2.2483870967741937,
-      "hypothesis": "\"I'm not a bad person, but I'm not a bad person. I'm not a bad person, but I'm not a bad person. I'm not a bad person, but I'm not a bad person. I'm not a bad person, but I'm not a bad person. I'm not a bad person, but I'm not a bad person. I'm not a bad person, but I'm not a bad person. I'm not a bad person, but I'm not a bad person. I'm not a bad person, but I'm not a bad person. I'm not a bad person, but I'm not a bad person. I'm not a bad person, but I'm not a bad person. I'm not a bad person, but I'm not a bad person. I'm not a bad person, but I'm not a bad person. I'm not a bad person, but I'm not a bad person. I'm not a bad person, but I'm not a bad person. I'm not a bad person, but I'm not a bad person. I'm not a bad person, but I'm not a bad person. I'm not a bad person, but I'm not a bad person. I'm not a bad person, but I'm not a bad person, but I'm not a bad person, but I'm not a bad person, but I'm not a bad person, but I'm not a bad person, but I'm not a bad person, but I'm not a bad person, but I'm not a bad person, but I'm not a bad person, but I'm not a bad person, but I'm not a bad person, but I'm not a bad person, but I'm not a bad person, but I'm not a bad person, but I'm not a bad person, but I'm not a bad person, but I'm not a bad person, but I'm not a bad person, but I'm not a bad person, but I'm not a bad person, but I'm not a bad person, but I'm not a bad person, but I'm not a bad person, I'm not a bad person, I'm not a bad person, I'm not a bad person, I'm not a bad person, I'm not a bad person, I'm not a bad person, I'm not a bad person, I'm not a bad, I'm not a bad, I'm a bad, I, I'm not a bad I, I's, I'm not, I's not, I'm not, I'm not, I'm not, I'm not, I'm not, I'm not, I'm not, I'm, I'm not, I'm, I'm not, I'm, I'm not, I'm, I'm not, I'm, I'm not, I'm not, I'm, I'm not, I'm, I'm not, I'm, I'm not, I'm, I'm not, I'm, I'm not, I'm, I'm not, I's, I'm not, I'm not, I'm not, I'm not, I'm, I'm not, I'm, I'm not, I'm, I'm not, I'm not, I'm not, I'm not, I'm, I'm not, I'm, I'm not, I'm, I'm not, I'm, I'm not, I'm, I'm not, I'm, I'm not, I'm not, I'm, I'm not, I'm not, I'm not, I'm, I'm not, I'm, I'm, I'm, I'm, I'm, I'm, I'm, I'm, I'm, I'm, I'm, I'm, I'm, I'm, I'm, I'm, I'm, I'm, I'm, I's, I'm, I'm, I'm, I'm, I'm, I'm, I'm, I'm, I's, I'm, I'm, I'm, I'm, I'm, I'm, I'm, I'm, I'm, I'm, I'm, I'm, I'm, I, I'm, I'm, I'm, I'm, I, I'm, I'm, I'm, I'm, I, I'm, I, I, I'm, I'm, I, I'm, I, I'm, I'm, I'm, I'm, I, I'm, I'm, I'm, I'm, I'm, I'm, I'm, I'm, I'm, I'm, I'm, I'm, I'm, I'm, I'm, I'm, I'm, I'm, I'm, I'm, I'm, I'm, I'm, I'm, I'm, I'm, I'm, I'm, I'm, I'm, I'm, I'm, I'm, I'm, I'm, I'm, I'm, I'm, I'm, I'm, I'm, I'm, I'm, I'm, I'm, I'm, I'm, I'm, I'm, I'm, I'm, I'm, I'm, I'm, I'm, I'm, I'm, I'm, I'm, I'm, I'm, I'm, I'm, I'm, I'm, I'm, I'm, I'm, I'm, I'm, I'm, I'm, I'm, I'm, I'm, I'm, I'm, I'm, I'm, I'm, I'm, I'm, I'm, I'm, I'm, I'm, I'm, I'm, I'm, I'm, I'm, I'm, I'm, I'm, I'm, I'm, I'm, I, I'm, I'm, I'm, I'm, I'm, I'm, I'm, I'm, I'm, I'm, I'm, I'm, I'm, I'm, I'm, I'm, I'm, I'm, I'm, I'm, I'm, I'm, I'm, I'm, I'm, I'm, I'm, I'm, I'm, I'm, I'm, I'm, I'm, I'm, I'm, I, I'm, I'm, I'm, I'm, I, I, I, I, I'm, I'm, I'm, I'm, I'm, I, I'm, I'm, I, I'"
+      "errors": 17,
+      "wer": 0.054838709677419356,
+      "hypothesis": "Fuchs brought up a sack of potatoes and a piece of cured pork from the cellar, and grandmother packed some loaves of Saturday's bread, a jar of butter and several pumpkin pies in the straw of the wagon-box Occasionally one of the horses would tear off with his teeth. A plant full of blossoms and walk along, munching it, the flowers nodding in time to his bites as he ate down toward them. It's no better than a badger hole, no proper dug out at all. Now why is that auto presently against one of those banks? I saw a sort of shed, stashed with the same wine-colored grass that grew everywhere. Very glad, very glad, she ejaculated. Goal, get fixed up comfortable after a while, Mrs. Schneerta, make good house, my grandmother always spoke in a very loud tone to foreigners. As if they were deaf, she made Mrs. Shemir to understand the friendly intention of our visit, and the Bohemian woman handled the loaves of bread and even smelled them, and examined the pies with lively curiosity, exclaiming much good, much think. The family had been living on corn cakes and sorghum molasses for three days. I remembered what the conductor had said about her eyes. Her skin was brown too, and in her cheeks she had a glow of rich, dark color. Even from a distance one could see that there was something strange about this boy. He was born like that. The others are smart, Ambrose. He made good farmer. He struck Ambrose on the back. And the boy smiled knowingly. At that moment the father came out of the hole in the bank. It was so long that it bushed out behind his ears and made him look like the old portrait I remember in Virginia. I noticed how white and well-shaped his own hands were."
     }
   ]
 }

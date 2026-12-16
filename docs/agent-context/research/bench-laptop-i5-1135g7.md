@@ -1,6 +1,6 @@
 # Laptop benchmark — i5-1135G7, 2026-12-16
 
-Development laptop, 4 threads, sherpa-onnx 2.0.4, release build. **Not phone numbers.** Raw data: `bench/results/`. Method: `bench/README.md`.
+Development laptop, 4 threads, sherpa-onnx 2.0.4, release build. **Not phone numbers.** Raw data: `bench/results/` (current files are the split runs; the one-pass files are in git history at `f634d90`). Method: `bench/README.md`.
 
 ## All 20 clips, one pass per clip
 
@@ -31,3 +31,13 @@ Peak RSS in MB / time in ms:
 1. One-pass decoding of long clips is out for every model. Split into pieces of at most 20 s.
 2. Parakeet 0.6B is above the 1.2 GB pass bar from about 10 s of audio even when split. Unless the phone measures lower, it fails the user's bar, and Parakeet 110M is the best model that passes. The user decides whether to raise the bar for phones with a lot of RAM.
 3. 110M is close in accuracy here (3.4% vs 2.5%) at about a third of the time and memory. This set is read American English; own-voice clips could change that.
+
+## After splitting into pieces of at most 20 s (T32)
+
+| Model | 30 s class p50 / p95 | 2 min clip | WER | Peak RSS | Pass bar |
+|---|---|---|---|---|---|
+| Parakeet 0.6B v2 int8 | 2.4 s / 3.4 s | 9.0 s | 2.5% | 1497 MB | fails time and memory |
+| Parakeet 110M int8 | 0.8 s / 1.1 s | 3.3 s | 3.5% | 504 MB | passes |
+| Moonshine v2 tiny-en | 0.7 s / 1.0 s | 3.8 s | 5.6% | 249 MB | passes |
+
+Moonshine no longer repeats itself. No cut landed inside a word in the clips checked, but a sentence that ends at a cut sometimes loses its full stop ("wish to be one And with this").
