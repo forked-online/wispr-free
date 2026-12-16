@@ -1,3 +1,9 @@
+#![deny(clippy::unwrap_used, clippy::expect_used, clippy::panic)]
+#![cfg_attr(test, allow(clippy::unwrap_used, clippy::expect_used, clippy::panic))]
+
+pub mod error;
 pub mod text;
+
+pub use error::{CoreError, Result};
 
 pub const VERSION: &str = env!("CARGO_PKG_VERSION");

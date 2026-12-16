@@ -32,3 +32,4 @@ Lowest-numbered open issue whose `Depends on` tickets are closed. Order: Track A
 - 2026-12-16 — T04 (#5): Tauri v2 + React scaffold in `app/`, identifier `online.forked.wisprfree`. Desktop window verified on Xvfb showing the core version. Open point for T41: `run()` returns `Result`, so check that startup errors surface on Android.
 - 2026-12-16 — T05 (#6): GitHub Actions CI (fmt, clippy, cargo test, tsc, vitest). PRs into `develop` now merge only on green.
 - 2026-12-16 — T10–T13 (#7–#10): spike app built and run on an API 35 emulator. Mic works without a foreground service; `commitText` works mid-draft and over a selection. Results and design findings in `research/emulator-api35-spikes.md`. The user then stopped emulator work: Linux first, phone later. Issues stay open for the iQOO run.
+- 2026-12-16 — T20 (#13): `CoreError` + `Result`; clippy denies unwrap/expect/panic outside tests.
