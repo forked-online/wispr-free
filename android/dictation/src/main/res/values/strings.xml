@@ -1,0 +1,5 @@
+<resources>
+    <string name="dictation_accessibility_label">Wispr Free dictation</string>
+    <string name="dictation_accessibility_description">Watches which text box has focus so Wispr Free can show its microphone button. When you tap the button, it reads the text in that box to place your new words correctly; this stays on your phone and is never stored or sent. The microphone is on only after your tap, until you tap check or cancel. Password fields are never read.</string>
+    <string name="dictation_accessibility_summary">Focus tracking for on-device voice dictation; never reads password fields.</string>
+</resources>
