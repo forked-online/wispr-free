@@ -95,14 +95,11 @@ jobs:
           cache-dependency-path: app/pnpm-lock.yaml
       - name: Install Android SDK packages
         run: |
-          sdkmanager \
+          "$ANDROID_HOME/cmdline-tools/latest/bin/sdkmanager" \
             "platforms;android-36" \
             "platforms;android-37.0" \
             "build-tools;36.0.0" \
             "ndk;28.2.13676358"
-          echo "$ANDROID_HOME/cmdline-tools/latest/bin" >> "$GITHUB_PATH"
-          echo "$ANDROID_HOME/build-tools/36.0.0" >> "$GITHUB_PATH"
-          echo "$ANDROID_HOME/ndk/28.2.13676358/toolchains/llvm/prebuilt/linux-x86_64/bin" >> "$GITHUB_PATH"
           echo "NDK_HOME=$ANDROID_HOME/ndk/28.2.13676358" >> "$GITHUB_ENV"
       - name: Install Rust Android target
         run: rustup target add aarch64-linux-android
@@ -130,7 +127,7 @@ jobs:
             online.forked.wisprfree.core.EngineInterface \
             online.forked.wisprfree.core.FieldSnapshot \
             online.forked.wisprfree.core.Decision; do
-            apkanalyzer dex code --class "$class" "$apk" >/dev/null
+            "$ANDROID_HOME/cmdline-tools/latest/bin/apkanalyzer" dex code --class "$class" "$apk" >/dev/null
             echo "$class present under its original name"
           done
       - uses: actions/upload-artifact@330a01c490aca151604b8cf639adc76d48f6c5d4 # v5.0.0
