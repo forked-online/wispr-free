@@ -1,0 +1,6 @@
+<resources>
+    <item name="native_single" type="id" />
+    <item name="native_multiline" type="id" />
+    <item name="native_password" type="id" />
+    <item name="native_sensitive" type="id" />
+</resources>

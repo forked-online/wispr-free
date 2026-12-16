@@ -3,7 +3,7 @@
 ## Current state
 - Planning, license and toolchain done. Autonomous build started 2026-12-16; GitHub issues track per-ticket progress.
 - All work lands on `develop` through one reviewed PR per ticket. `main` gets a single final PR that the user merges.
-- The iQOO Neo 10R is not connected, so device gates run on an x86_64 emulator and are **provisional**.
+- **Linux first (user, 2026-12-16):** no more emulator runs. Everything is implemented and verified on Linux (cargo, Vitest, JVM unit tests, Gradle compile). On-device tests wait for the iQOO Neo 10R; until then Gate 1 and Gate 2 are provisional and their issues stay open.
 
 ## Working agreement (user, 2026-12-16)
 - Orchestrator + reviewer: Claude. Workers run through **Orca** (`orca orchestration worker-start --worktree current --agent codex --model gpt-6-luna --effort medium`), never headless `codex exec`. Fallback: `--agent omp` with deepseek-v4.1-flash, high effort.
@@ -14,7 +14,7 @@
 - Only the user can: test on the iQOO, create the release key, merge to `main`, publish a release.
 
 ## Next step
-Lowest-numbered open issue whose `Depends on` tickets are closed. Order: T02, T04, T05, emulator spikes T10-T13, then Track A (T20 onward).
+Lowest-numbered open issue whose `Depends on` tickets are closed. Order: Track A (T20 onward), T35/T36 bench on Linux, T40-T42 binding, T50-T58 Kotlin service, T60-T65 UI, then the device session.
 
 ## Ledger
 - 2026-11-23 — User decisions: first test device **iQOO Neo 10R**; MVP language **English only**, Indian languages as the **final ticket**; license **GPL-3.0**; name **"Wispr Free" kept** (user accepts the trademark risk of being close to "Wispr Flow"). Proposed stack (pending verification): native Kotlin, sherpa-onnx, push-to-talk non-streaming ASR, ACTION_SET_TEXT splice insertion, Copy fallback, pinned-checksum model downloads, arm64 only.
@@ -31,3 +31,4 @@ Lowest-numbered open issue whose `Depends on` tickets are closed. Order: T02, T0
 - 2026-12-16 — T02 (#3): Cargo workspace, pinned toolchain 1.100.1, `wispr-core` with `join` stub + `VERSION`. 1 test green.
 - 2026-12-16 — T04 (#5): Tauri v2 + React scaffold in `app/`, identifier `online.forked.wisprfree`. Desktop window verified on Xvfb showing the core version. Open point for T41: `run()` returns `Result`, so check that startup errors surface on Android.
 - 2026-12-16 — T05 (#6): GitHub Actions CI (fmt, clippy, cargo test, tsc, vitest). PRs into `develop` now merge only on green.
+- 2026-12-16 — T10–T13 (#7–#10): spike app built and run on an API 35 emulator. Mic works without a foreground service; `commitText` works mid-draft and over a selection. Results and design findings in `research/emulator-api35-spikes.md`. The user then stopped emulator work: Linux first, phone later. Issues stay open for the iQOO run.

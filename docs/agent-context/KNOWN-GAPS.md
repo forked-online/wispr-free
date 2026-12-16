@@ -4,7 +4,8 @@ Live list. Remove an entry once it is verified or fixed.
 
 | Gap | Why it matters | Resolves via | Evidence |
 |---|---|---|---|
-| Background mic from the a11y service is unproven (docs list no exemption; AOSP source suggests one) | Core UX | AP-S1/AP-S2 on device | `research/android-platform.md` |
+| Background mic from the a11y service works on stock Android 15 (emulator) but is untested on OriginOS | Core UX | AP-S1 on the iQOO | `research/emulator-api35-spikes.md` |
+| Insertion checked only in a native EditText through `commitText`; Compose, WebView, `SET_TEXT` and real apps untested | Core UX | AP-S5/AP-S6 on the iQOO | `research/emulator-api35-spikes.md` |
 | vivo/OriginOS may disable the a11y service (one vendor reports ≤5 h) | Bubble disappears | SOAK + onboarding whitelist | `research/distribution-device.md` |
 | Device facts (Android 16/OriginOS 6, SM8635, 16 KB pages) come from spec sites only | Build targets | `adb getprop` at P1 start | `research/distribution-device.md` |
 | No published peak-RAM figure for Parakeet 0.6B int8 | Tier thresholds | BENCH | `research/speech-stack.md` |
