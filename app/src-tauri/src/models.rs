@@ -10,6 +10,8 @@ use wispr_core::manifest::{ModelEntry, ModelId, ModelManifest, Tier};
 use wispr_core::store::ModelStore;
 use wispr_core::{CoreError, Result as CoreResult};
 
+use crate::error::{ApiError, ApiResult, ErrorKind};
+
 const PROGRESS_INTERVAL: Duration = Duration::from_millis(100);
 
 #[derive(Clone, Debug, Eq, PartialEq, Serialize)]
@@ -32,30 +34,6 @@ enum ModelState {
     Ready,
     Active,
 }
-
-#[derive(Clone, Debug, Eq, PartialEq, Serialize)]
-#[serde(rename_all = "camelCase")]
-pub struct ApiError {
-    kind: ErrorKind,
-    /// For logs and details; the UI has its own words for each kind.
-    message: String,
-}
-
-#[derive(Clone, Copy, Debug, Eq, PartialEq, Serialize)]
-#[serde(rename_all = "camelCase")]
-enum ErrorKind {
-    Network,
-    Checksum,
-    Storage,
-    Cancelled,
-    Busy,
-    ModelInUse,
-    NotInstalled,
-    UnknownModel,
-    Internal,
-}
-
-type ApiResult<T> = std::result::Result<T, ApiError>;
 
 #[derive(Clone, Debug, Eq, PartialEq, Serialize)]
 #[serde(rename_all = "camelCase")]
