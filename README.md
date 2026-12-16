@@ -2,19 +2,44 @@
 
 **Speak instead of typing. Keep your Android keyboard.**
 
-Wispr Free is a planned on-device dictation app. Focus a supported text field, tap the floating mic, speak, then tap ✓ to transcribe and insert your draft. Download and switch between speech models; dictation is designed to work offline once a model is installed.
+Wispr Free is a free dictation app for Android. Tap a text box, tap the floating button, speak, then tap ✓. Your words go into the box. A speech model on your phone does the work, so your voice is never uploaded. After one model download, it is designed to work offline.
 
 ## Status
 
-An unsigned arm64 development APK can be built locally; there is no signed release yet. The first release will be a sideloaded APK for testers; a Google Play launch comes later, subject to policy review.
+**There is no release yet, and the app has not been confirmed on a real phone.**
+
+- **Built:** the setup, home, speech model and license screens, the floating button, recording, transcription, and inserting the text.
+- **Tested:** with automated tests and on a laptop.
+- **Not tested yet:** the microphone, the button, inserting text into real apps, speed and memory use on a phone. See the [known gaps](docs/agent-context/KNOWN-GAPS.md).
+
+The first release will be an APK file on GitHub. F-Droid and Google Play may follow. The [install guide](docs/install.md) is ready for that day.
+
+## Speech models
+
+English only for now. The app suggests one for your phone, and you can switch.
+
+| Name in the app | Model | Download |
+|---|---|---|
+| Most accurate | Parakeet TDT 0.6B v2 | 661 MB |
+| Balanced | Parakeet TDT 110M | 136 MB |
+| Light | Moonshine Tiny v2 | 44 MB |
+
+[`PRODUCT.md`](PRODUCT.md) describes what the app should do, and what must be proven before a release.
 
 ## Preview
 
-Open [`index.html`](index.html) in a browser. It works directly from disk without dependencies, a build step, or microphone access. The phone demo is a simulation: scrolling the "How" story drives it, and you can also tap the field, drag the floating mic bubble, record, and insert sample text. Rejected style explorations live in [`prototypes/`](prototypes/).
+Open [`index.html`](index.html) in a browser. The phone on that page is a simulation and never uses your microphone. Older design ideas are in [`prototypes/`](prototypes/).
 
-## Product
+## Build and test
 
-See [`PRODUCT.md`](PRODUCT.md) for the MVP scope, permission flow, compatibility limits, and release gates. Parakeet is a candidate, not a confirmed model. The first engineering milestone is validating recording and safe text insertion on an Android phone before committing to a speech runtime.
+[`android/README.md`](android/README.md) lists what you need and how to build the APK. The quick tests run on Linux, with the packages that the Rust job in [`ci.yml`](.github/workflows/ci.yml) installs:
+
+```sh
+cargo test --workspace
+(cd app && pnpm install --frozen-lockfile && pnpm test)
+```
+
+Maintainers: see [how to make a release](docs/release.md).
 
 ## License
 
