@@ -1,0 +1,398 @@
+use crate::{CoreError, Result};
+use serde::{Deserialize, Serialize};
+use std::collections::HashSet;
+
+const MAX_MANIFEST_BYTES: usize = 1024 * 1024;
+const MAX_FILE_BYTES: u64 = 2 * 1024 * 1024 * 1024;
+
+#[derive(Clone, Copy, Debug, Deserialize, Eq, Hash, PartialEq, Serialize)]
+#[serde(rename_all = "lowercase")]
+pub enum Tier {
+    High,
+    Standard,
+    Lite,
+}
+
+#[derive(Clone, Debug, Eq, PartialEq, Serialize)]
+#[serde(tag = "type", rename_all = "kebab-case", deny_unknown_fields)]
+pub enum Engine {
+    NemoTransducer {
+        encoder: SafeFileName,
+        decoder: SafeFileName,
+        joiner: SafeFileName,
+        tokens: SafeFileName,
+    },
+    MoonshineV2 {
+        encoder: SafeFileName,
+        merged_decoder: SafeFileName,
+        tokens: SafeFileName,
+    },
+}
+
+#[derive(Clone, Debug, Eq, Hash, PartialEq, Serialize)]
+pub struct SafeFileName(String);
+impl SafeFileName {
+    pub fn as_str(&self) -> &str {
+        &self.0
+    }
+}
+impl TryFrom<String> for SafeFileName {
+    type Error = CoreError;
+    fn try_from(value: String) -> Result<Self> {
+        let valid = !value.is_empty()
+            && value.len() <= 128
+            && !value.starts_with('.')
+            && value
+                .bytes()
+                .all(|b| b.is_ascii_alphanumeric() || matches!(b, b'.' | b'_' | b'-'));
+        if !valid {
+            return Err(invalid("name", "must be 1..=128 ASCII letters, digits, dot, underscore or hyphen and must not start with dot"));
+        }
+        Ok(Self(value))
+    }
+}
+
+#[derive(Clone, Debug, Eq, PartialEq, Serialize)]
+pub struct PinnedUrl(String);
+impl PinnedUrl {
+    pub fn as_str(&self) -> &str {
+        &self.0
+    }
+}
+impl TryFrom<String> for PinnedUrl {
+    type Error = CoreError;
+    fn try_from(value: String) -> Result<Self> {
+        // '%' and empty or dot segments are refused so nothing can normalise away the commit.
+        let pinned = value
+            .strip_prefix("https://huggingface.co/")
+            .is_some_and(|path| {
+                let segments: Vec<&str> = path.split('/').collect();
+                let plain = segments.iter().all(|segment| {
+                    !matches!(*segment, "" | "." | "..")
+                        && segment
+                            .bytes()
+                            .all(|b| b.is_ascii_alphanumeric() || matches!(b, b'.' | b'_' | b'-'))
+                });
+                plain
+                    && segments.windows(3).any(|window| {
+                        window[0] == "resolve" && window[1].len() == 40 && is_lower_hex(window[1])
+                    })
+            });
+        if !pinned {
+            return Err(invalid(
+                "url",
+                "must be an https huggingface.co URL pinned to a 40-character lowercase commit",
+            ));
+        }
+        Ok(Self(value))
+    }
+}
+
+#[derive(Clone, Debug, Eq, PartialEq, Serialize)]
+pub struct Sha256Hex(String);
+impl Sha256Hex {
+    pub fn as_str(&self) -> &str {
+        &self.0
+    }
+}
+impl TryFrom<String> for Sha256Hex {
+    type Error = CoreError;
+    fn try_from(value: String) -> Result<Self> {
+        if value.len() != 64 || !is_lower_hex(&value) {
+            return Err(invalid(
+                "sha256",
+                "must be 64 lowercase hexadecimal characters",
+            ));
+        }
+        Ok(Self(value))
+    }
+}
+
+#[derive(Clone, Debug, Eq, PartialEq, Serialize)]
+pub struct ModelFile {
+    name: SafeFileName,
+    url: PinnedUrl,
+    sha256: Sha256Hex,
+    size_bytes: u64,
+}
+impl ModelFile {
+    pub fn name(&self) -> &SafeFileName {
+        &self.name
+    }
+    pub fn url(&self) -> &PinnedUrl {
+        &self.url
+    }
+    pub fn sha256(&self) -> &Sha256Hex {
+        &self.sha256
+    }
+    pub fn size_bytes(&self) -> u64 {
+        self.size_bytes
+    }
+}
+
+#[derive(Clone, Debug, Eq, PartialEq, Serialize)]
+pub struct ModelEntry {
+    id: String,
+    tier: Tier,
+    languages: Vec<String>,
+    license: String,
+    attribution: String,
+    engine: Engine,
+    files: Vec<ModelFile>,
+}
+impl ModelEntry {
+    pub fn id(&self) -> &str {
+        &self.id
+    }
+    pub fn tier(&self) -> Tier {
+        self.tier
+    }
+    pub fn languages(&self) -> &[String] {
+        &self.languages
+    }
+    pub fn license(&self) -> &str {
+        &self.license
+    }
+    pub fn attribution(&self) -> &str {
+        &self.attribution
+    }
+    pub fn engine(&self) -> &Engine {
+        &self.engine
+    }
+    pub fn files(&self) -> &[ModelFile] {
+        &self.files
+    }
+}
+
+#[derive(Clone, Debug, Eq, PartialEq, Serialize)]
+pub struct ModelManifest {
+    version: u32,
+    models: Vec<ModelEntry>,
+}
+impl ModelManifest {
+    pub fn parse(json: &str) -> Result<Self> {
+        if json.len() > MAX_MANIFEST_BYTES {
+            return Err(invalid("manifest", "exceeds 1 MiB"));
+        }
+        let raw: RawManifest = serde_json::from_str(json).map_err(|e| {
+            let message = e.to_string();
+            // RawEngine is the only enum parsed here, so an unknown variant is always its tag.
+            if message.starts_with("unknown variant") {
+                invalid("engine.type", &message)
+            } else {
+                CoreError::InvalidManifest(message)
+            }
+        })?;
+        Self::try_from(raw)
+    }
+    pub fn version(&self) -> u32 {
+        self.version
+    }
+    pub fn models(&self) -> &[ModelEntry] {
+        &self.models
+    }
+    pub fn to_json(&self) -> Result<String> {
+        serde_json::to_string(self).map_err(|e| invalid("manifest", &e.to_string()))
+    }
+}
+
+#[derive(Deserialize)]
+#[serde(deny_unknown_fields)]
+struct RawManifest {
+    version: u32,
+    models: Vec<RawEntry>,
+}
+#[derive(Deserialize)]
+#[serde(deny_unknown_fields)]
+struct RawEntry {
+    id: String,
+    tier: String,
+    languages: Vec<String>,
+    license: String,
+    attribution: String,
+    engine: RawEngine,
+    files: Vec<RawFile>,
+}
+#[derive(Deserialize)]
+#[serde(tag = "type", rename_all = "kebab-case", deny_unknown_fields)]
+enum RawEngine {
+    NemoTransducer {
+        encoder: String,
+        decoder: String,
+        joiner: String,
+        tokens: String,
+    },
+    MoonshineV2 {
+        encoder: String,
+        merged_decoder: String,
+        tokens: String,
+    },
+}
+#[derive(Deserialize)]
+#[serde(deny_unknown_fields)]
+struct RawFile {
+    name: String,
+    url: String,
+    sha256: String,
+    size_bytes: u64,
+}
+
+impl TryFrom<RawManifest> for ModelManifest {
+    type Error = CoreError;
+    fn try_from(raw: RawManifest) -> Result<Self> {
+        if raw.version != 1 {
+            return Err(invalid("version", "only version 1 is supported"));
+        }
+        let mut ids = HashSet::new();
+        let models = raw
+            .models
+            .into_iter()
+            .map(|entry| {
+                if entry.id.is_empty()
+                    || entry.id.len() > 64
+                    || !entry
+                        .id
+                        .bytes()
+                        .all(|b| b.is_ascii_lowercase() || b.is_ascii_digit() || b == b'-')
+                {
+                    return Err(invalid("id", "must match [a-z0-9-]{1,64}"));
+                }
+                if !ids.insert(entry.id.clone()) {
+                    return Err(invalid("id", "duplicate model id"));
+                }
+                let tier = match entry.tier.as_str() {
+                    "high" => Tier::High,
+                    "standard" => Tier::Standard,
+                    "lite" => Tier::Lite,
+                    _ => return Err(invalid("tier", "must be high, standard or lite")),
+                };
+                if entry.languages.is_empty()
+                    || entry
+                        .languages
+                        .iter()
+                        .any(|language| !valid_language_tag(language))
+                {
+                    return Err(invalid(
+                        "languages",
+                        "must contain non-empty BCP-47 language tags",
+                    ));
+                }
+                if entry.license.trim().is_empty() {
+                    return Err(invalid("license", "must not be empty"));
+                }
+                if entry.attribution.trim().is_empty() {
+                    return Err(invalid("attribution", "must not be empty"));
+                }
+                if entry.files.is_empty() {
+                    return Err(invalid("files", "must not be empty"));
+                }
+                let mut names = HashSet::new();
+                let mut total = 0u64;
+                let files = entry
+                    .files
+                    .into_iter()
+                    .map(|file| {
+                        let name = SafeFileName::try_from(file.name)?;
+                        if !names.insert(name.as_str().to_owned()) {
+                            return Err(invalid("files.name", "duplicate file name"));
+                        }
+                        let url = PinnedUrl::try_from(file.url)?;
+                        let sha256 = Sha256Hex::try_from(file.sha256)?;
+                        if file.size_bytes == 0 || file.size_bytes > MAX_FILE_BYTES {
+                            return Err(invalid("size_bytes", "must be between 1 byte and 2 GiB"));
+                        }
+                        total = total
+                            .checked_add(file.size_bytes)
+                            .ok_or_else(|| invalid("size_bytes", "total size overflow"))?;
+                        if total > MAX_FILE_BYTES {
+                            return Err(invalid("size_bytes", "entry total exceeds 2 GiB"));
+                        }
+                        Ok(ModelFile {
+                            name,
+                            url,
+                            sha256,
+                            size_bytes: file.size_bytes,
+                        })
+                    })
+                    .collect::<Result<Vec<_>>>()?;
+                let engine = match entry.engine {
+                    RawEngine::NemoTransducer {
+                        encoder,
+                        decoder,
+                        joiner,
+                        tokens,
+                    } => Engine::NemoTransducer {
+                        encoder: SafeFileName::try_from(encoder)?,
+                        decoder: SafeFileName::try_from(decoder)?,
+                        joiner: SafeFileName::try_from(joiner)?,
+                        tokens: SafeFileName::try_from(tokens)?,
+                    },
+                    RawEngine::MoonshineV2 {
+                        encoder,
+                        merged_decoder,
+                        tokens,
+                    } => Engine::MoonshineV2 {
+                        encoder: SafeFileName::try_from(encoder)?,
+                        merged_decoder: SafeFileName::try_from(merged_decoder)?,
+                        tokens: SafeFileName::try_from(tokens)?,
+                    },
+                };
+                let roles: Vec<&SafeFileName> = match &engine {
+                    Engine::NemoTransducer {
+                        encoder,
+                        decoder,
+                        joiner,
+                        tokens,
+                    } => vec![encoder, decoder, joiner, tokens],
+                    Engine::MoonshineV2 {
+                        encoder,
+                        merged_decoder,
+                        tokens,
+                    } => vec![encoder, merged_decoder, tokens],
+                };
+                if roles.iter().any(|role| !names.contains(role.as_str())) {
+                    return Err(invalid(
+                        "engine",
+                        "every engine role must name a file in files",
+                    ));
+                }
+                Ok(ModelEntry {
+                    id: entry.id,
+                    tier,
+                    languages: entry.languages,
+                    license: entry.license,
+                    attribution: entry.attribution,
+                    engine,
+                    files,
+                })
+            })
+            .collect::<Result<Vec<_>>>()?;
+        Ok(Self {
+            version: raw.version,
+            models,
+        })
+    }
+}
+
+fn invalid(field: &str, reason: &str) -> CoreError {
+    CoreError::InvalidManifest(format!("{field}: {reason}"))
+}
+
+fn valid_language_tag(language: &str) -> bool {
+    let mut subtags = language.split('-');
+    let Some(primary) = subtags.next() else {
+        return false;
+    };
+    (2..=8).contains(&primary.len())
+        && primary.bytes().all(|byte| byte.is_ascii_alphabetic())
+        && subtags.all(|subtag| {
+            (1..=8).contains(&subtag.len())
+                && subtag.bytes().all(|byte| byte.is_ascii_alphanumeric())
+        })
+}
+
+fn is_lower_hex(value: &str) -> bool {
+    value
+        .bytes()
+        .all(|b| b.is_ascii_digit() || (b'a'..=b'f').contains(&b))
+}
