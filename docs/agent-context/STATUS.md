@@ -37,3 +37,4 @@ Lowest-numbered open issue whose `Depends on` tickets are closed. Order: Track A
 - 2026-12-16 — T22 (#15): `assets/models.json` with pinned, locally hashed files for all three tiers. Model files cached in `~/.cache/wispr-free/models` for later tests.
 - 2026-12-16 — T23 (#16): `install_file` streams, hashes, size-caps and atomically publishes a model file.
 - 2026-12-16 — T24 (#17): `download_model` with stall timeout, cancel, progress and directory-level atomic publish. Real Moonshine download verified.
+- 2026-12-16 — T25 (#18): `ModelStore` (installed/active/activate/delete/bytes_used) with atomic state file and validated `ModelId`.

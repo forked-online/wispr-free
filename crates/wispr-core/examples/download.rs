@@ -20,7 +20,7 @@ fn run() -> wispr_core::Result<()> {
     let entry = manifest
         .models()
         .iter()
-        .find(|entry| entry.id() == model_id)
+        .find(|entry| entry.id().as_str() == model_id)
         .ok_or_else(|| {
             wispr_core::CoreError::InvalidManifest(format!("unknown model id: {model_id}"))
         })?;

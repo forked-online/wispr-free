@@ -88,7 +88,7 @@ impl Drop for PartialDirectory {
     }
 }
 
-fn remove_path_without_following_symlink(path: &Path) -> Result<()> {
+pub(crate) fn remove_path_without_following_symlink(path: &Path) -> Result<()> {
     match fs::symlink_metadata(path) {
         Ok(meta) if meta.file_type().is_symlink() || meta.is_file() => {
             fs::remove_file(path).map_err(Into::into)
@@ -100,7 +100,7 @@ fn remove_path_without_following_symlink(path: &Path) -> Result<()> {
     }
 }
 
-fn sync_directory(path: &Path) -> Result<()> {
+pub(crate) fn sync_directory(path: &Path) -> Result<()> {
     #[cfg(unix)]
     File::open(path)?.sync_all()?;
     #[cfg(not(unix))]
@@ -126,7 +126,7 @@ fn publish_directory(
     models_dir: &Path,
     partial: &mut PartialDirectory,
 ) -> Result<()> {
-    let destination = models_dir.join(entry.id());
+    let destination = models_dir.join(entry.id().as_str());
     if fs::symlink_metadata(&destination).is_err() {
         fs::rename(&partial.path, &destination)?;
         partial.committed = true;
@@ -166,7 +166,7 @@ fn download_with_opener<F>(
 where
     F: FnMut(&ModelFile) -> Result<(Box<dyn Read>, Option<u64>)>,
 {
-    let destination = models_dir.join(entry.id());
+    let destination = models_dir.join(entry.id().as_str());
     if model_directory_complete(entry, &destination) {
         return Ok(());
     }
