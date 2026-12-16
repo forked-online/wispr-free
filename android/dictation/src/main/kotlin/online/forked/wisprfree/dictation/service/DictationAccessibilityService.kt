@@ -15,13 +15,10 @@ import android.util.Log
 import android.view.accessibility.AccessibilityEvent
 import android.view.accessibility.AccessibilityNodeInfo
 import android.widget.Toast
-import online.forked.wisprfree.core.Engine
-import online.forked.wisprfree.core.activeModel
 import online.forked.wisprfree.dictation.R
 import online.forked.wisprfree.dictation.capture.AndroidPcmSource
 import online.forked.wisprfree.dictation.engine.EngineHolder
-import online.forked.wisprfree.dictation.engine.RustSpeechEngine
-import online.forked.wisprfree.dictation.engine.modelsRoot
+import online.forked.wisprfree.dictation.engine.engineSource
 import online.forked.wisprfree.dictation.insertion.AccessibilityField
 import online.forked.wisprfree.dictation.insertion.copyTranscript
 import online.forked.wisprfree.dictation.session.DictationController
@@ -51,10 +48,10 @@ class DictationAccessibilityService : AccessibilityService() {
 
     override fun onServiceConnected() {
         if (controller != null) return
-        val root = modelsRoot(this).path
+        val source = engineSource(this)
         val engine = EngineHolder(
-            activeModel = { activeModel(root) },
-            load = { RustSpeechEngine(Engine.load(root)) },
+            activeModel = source.activeModel,
+            load = source.load,
             callbacks = { handler.post(it) },
             log = ::log,
         )
@@ -75,7 +72,8 @@ class DictationAccessibilityService : AccessibilityService() {
 
     private fun updateFocus() {
         val controller = controller ?: return
-        val node = findFocus(AccessibilityNodeInfo.FOCUS_INPUT)
+        // Refreshed, because without an event Android's cached answer can be out of date.
+        val node = findFocus(AccessibilityNodeInfo.FOCUS_INPUT)?.takeIf { it.refresh() && it.isFocused }
         if (node == null && controller.state.phase is Phase.Recording && !grace.missing(SystemClock.uptimeMillis())) {
             evaluateFocusIn(FOCUS_RECHECK_MILLIS)
             return
@@ -85,6 +83,8 @@ class DictationAccessibilityService : AccessibilityService() {
             if (node != focusedNode) nextFieldId++
             focusedNode = node
             controller.dispatch(Event.FieldFocused(nextFieldId))
+            // Android 14+ sends no event when focus moves to a sensitive field, so keep looking.
+            evaluateFocusIn(FOCUS_POLL_MILLIS)
         } else {
             focusedNode = null
             controller.dispatch(Event.FieldLost)
@@ -183,5 +183,6 @@ class DictationAccessibilityService : AccessibilityService() {
     private companion object {
         const val FOCUS_COALESCE_MILLIS = 60L
         const val FOCUS_RECHECK_MILLIS = 100L
+        const val FOCUS_POLL_MILLIS = 500L
     }
 }

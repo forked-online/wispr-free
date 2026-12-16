@@ -89,7 +89,7 @@ A `wispr-bench` binary (in `crates/wispr-core/examples/`) built for `aarch64-lin
 - P4.3 Overlay bubble + pill (Views, not Compose): drag, position persisted, matches the landing-page design.
 - P4.4 Capture: `AudioRecord(VOICE_RECOGNITION)`, plus an FGS only if Gate 1 said so; the mic is released on every exit path.
 - P4.5 Insertion executor: applies `decide()` via `InputMethod.commitText` → `SET_TEXT`(String) + `SET_SELECTION` → automatic clipboard copy + fallback sheet with Copy.
-- P4.6 Testbed app `spikes/testbed/` (debug only): EditText, Compose TextField, WebView textarea/contenteditable, password field. Instrumented tests drive real insertion end to end on device.
+- P4.6 Testbed app `spikes/android-a11y/testbed/` (debug only): EditText, Compose TextField, WebView textarea/contenteditable, password field. Instrumented tests drive real insertion end to end on device.
 - **Done:** instrumented suite green on the iQOO; manual WhatsApp/Gmail/Chrome pass recorded in `research/device-iqoo-neo-10r.md`.
 
 ### P5 — Tauri app (React, main process)
@@ -107,7 +107,7 @@ A `wispr-bench` binary (in `crates/wispr-core/examples/`) built for `aarch64-lin
 Evaluate Meta Omnilingual 300M int8 for Hindi and Tamil with the BENCH protocol plus per-language clip sets. Add it to the manifest only if it passes a bar agreed with the user. Never use non-English Moonshine.
 
 ## Edge cases checklist (each must map to a test or a spike result)
-Focus lost mid-recording · app switch mid-transcribe · user edits the draft while transcribing · selection replace · empty field showing hint · emoji/surrogate pairs at the cursor · RTL text · Compose `getString` clearing · Chrome contenteditable rejecting `SET_TEXT` · password/sensitive fields · incoming call / Gboard voice typing holding the mic · screen lock mid-recording · a11y service killed by vivo · service disabled after reboot · 2-min cap reached · silence-only clip · model file deleted or corrupt on disk · low storage during download · download interrupted · switching models while a session is active (switch applies at the next session) · restricted-settings block on first enable.
+Focus lost mid-recording · app switch mid-transcribe · user edits the draft while transcribing · selection replace · empty field showing hint · emoji/surrogate pairs at the cursor · RTL text · Compose `getString` clearing · Chrome contenteditable rejecting `SET_TEXT` · password/sensitive fields · incoming call / Gboard voice typing holding the mic · screen lock mid-recording · a11y service killed by vivo · service disabled after reboot · 2-min cap reached · silence-only clip · model file deleted or corrupt on disk · low storage during download · download interrupted · switching models while a session is active (the model active at ✓ is used) · restricted-settings block on first enable.
 
 ## Roles
 Implementation can be handed to a fresh agent per phase with this file. The original session or the user acts as reviewer: runs the suites, checks the device evidence files, judges done-claims.

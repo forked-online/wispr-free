@@ -20,6 +20,7 @@ android {
     defaultConfig {
         minSdk = 33
         consumerProguardFiles("consumer-rules.pro")
+        testInstrumentationRunner = "androidx.test.runner.AndroidJUnitRunner"
     }
     sourceSets["main"].java.srcDir(generatedBindings.get().asFile)
     sourceSets["main"].jniLibs.srcDir(rustJniLibs.get().asFile)
@@ -36,6 +37,9 @@ dependencies {
     // The aar has no desktop library; unit tests run on the desktop JVM.
     testImplementation("net.java.dev.jna:jna:5.19.1")
     testImplementation("junit:junit:4.13.2")
+    androidTestImplementation("androidx.test:runner:1.7.0")
+    androidTestImplementation("androidx.test.ext:junit:1.3.0")
+    androidTestImplementation("androidx.test.uiautomator:uiautomator:2.4.1")
 }
 
 val fetchSherpaHost by tasks.registering(Exec::class) {

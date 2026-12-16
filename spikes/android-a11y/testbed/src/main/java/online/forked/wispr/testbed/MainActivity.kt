@@ -35,6 +35,8 @@ class MainActivity : ComponentActivity() {
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
         window.setSoftInputMode(WindowManager.LayoutParams.SOFT_INPUT_STATE_ALWAYS_HIDDEN)
+        // Android 15+ draws under the system bars, where a tap would miss the first field.
+        findViewById<View>(android.R.id.content).fitsSystemWindows = true
         when (intent.getStringExtra("screen") ?: "native") {
             "compose" -> showCompose()
             "web" -> showWeb()
@@ -54,6 +56,7 @@ class MainActivity : ComponentActivity() {
         val sensitive = edit("Sensitive", "Sensitive", R.id.native_sensitive, 1)
         if (Build.VERSION.SDK_INT >= 34) sensitive.setAccessibilityDataSensitive(View.ACCESSIBILITY_DATA_SENSITIVE_YES)
         column.addView(sensitive)
+        column.addView(edit("Emoji draft", null, R.id.native_emoji, 1).apply { setText("Party 🎉🎉 tonight") })
         val scroll = ScrollView(this).apply { addView(column) }
         setContentView(scroll)
         scroll.clearFocus()
