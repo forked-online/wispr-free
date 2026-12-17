@@ -14,10 +14,10 @@
 - Only the user can: test on the iQOO, create the release key, approve a merge to `main`, publish a release.
 
 ## Next step
-1. The user sends the changes they want after trying the test APK. Plan them, then one branch and PR each into `develop`. `develop` → `main` comes after all of them, with the user's OK.
+1. **When the user says "go": start with #88**, following [`plans/2026-12-18-after-first-phone-test.md`](plans/2026-12-18-after-first-phone-test.md). It has the order, commands, traps and notes per issue. No app code is written yet.
 2. With the phone on USB: `device-test.md` (core path, measurements, `scripts/device-tests.sh`), then fix what comes up and close the phone issues.
 3. Final model thresholds (#27, KNOWN-GAPS), then the signing key (#46) and the first release (`docs/release.md`); both are the user's.
-4. After the release: F-Droid (#50), Hindi/Tamil (#51).
+4. After the release: F-Droid (#50), AI chip support (#95).
 
 ## Ledger
 - 2026-11-23 — User decisions: first test device **iQOO Neo 10R**; MVP language **English only**, Indian languages as the **final ticket**; license **GPL-3.0**; name **"Wispr Free" kept** (user accepts the trademark risk of being close to "Wispr Flow"). Proposed stack (pending verification): native Kotlin, sherpa-onnx, push-to-talk non-streaming ASR, ACTION_SET_TEXT splice insertion, Copy fallback, pinned-checksum model downloads, arm64 only.
@@ -62,3 +62,4 @@
 - 2026-12-16 — T72+T73 prepared (#48, #49): tag → check → build → sign → draft release (`release.yml`, `scripts/release.sh`, `docs/release.md`), install guide, README and landing page match the real app. `release.yml` has not run on GitHub yet. Open until the signing key, phone test and merge to `main`.
 - 2026-12-17 — T57 (#38) prepared: 15 device tests with a debug-only fake engine (`scripts/device-tests.sh`); they compile but have never run. Fixed on the way: the service now rechecks focus every 0.5 s, because Android 14+ sends no event for sensitive fields.
 - 2026-12-18 — The user tried the test APK on a phone, called it good and has one major and a few minor changes. `main` waits until those are done. New `AGENTS.md` with the branch rules.
+- 2026-12-18 — The user's changes after the first phone test are planned and filed: #88-#95, and #51 widened to 12 Indian languages. Decisions: own colour wave logo, splash in three languages (full only on the first open), model freed after 10 s, a checked online catalog, NPU later. `main` waits until these are done.
