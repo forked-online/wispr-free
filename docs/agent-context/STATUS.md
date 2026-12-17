@@ -1,8 +1,8 @@
 # STATUS — Wispr Free
 
 ## Current state
-- Every MVP feature is built and on `develop`. Nothing has run on a real phone yet. GitHub issues track per-ticket progress; those still open need the phone or the user.
-- All work lands on `develop` through one reviewed PR per ticket. `main` gets a single final PR that the user merges.
+- Every MVP feature is built. The user tried the test APK on a phone (2026-12-18) and reported that it was good; no measurements or step-by-step results yet. GitHub issues track per-ticket progress; those still open need the phone or the user.
+- Branches (user, 2026-12-18): `develop` is the development branch, `main` the stable upstream. Rules in [`/AGENTS.md`](../../AGENTS.md).
 - **Linux first (user, 2026-12-16):** no more emulator runs. Everything is implemented and verified on Linux (cargo, Vitest, JVM unit tests, Gradle compile). On-device tests wait for the iQOO Neo 10R; until then Gate 1 and Gate 2 are provisional and their issues stay open.
 
 ## Working agreement (user, 2026-12-16)
@@ -11,12 +11,12 @@
 - Workers edit only. The orchestrator re-runs the checks, reviews, commits and merges into `develop`.
 - Learning tickets are implemented by the worker, with a short Rust explanation in the PR.
 - Dependency list in #4 approved. Anything beyond it still needs the user.
-- Only the user can: test on the iQOO, create the release key, merge to `main`, publish a release.
+- Only the user can: test on the iQOO, create the release key, approve a merge to `main`, publish a release.
 
 ## Next step
-1. The user installs the test APK (`~/Downloads/wispr-free-test.apk` on this laptop, debug-signed), tries everything and reports changes.
+1. The user sends the changes they want after trying the test APK. Plan them, then one branch and PR each into `develop`.
 2. With the phone on USB: `device-test.md` (core path, measurements, `scripts/device-tests.sh`), then fix what comes up and close the phone issues.
-3. Final model thresholds (#27, KNOWN-GAPS), then the signing key (#46), `develop` → `main` and the first release (`docs/release.md`); the last three are the user's.
+3. Final model thresholds (#27, KNOWN-GAPS), then the signing key (#46) and the first release (`docs/release.md`); both are the user's.
 4. After the release: F-Droid (#50), Hindi/Tamil (#51).
 
 ## Ledger
@@ -61,3 +61,4 @@
 - 2026-12-16 — T65 (#45): `scripts/licenses.mjs` generates `NOTICE.md` and the in-app licenses screen from cargo, pnpm and Gradle, and CI fails when they are incomplete. Rerun it after every dependency change.
 - 2026-12-16 — T72+T73 prepared (#48, #49): tag → check → build → sign → draft release (`release.yml`, `scripts/release.sh`, `docs/release.md`), install guide, README and landing page match the real app. `release.yml` has not run on GitHub yet. Open until the signing key, phone test and merge to `main`.
 - 2026-12-17 — T57 (#38) prepared: 15 device tests with a debug-only fake engine (`scripts/device-tests.sh`); they compile but have never run. Fixed on the way: the service now rechecks focus every 0.5 s, because Android 14+ sends no event for sensitive fields.
+- 2026-12-18 — The user tried the test APK on a phone, called it good and approved merging `develop` into `main` as the first known-good version. New `AGENTS.md` with the branch rules.

@@ -1,6 +1,6 @@
 # Wispr Free — Android product spec
 
-**Status:** The Android app is built but not released, and not yet confirmed on a phone. The demo on the landing page is simulated. First release: signed, sideloaded Android APK. Then F-Droid, then Google Play, pending review.
+**Status:** The Android app is built but not released. A test build works on the maintainer's phone; measurements are still to come. The demo on the landing page is simulated. First release: signed, sideloaded Android APK. Then F-Droid, then Google Play, pending review.
 
 ## Promise
 

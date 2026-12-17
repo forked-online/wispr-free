@@ -1,6 +1,6 @@
 # Install Wispr Free
 
-> **There is no release yet.** You can't download the app today. The app has also not been confirmed on a real phone. This guide is ready for the first release.
+> **There is no release yet.** You can't download the app today. So far only the maintainer has tried it on a phone. This guide is ready for the first release.
 
 **You need:** a phone with Android 13 or newer and a 64-bit ARM processor. Most phones from the last few years have one. Wispr Free understands English only for now.
 

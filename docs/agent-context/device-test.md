@@ -1,6 +1,6 @@
 # First test on the iQOO Neo 10R
 
-Nothing in the Android app has run on a real phone yet. Record each result here with the date. "Agent" steps need the phone on USB with USB debugging on.
+**2026-12-18:** the user tried the test APK on a phone and reported that it was good, with improvements to follow. No step below has a recorded result yet. Record each result here with the date. "Agent" steps need the phone on USB with USB debugging on.
 
 Test APK: the release build signed with this machine's Android debug key (`~/.android/debug.keystore`). It must be uninstalled before a properly signed release can be installed.
 
