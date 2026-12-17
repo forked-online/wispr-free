@@ -8,4 +8,4 @@ FOSS, on-device, open-model alternative to Wispr Flow. Android first (floating b
 - **Caveats:** [`KNOWN-GAPS.md`](KNOWN-GAPS.md)
 - **Product spec:** [`/PRODUCT.md`](../../PRODUCT.md)
 
-Next step: the app is built; test it on the iQOO with [`device-test.md`](device-test.md). Details in STATUS.md.
+Next step: build the changes after the first phone test, starting with #88. Plan: [`plans/2026-12-18-after-first-phone-test.md`](plans/2026-12-18-after-first-phone-test.md).

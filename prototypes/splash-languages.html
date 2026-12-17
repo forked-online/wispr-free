@@ -1,0 +1,37 @@
+<!doctype html><html lang="en"><meta charset="utf-8"><meta name="viewport" content="width=device-width"><title>Splash with three languages</title>
+<link rel="stylesheet" href="https://fonts.googleapis.com/css2?family=Inter:wght@900&family=Noto+Sans+Devanagari:wght@800&family=Noto+Sans+Tamil:wght@800&display=swap">
+<style>*{box-sizing:border-box}body{margin:0;font:15px/1.45 var(--font-sans,system-ui,sans-serif);background:var(--background,#fff);color:var(--foreground,#171717)}
+.wrap{display:flex;flex-wrap:wrap;gap:24px}.phone{flex:none;position:relative;width:270px;height:540px;border-radius:30px;border:7px solid #26232f;background:#0f0e13;overflow:hidden}
+.phone>*{position:absolute}#lg{left:35px;top:120px;width:186px;overflow:visible}
+#wd{left:0;right:0;top:362px;height:56px;display:flex;justify-content:center;filter:url(#melt);font:900 31px/56px Inter,"Noto Sans Devanagari","Noto Sans Tamil",sans-serif;color:#f4f0e8}.sl{position:relative;height:56px}.sl:last-child{color:#9a83ff}.sl span:lang(ta){font-size:24px}.sl span{position:absolute;left:50%;top:0;white-space:pre;transform:translateX(-50%);opacity:0}
+#app{inset:0;background:#f4f0e8;color:#0f0e13;padding:26px 18px;opacity:0}#app b{font-size:25px;font-weight:900;letter-spacing:-.04em}#app div{background:#fffdf8;border:1px solid #d8d1c4;border-radius:16px;padding:14px;margin-top:14px}#app em{display:block;font-style:normal;font-size:21px;font-weight:800}
+.side{flex:1 1 250px;display:grid;gap:10px;align-content:start}.seg{display:flex;gap:6px;flex-wrap:wrap}button{font:inherit;min-height:42px;padding:6px 14px;border:1px solid var(--border,#ddd);border-radius:var(--radius,10px);background:var(--secondary,#f4f4f4);color:var(--secondary-foreground,#171717);cursor:pointer}button[aria-pressed=true]{background:var(--primary,#171717);color:var(--primary-foreground,#fff)}small{color:var(--muted-foreground,#666);font-size:13px}</style>
+<div class="wrap"><div class="phone" id="p"><svg id="lg" viewBox="198 198 628 628" aria-label="Wispr Free logo"><rect x="276.5" y="431" width="67" height="162" rx="33.5" fill="#6a48ff"/><rect x="377.5" y="367" width="67" height="290" rx="33.5" fill="#53e0a4"/><rect x="579.5" y="367" width="67" height="290" rx="33.5" fill="#6a48ff"/><rect x="680.5" y="431" width="67" height="162" rx="33.5" fill="#6a48ff"/><rect x="478.5" y="303" width="67" height="418" rx="33.5" fill="#ffd23f"/></svg>
+<svg width="0" height="0" aria-hidden="true"><filter id="melt" x="-20%" y="-40%" width="140%" height="180%" color-interpolation-filters="sRGB"><feColorMatrix values="1 0 0 0 0 0 1 0 0 0 0 0 1 0 0 0 0 0 16 -5.5"/></filter></svg><div id="wd" role="img" aria-label="Wispr Free in English, Hindi and Tamil"></div>
+<div id="app"><b>wisprfree</b><div><em>Ready to talk</em>Tap a text box in any app.</div><div><em>Parakeet 0.6B</em>In use</div></div></div>
+<div class="side"><b>Length</b><div class="seg" id="s"><button data-v="1" aria-pressed="true">First open, 3.1 s</button><button data-v="0" aria-pressed="false">Every other open, 0.9 s</button></div><button id="r" style="justify-self:start">▶ Replay</button><button id="sl" aria-pressed="false" style="justify-self:start">Slow motion</button><small>Full: logo, then each character melts from English to Hindi to Tamil, then a zoom through the yellow bar into the app. Short: logo, then the zoom. Tap the phone to skip.</small></div></div>
+<script>
+const $=x=>document.getElementById(x),R=[...document.querySelectorAll('#lg rect')],T=[['wi','वि','வி'],['sp','स्प','ஸ்ப'],['r','र','ர்'],['free','फ़्री','ஃப்ரீ']],app=$('app');let full=1,slow=1,A=[];
+const an=(e,k,o)=>{const a=e.animate(k,{fill:'both',easing:'ease-out',...o,delay:(o.delay||0)*slow,duration:o.duration*slow});A.push(a);return a};
+function play(){A.forEach(a=>a.cancel());A=[];if(matchMedia('(prefers-reduced-motion:reduce)').matches){app.style.opacity=1;return}
+R.forEach((r,i)=>{r.style.transformBox='fill-box';r.style.transformOrigin='center';an(r,[{transform:'scaleY(.1)',opacity:0},{transform:'scaleY(1)',opacity:1}],{duration:380,delay:[160,80,80,160,0][i],easing:'cubic-bezier(.2,1.5,.4,1)'})});
+const z=full?2500:450,wd=$('wd');wd.innerHTML='';
+if(full){T.forEach((t,i)=>{const d=document.createElement('div');d.className='sl';t.forEach((x,k)=>{const e=document.createElement('span');e.textContent=x;e.lang=['en','hi','ta'][k];d.append(e)});wd.append(d);
+const c=[...d.children],w=c.map(e=>e.getBoundingClientRect().width),g=i===3?[0,8,8]:[0,0,0],st=i*80,D=2700,o=x=>Math.min(1,x/D),m1=760+st,m2=1560+st,M=420;
+an(d,[{width:w[0]+'px',marginLeft:g[0]+'px',offset:0},{width:w[0]+'px',marginLeft:g[0]+'px',offset:o(m1)},{width:w[1]+'px',marginLeft:g[1]+'px',offset:o(m1+M)},{width:w[1]+'px',marginLeft:g[1]+'px',offset:o(m2)},{width:w[2]+'px',marginLeft:g[2]+'px',offset:o(m2+M)},{width:w[2]+'px',marginLeft:g[2]+'px',offset:1}],{duration:D,easing:'linear'});
+const on={opacity:1,filter:'blur(0px)'},off={opacity:0,filter:'blur(9px)'},P=(...k)=>k.map(([x,v])=>({...v,offset:o(x)}));
+an(c[0],P([0,off],[250+st,off],[500+st,on],[m1,on],[m1+360,off],[D,off]),{duration:D,easing:'linear'});
+an(c[1],P([0,off],[m1,off],[m1+360,on],[m2,on],[m2+M,off],[D,off]),{duration:D,easing:'linear'});
+an(c[2],P([0,off],[m2,off],[m2+M,on],[D,on]),{duration:D,easing:'linear'})});
+const me='url(#melt)',at=(x,f)=>({filter:f,offset:x/2700,easing:'steps(1,end)'});
+an(wd,[at(0,me),at(745,'none'),at(760,me),at(1365,'none'),at(1560,me),at(2225,'none'),{filter:'none',offset:1}],{duration:2700,easing:'linear'});
+an(wd,[{opacity:1,transform:'scale(1)'},{opacity:0,transform:'scale(2.2)'}],{duration:260,delay:z}).effect.updateTiming({fill:'forwards'})}
+R.slice(0,4).forEach((r,i)=>an(r,[{opacity:1},{opacity:0}],{duration:200,delay:z+80}).effect.updateTiming({fill:'forwards'}));
+an($('lg'),[{transform:'scale(1)'},{transform:'scale(34)'}],{duration:480,delay:z,easing:'cubic-bezier(.7,0,.6,1)'});
+an(R[4],[{fill:'#ffd23f'},{fill:'#f4f0e8'}],{duration:220,delay:z+230}).effect.updateTiming({fill:'forwards'});
+an(app,[{opacity:0,transform:'scale(.9)'},{opacity:1,transform:'scale(1)'}],{duration:260,delay:z+380})}
+$('r').onclick=play;$('p').onclick=()=>A.forEach(a=>a.finish());$('sl').onclick=e=>{slow=slow===1?3:1;e.target.setAttribute('aria-pressed',slow===3);play()};
+$('s').onclick=e=>{const b=e.target.closest('button');if(!b)return;full=+b.dataset.v;[...$('s').children].forEach(x=>x.setAttribute('aria-pressed',x===b));play()};
+document.fonts.ready.then(play);
+const q=new URLSearchParams(location.search).get('t');if(q)document.fonts.ready.then(()=>A.forEach(a=>{a.pause();a.currentTime=+q}));
+</script></html>
