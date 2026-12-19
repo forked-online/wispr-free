@@ -5,14 +5,16 @@ use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::{Arc, Mutex, MutexGuard};
 use std::time::{Duration, Instant};
 use tauri::{AppHandle, Emitter, State};
-use wispr_core::download;
 use wispr_core::manifest::{ModelEntry, ModelId, ModelManifest, Status, Tier};
 use wispr_core::store::ModelStore;
+use wispr_core::{catalog, download};
 use wispr_core::{CoreError, Result as CoreResult};
 
 use crate::error::{ApiError, ApiResult, ErrorKind};
 
 const PROGRESS_INTERVAL: Duration = Duration::from_millis(100);
+/// The last good fetched list, next to the models.
+const CATALOG_FILE: &str = "catalog.json";
 
 #[derive(Clone, Debug, Eq, PartialEq, Serialize)]
 #[serde(rename_all = "camelCase")]
@@ -26,6 +28,8 @@ pub struct ModelView {
     size_bytes: u64,
     state: ModelState,
     recommended: bool,
+    /// False for a downloaded model that the current list no longer offers.
+    in_catalog: bool,
 }
 
 #[derive(Clone, Debug, Eq, PartialEq, Serialize)]
@@ -50,19 +54,33 @@ struct DownloadSlot {
 
 pub struct ModelsState {
     root: PathBuf,
-    manifest: ModelManifest,
+    catalog: Arc<Mutex<ModelManifest>>,
     downloads: Arc<DownloadSlot>,
 }
 
 impl ModelsState {
     pub fn new(root: PathBuf) -> CoreResult<Self> {
+        let bundled = ModelManifest::bundled()?;
+        let catalog = match catalog::load(bundled.clone(), &root.join(CATALOG_FILE)) {
+            Ok(catalog) => catalog,
+            Err(error) => {
+                eprintln!("Ignoring the cached model list: {error}");
+                bundled
+            }
+        };
         Ok(Self {
             root,
-            manifest: ModelManifest::bundled()?,
+            catalog: Arc::new(Mutex::new(catalog)),
             downloads: Arc::new(DownloadSlot {
                 cancellation: Mutex::new(None),
             }),
         })
+    }
+}
+
+impl ModelsState {
+    fn catalog(&self) -> ModelManifest {
+        lock(&self.catalog).clone()
     }
 }
 
@@ -119,6 +137,20 @@ fn known_id(manifest: &ModelManifest, raw: &str) -> ApiResult<ModelId> {
         })
 }
 
+/// For activate and delete: also a downloaded model that the current list no longer has.
+fn installed_or_listed_id(
+    store: &ModelStore,
+    manifest: &ModelManifest,
+    raw: &str,
+) -> ApiResult<ModelId> {
+    known_id(manifest, raw).or_else(|error| {
+        ModelId::try_from(raw.to_owned())
+            .ok()
+            .filter(|id| store.entry(manifest, id).is_some())
+            .ok_or(error)
+    })
+}
+
 fn api_error(error: CoreError) -> ApiError {
     let kind = match &error {
         CoreError::Io(error) if error.kind() == std::io::ErrorKind::StorageFull => {
@@ -171,15 +203,23 @@ fn list_models_at(
     ram: u64,
 ) -> CoreResult<Vec<ModelView>> {
     let store = ModelStore::new(root);
-    let active = store.active(manifest).map(|entry| entry.id().as_str());
+    let active = store.active(manifest).map(|entry| entry.id().clone());
     let recommended = manifest.recommend(ram).map(ModelEntry::id);
+    let dropped: Vec<ModelEntry> = store
+        .installed(manifest)
+        .iter()
+        .filter(|id| !manifest.models().iter().any(|entry| entry.id() == *id))
+        .filter_map(|id| store.entry(manifest, id))
+        .collect();
     manifest
         .models()
         .iter()
-        .map(|entry| {
-            let state = if active == Some(entry.id().as_str()) {
+        .map(|entry| (entry, true))
+        .chain(dropped.iter().map(|entry| (entry, false)))
+        .map(|(entry, in_catalog)| {
+            let state = if active.as_ref() == Some(entry.id()) {
                 ModelState::Active
-            } else if store.is_installed(entry) {
+            } else if store.entry(manifest, entry.id()).is_some() {
                 ModelState::Ready
             } else {
                 ModelState::NotDownloaded
@@ -194,6 +234,7 @@ fn list_models_at(
                 size_bytes: size_bytes(entry).ok_or(CoreError::TooLarge { limit: u64::MAX })?,
                 state,
                 recommended: Some(entry.id()) == recommended,
+                in_catalog,
             })
         })
         .collect()
@@ -226,8 +267,31 @@ where
 
 #[tauri::command]
 pub async fn list_models(state: State<'_, ModelsState>) -> ApiResult<Vec<ModelView>> {
-    let (root, manifest) = (state.root.clone(), state.manifest.clone());
+    let (root, manifest) = (state.root.clone(), state.catalog());
     blocking(move || list_models_at(&root, &manifest, total_ram_bytes())).await
+}
+
+/// Fetches the list once; an error leaves the last good list in place.
+fn refresh_catalog_at(
+    current: &Mutex<ModelManifest>,
+    cache: &std::path::Path,
+    fetch: impl FnOnce() -> CoreResult<String>,
+) -> CoreResult<()> {
+    let snapshot = lock(current).clone();
+    if let Some(newer) = catalog::refresh(&snapshot, cache, &fetch()?)? {
+        let mut current = lock(current);
+        if newer.revision() > current.revision() {
+            *current = newer;
+        }
+    }
+    Ok(())
+}
+
+/// Called when the user opens the catalog or taps Refresh; never in the background.
+#[tauri::command]
+pub async fn refresh_catalog(state: State<'_, ModelsState>) -> ApiResult<()> {
+    let (current, cache) = (state.catalog.clone(), state.root.join(CATALOG_FILE));
+    blocking(move || refresh_catalog_at(&current, &cache, catalog::fetch)).await
 }
 
 /// Holds the only download slot and frees it when dropped: after success, an error or a panic.
@@ -273,8 +337,9 @@ pub async fn download_model(
     state: State<'_, ModelsState>,
     id: String,
 ) -> ApiResult<()> {
-    let id = known_id(&state.manifest, &id)?;
-    let (store, manifest) = (ModelStore::new(&state.root), state.manifest.clone());
+    let manifest = state.catalog();
+    let id = known_id(&manifest, &id)?;
+    let store = ModelStore::new(&state.root);
     let lease = DownloadLease::acquire(state.downloads.clone())?;
     blocking(move || {
         let is_cancelled = || lease.cancellation.load(Ordering::Acquire);
@@ -311,15 +376,15 @@ pub fn cancel_download(state: State<'_, ModelsState>) {
 
 #[tauri::command]
 pub async fn activate_model(state: State<'_, ModelsState>, id: String) -> ApiResult<()> {
-    let id = known_id(&state.manifest, &id)?;
-    let (store, manifest) = (ModelStore::new(&state.root), state.manifest.clone());
+    let (store, manifest) = (ModelStore::new(&state.root), state.catalog());
+    let id = installed_or_listed_id(&store, &manifest, &id)?;
     blocking(move || store.activate(&manifest, &id)).await
 }
 
 #[tauri::command]
 pub async fn delete_model(state: State<'_, ModelsState>, id: String) -> ApiResult<()> {
-    let id = known_id(&state.manifest, &id)?;
-    let (store, manifest) = (ModelStore::new(&state.root), state.manifest.clone());
+    let (store, manifest) = (ModelStore::new(&state.root), state.catalog());
+    let id = installed_or_listed_id(&store, &manifest, &id)?;
     blocking(move || store.delete(&manifest, &id)).await
 }
 
@@ -505,13 +570,16 @@ mod tests {
         download_and_activate(&store, &manifest, &standard, |_, _| Ok(()))
             .expect("first activation");
         assert_eq!(
-            store.active(&manifest).map(|entry| entry.id()),
-            Some(&standard)
+            store.active(&manifest).map(|entry| entry.id().clone()),
+            Some(standard.clone())
         );
         store.activate(&manifest, &lite).expect("user selects lite");
         download_and_activate(&store, &manifest, &standard, |_, _| Ok(()))
             .expect("preserve current activation");
-        assert_eq!(store.active(&manifest).map(|entry| entry.id()), Some(&lite));
+        assert_eq!(
+            store.active(&manifest).map(|entry| entry.id().clone()),
+            Some(lite)
+        );
     }
 
     #[test]
@@ -539,6 +607,86 @@ mod tests {
         assert!(store.installed(&manifest).is_empty());
         assert_eq!(
             known_id(&manifest, "../x").expect_err("reject path").kind,
+            ErrorKind::UnknownModel
+        );
+    }
+
+    fn list_with(revision: u32, ids: &[&str]) -> String {
+        let mut value: serde_json::Value =
+            serde_json::from_str(&small_manifest().to_json().expect("json")).expect("value");
+        value["revision"] = revision.into();
+        value["models"]
+            .as_array_mut()
+            .expect("models")
+            .retain(|model| ids.contains(&model["id"].as_str().expect("id")));
+        value.to_string()
+    }
+
+    #[test]
+    fn refresh_uses_a_newer_list_and_keeps_the_last_good_one_on_any_error() {
+        let root = tempfile::tempdir().expect("temp dir");
+        let catalog = Mutex::new(small_manifest());
+        let cache = root.path().join(CATALOG_FILE);
+        refresh_catalog_at(&catalog, &cache, || Ok(list_with(3, &["small-lite"])))
+            .expect("newer list");
+        let ids = |catalog: &Mutex<ModelManifest>| {
+            lock(catalog)
+                .models()
+                .iter()
+                .map(|entry| entry.id().to_string())
+                .collect::<Vec<_>>()
+        };
+        assert_eq!(ids(&catalog), ["small-lite"]);
+        let offline =
+            refresh_catalog_at(&catalog, &cache, || Err(CoreError::Http("offline".into())));
+        assert_eq!(
+            api_error(offline.expect_err("offline")).kind,
+            ErrorKind::Network
+        );
+        assert!(refresh_catalog_at(&catalog, &cache, || Ok("{".into())).is_err());
+        refresh_catalog_at(&catalog, &cache, || Ok(list_with(2, &["small-standard"])))
+            .expect("older list is no error");
+        assert_eq!(ids(&catalog), ["small-lite"], "the last good list stays");
+        assert_eq!(lock(&catalog).revision(), 3);
+    }
+
+    #[test]
+    fn a_downloaded_model_the_list_dropped_stays_listed_usable_and_deletable() {
+        let root = tempfile::tempdir().expect("temp dir");
+        let old = small_manifest();
+        install_test_model(root.path(), "small-standard");
+        std::fs::write(
+            root.path()
+                .join("models/small-standard")
+                .join(wispr_core::store::ENTRY_FILE),
+            old.models()[0].to_json().expect("entry"),
+        )
+        .expect("saved entry");
+        let new = ModelManifest::parse(&list_with(2, &["small-lite"])).expect("new list");
+        let store = ModelStore::new(root.path());
+        let id = installed_or_listed_id(&store, &new, "small-standard").expect("still known");
+        store.activate(&new, &id).expect("activate");
+        let views = list_models_at(root.path(), &new, 0).expect("views");
+        let dropped = views
+            .iter()
+            .find(|view| view.id == "small-standard")
+            .expect("still shown");
+        assert_eq!(
+            (dropped.state.clone(), dropped.in_catalog),
+            (ModelState::Active, false)
+        );
+        assert!(views
+            .iter()
+            .any(|view| view.id == "small-lite" && view.in_catalog));
+        store.delete(&new, &id).expect("delete");
+        assert!(list_models_at(root.path(), &new, 0)
+            .expect("views")
+            .iter()
+            .all(|view| view.id != "small-standard"));
+        assert_eq!(
+            installed_or_listed_id(&store, &new, "small-standard")
+                .expect_err("gone")
+                .kind,
             ErrorKind::UnknownModel
         );
     }

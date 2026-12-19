@@ -211,3 +211,60 @@ describe("the model library", () => {
     expect(await card("Balanced").findByText(/went wrong/)).toBeTruthy();
   });
 });
+
+describe("the model tabs", () => {
+  const tab = (name: string) => screen.getByRole("tab", { name });
+  const headings = () => screen.queryAllByRole("article").map((article) => within(article).getByRole("heading").textContent);
+
+  it("opens on the Catalog, which asks GitHub for a newer list once, then lists again", async () => {
+    await openModels();
+    expect(tab("Catalog").getAttribute("aria-selected")).toBe("true");
+    await waitFor(() => expect(api.refreshCatalog).toHaveBeenCalledOnce());
+    await waitFor(() => expect(vi.mocked(api.listModels).mock.calls.length).toBeGreaterThan(1));
+    expect(screen.getByText(/contacts GitHub/)).toBeTruthy();
+    expect(screen.queryByText(/Couldn’t refresh/)).toBeNull();
+  });
+
+  it("does not contact GitHub on My models", async () => {
+    await openModels({ [LITE]: "active", [STANDARD]: "ready" });
+    await waitFor(() => expect(api.refreshCatalog).toHaveBeenCalledOnce());
+    fireEvent.click(tab("My models"));
+    expect(tab("My models").getAttribute("aria-selected")).toBe("true");
+    expect(headings()).toEqual(["Balanced", "Light"]);
+    fireEvent.click(tab("Catalog"));
+    await waitFor(() => expect(api.refreshCatalog).toHaveBeenCalledTimes(2));
+  });
+
+  it("keeps a downloaded model the catalog dropped in My models only", async () => {
+    const phone = fakePhone(undefined, { [LITE]: "active" });
+    phone.models = phone.models.map((model) => (model.id === LITE ? { ...model, inCatalog: false } : model));
+    render(<App />);
+    fireEvent.click(await screen.findByRole("button", { name: "See all models" }));
+    await screen.findByRole("tab", { name: "Catalog" });
+    expect(headings()).not.toContain("Light");
+    fireEvent.click(tab("My models"));
+    expect(headings()).toEqual(["Light"]);
+    expect(buttons("Light")).toEqual(["Delete"]);
+  });
+
+  it("says when nothing is downloaded yet", async () => {
+    const phone = await openModels();
+    phone.setState(LITE, "notDownloaded");
+    fireEvent.click(screen.getByRole("button", { name: "Refresh" }));
+    await waitFor(() => expect(card("Light").queryByText("In use")).toBeNull());
+    fireEvent.click(tab("My models"));
+    expect(headings()).toEqual([]);
+    expect(screen.getByText(/No models on your phone yet/)).toBeTruthy();
+  });
+
+  it("refreshes on request and quietly keeps the last list when that fails", async () => {
+    await openModels();
+    await waitFor(() => expect(api.refreshCatalog).toHaveBeenCalledOnce());
+    vi.mocked(api.refreshCatalog).mockRejectedValue({ kind: "network", message: "offline" });
+    vi.spyOn(console, "error").mockImplementation(() => undefined);
+    fireEvent.click(screen.getByRole("button", { name: "Refresh" }));
+    expect(await screen.findByText(/Couldn’t refresh/)).toBeTruthy();
+    expect(api.refreshCatalog).toHaveBeenCalledTimes(2);
+    expect(headings()).toHaveLength(6);
+  });
+});
