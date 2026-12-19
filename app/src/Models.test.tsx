@@ -33,6 +33,33 @@ describe("the model library", () => {
     expect(screen.getByText(/44 MB used/)).toBeTruthy();
   });
 
+  it("marks models still being tested", async () => {
+    await openModels();
+    for (const name of ["Hindi", "Tamil", "Many languages"]) {
+      expect(card(name).getByText("Testing")).toBeTruthy();
+    }
+    for (const name of ["Light", "Balanced", "Most accurate"]) {
+      expect(card(name).queryByText("Testing")).toBeNull();
+    }
+  });
+
+  it("filters the list by language", async () => {
+    await openModels();
+    const shown = () => screen.getAllByRole("article").map((article) => within(article).getByRole("heading").textContent);
+    const filter = within(screen.getByRole("group", { name: "Language" }));
+    expect(filter.getByRole("button", { name: "All languages" }).getAttribute("aria-pressed")).toBe("true");
+    expect(shown()).toHaveLength(6);
+    fireEvent.click(filter.getByRole("button", { name: "Hindi" }));
+    expect(filter.getByRole("button", { name: "Hindi" }).getAttribute("aria-pressed")).toBe("true");
+    expect(shown()).toEqual(["Hindi"]);
+    fireEvent.click(filter.getByRole("button", { name: "Tamil" }));
+    expect(shown()).toEqual(["Tamil"]);
+    fireEvent.click(filter.getByRole("button", { name: "English" }));
+    expect(shown()).toEqual(["Most accurate", "Balanced", "Light", "Many languages"]);
+    fireEvent.click(filter.getByRole("button", { name: "All languages" }));
+    expect(shown()).toHaveLength(6);
+  });
+
   it("asks before deleting the active model and does not switch to another", async () => {
     const phone = await openModels({ [LITE]: "active", [STANDARD]: "ready" });
     let used = 44243206;

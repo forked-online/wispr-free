@@ -24,11 +24,28 @@ const MODELS = new Map<string, ModelInfo>([
   }],
 ]);
 
+/** Models named for their language rather than their tier. */
+const MODELS_BY_ID = new Map<string, ModelInfo>([
+  ["indicconformer-hi-ctc-int8", {
+    name: "Hindi", exactName: "IndicConformer Hindi",
+    description: "Made for Hindi, written in Devanagari. Still being tested on phones.",
+  }],
+  ["indicconformer-ta-ctc-int8", {
+    name: "Tamil", exactName: "IndicConformer Tamil",
+    description: "Made for Tamil. Still being tested on phones.",
+  }],
+  ["omnilingual-asr-300m-ctc-int8", {
+    name: "Many languages", exactName: "Omnilingual ASR 300M",
+    description: "One model for many languages. A big download, still being tested on phones.",
+  }],
+]);
+
 export const modelInfo = (model: ModelView): ModelInfo =>
-  MODELS.get(model.tier) ?? { name: model.id, exactName: model.id, description: "" };
+  MODELS_BY_ID.get(model.id) ?? MODELS.get(model.tier) ?? { name: model.id, exactName: model.id, description: "" };
 
 const languages = new Intl.DisplayNames("en", { type: "language" });
-export const languageNames = (model: ModelView): string => model.languages.map((code) => languages.of(code) ?? code).join(", ");
+export const languageName = (code: string): string => languages.of(code) ?? code;
+export const languageNames = (model: ModelView): string => model.languages.map(languageName).join(", ");
 
 /** Counts in thousands, like Android's own storage screen. */
 export const formatBytes = (bytes: number): string =>
