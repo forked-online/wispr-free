@@ -1,7 +1,8 @@
-//! AI writing settings: `<root>/profiles.json` (`{"version":1,"enabled":false,
+//! AI writing settings: `<root>/profiles.json` (`{"version":2,"enabled":false,
 //! "provider":"openrouter","active":"office","profiles":[…]}`). Validation mirrors what
-//! the UI shows; an invalid or unreadable file is treated as missing and gives the two
-//! defaults. Writes replace the file atomically.
+//! the UI shows; an invalid or unreadable file is treated as missing and gives the
+//! defaults. A version-1 file gets the Vibe coding preset once, when it is read. Writes
+//! replace the file atomically.
 use crate::rewrite::Provider;
 use crate::{CoreError, Result};
 use serde::{Deserialize, Serialize};
@@ -16,7 +17,9 @@ pub const MAX_PROFILES: usize = 20;
 pub const MAX_MODEL_CHARS: usize = 200;
 const MAX_ID_CHARS: usize = 64;
 const MAX_FILE_BYTES: u64 = 1024 * 1024;
-const VERSION: u32 = 1;
+const VERSION: u32 = 2;
+/// Files from before the Vibe coding preset existed.
+const VERSION_WITHOUT_VIBE_CODING: u32 = 1;
 const FILE_NAME: &str = "profiles.json";
 
 /// The profile colours the overlay and the app offer, in order (prototypes/hold-menu.html).
@@ -26,6 +29,18 @@ pub const PALETTE: [&str; 8] = [
 
 const OFFICE_GUARDRAILS: &str = "Professional but human. Short sentences. No emojis. Never invent facts, dates or numbers I didn't say. Keep my meaning; fix grammar and word choice. Indian English is fine.";
 const FRIENDLY_GUARDRAILS: &str = "Casual, warm, short";
+const VIBE_CODING_ID: &str = "vibe-coding";
+const VIBE_CODING_GUARDRAILS: &str = "I'm describing a software problem or task out loud for an AI coding agent. Rewrite it as a clear prompt for that agent. Use the correct technical terms for what I describe, but never add facts I didn't say: no invented file names, error messages, versions, numbers or causes. Keep every detail I gave, and keep code names, commands and paths exactly as I said them. Structure: Goal (one line), What happens now, What should happen, Context and constraints, then Open questions for anything I left vague. Plain sentences, no greeting, no filler.";
+
+fn vibe_coding() -> Profile {
+    Profile {
+        id: VIBE_CODING_ID.into(),
+        name: "Vibe coding".into(),
+        guardrails: VIBE_CODING_GUARDRAILS.into(),
+        model: None,
+        color: Some(PALETTE[2].into()),
+    }
+}
 
 #[derive(Clone, Debug, Deserialize, Eq, PartialEq, Serialize)]
 #[serde(deny_unknown_fields, rename_all = "camelCase")]
@@ -78,6 +93,7 @@ impl Default for AiSettings {
                     model: None,
                     color: Some(PALETTE[1].into()),
                 },
+                vibe_coding(),
             ],
         }
     }
@@ -238,14 +254,25 @@ impl ProfileStore {
             return AiSettings::default();
         }
         let stored = match serde_json::from_slice::<StoredSettings>(&bytes) {
-            Ok(stored) if stored.version == VERSION => stored,
+            Ok(stored)
+                if stored.version == VERSION || stored.version == VERSION_WITHOUT_VIBE_CODING =>
+            {
+                stored
+            }
             _ => return AiSettings::default(),
         };
+        let mut profiles = stored.profiles;
+        if stored.version == VERSION_WITHOUT_VIBE_CODING
+            && profiles.len() < MAX_PROFILES
+            && profiles.iter().all(|profile| profile.id != VIBE_CODING_ID)
+        {
+            profiles.push(vibe_coding());
+        }
         let settings = AiSettings {
             enabled: stored.enabled,
             provider: stored.provider,
             active: stored.active,
-            profiles: stored.profiles,
+            profiles,
         };
         normalize(&settings).unwrap_or_default()
     }

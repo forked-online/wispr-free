@@ -259,7 +259,9 @@ describe("AI writing profiles", () => {
   });
 
   it("deletes a profile only after confirmation and prevents deleting the last one", async () => {
-    await openAiWriting();
+    await openAiWriting((phone) => {
+      phone.ai.profiles = phone.ai.profiles.filter((profile) => profile.id !== "vibe-coding");
+    });
     fireEvent.click(profileCard("Friendly").getByRole("button", { name: "Edit" }));
     await heading("Profile: Friendly");
 
@@ -325,7 +327,7 @@ describe("AI writing profiles", () => {
     const mint = screen.getByRole("radio", { name: "Mint (used by Friendly)" });
     expect(mint.getAttribute("data-used")).toBe("true");
     expect(screen.getByRole("radio", { name: "Violet" }).getAttribute("data-used")).toBe("false");
-    expect(screen.getByRole("radio", { name: "Sun" }).getAttribute("data-used")).toBe("false");
+    expect(screen.getByRole("radio", { name: "Coral" }).getAttribute("data-used")).toBe("false");
 
     fireEvent.click(mint);
     click("Save");
@@ -338,6 +340,6 @@ describe("AI writing profiles", () => {
     await openAiWriting();
     click("+ New profile");
     await heading("New profile");
-    expect(screen.getByRole("radio", { name: "Sun" }).getAttribute("aria-checked")).toBe("true");
+    expect(screen.getByRole("radio", { name: "Coral" }).getAttribute("aria-checked")).toBe("true");
   });
 });

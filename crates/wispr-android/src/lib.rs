@@ -496,7 +496,8 @@ mod tests {
         assert!(!defaults.enabled);
         assert_eq!(defaults.provider, AiProvider::OpenRouter);
         assert_eq!(defaults.active, "office");
-        assert_eq!(defaults.profiles.len(), 2);
+        assert_eq!(defaults.profiles.len(), 3);
+        assert_eq!(defaults.profiles[2].name, "Vibe coding");
         assert_eq!(defaults.profiles[0].name, "Office");
         assert_eq!(defaults.profiles[1].guardrails, "Casual, warm, short");
 
@@ -511,10 +512,10 @@ mod tests {
         let saved = profiles(path);
         assert!(saved.enabled);
         assert_eq!(saved.provider, AiProvider::OpenCodeGo);
-        assert_eq!(saved.profiles.len(), 3);
-        assert_eq!(saved.profiles[2].id, "profile-3");
-        assert_eq!(saved.profiles[2].model.as_deref(), Some("model/a"));
-        assert_eq!(saved.profiles[2].color, "#ffd23f");
+        assert_eq!(saved.profiles.len(), 4);
+        assert_eq!(saved.profiles[3].id, "profile-4");
+        assert_eq!(saved.profiles[3].model.as_deref(), Some("model/a"));
+        assert_eq!(saved.profiles[3].color, "#ff5f6d");
     }
 
     #[test]
@@ -523,7 +524,7 @@ mod tests {
         let path = root.path().to_string_lossy().into_owned();
         std::fs::write(
             ProfileStore::new(root.path()).path(),
-            r#"{"version":1,"enabled":true,"provider":"openrouter","active":"a","profiles":[{"id":"a","name":"A","guardrails":"","model":null},{"id":"b","name":"B","guardrails":"","model":null}]}"#,
+            r#"{"version":2,"enabled":true,"provider":"openrouter","active":"a","profiles":[{"id":"a","name":"A","guardrails":"","model":null},{"id":"b","name":"B","guardrails":"","model":null}]}"#,
         )
         .unwrap();
         let colours: Vec<String> = profiles(path)

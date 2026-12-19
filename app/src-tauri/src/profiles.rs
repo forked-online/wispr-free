@@ -116,7 +116,7 @@ mod tests {
         let saved = store
             .save_profile(None, "Friends", "Warm", None, None)
             .expect("save profile");
-        assert_eq!(saved.profiles.len(), 3);
+        assert_eq!(saved.profiles.len(), 4);
         assert_eq!(store.load(), saved);
     }
 }

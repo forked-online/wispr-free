@@ -70,6 +70,13 @@ const defaultAi = {
       model: null,
       color: "#53e0a4",
     },
+    {
+      id: "vibe-coding",
+      name: "Vibe coding",
+      guardrails: "I'm describing a software problem or task out loud for an AI coding agent. Rewrite it as a clear prompt for that agent. Use the correct technical terms for what I describe, but never add facts I didn't say: no invented file names, error messages, versions, numbers or causes. Keep every detail I gave, and keep code names, commands and paths exactly as I said them. Structure: Goal (one line), What happens now, What should happen, Context and constraints, then Open questions for anything I left vague. Plain sentences, no greeting, no filler.",
+      model: null,
+      color: "#ffd23f",
+    },
   ],
 } satisfies AiSettings;
 const keyTests = [

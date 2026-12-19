@@ -36,12 +36,16 @@ fn defaults_on_first_read_use_the_prototype_texts() {
         .iter()
         .map(|profile| profile.name.as_str())
         .collect();
-    assert_eq!(names, vec!["Office", "Friendly"]);
+    assert_eq!(names, vec!["Office", "Friendly", "Vibe coding"]);
     assert_eq!(
         settings.profiles[0].guardrails,
         "Professional but human. Short sentences. No emojis. Never invent facts, dates or numbers I didn't say. Keep my meaning; fix grammar and word choice. Indian English is fine."
     );
     assert_eq!(settings.profiles[1].guardrails, "Casual, warm, short");
+    assert!(settings.profiles[2]
+        .guardrails
+        .starts_with("I'm describing a software problem or task out loud for an AI coding agent."));
+    assert_eq!(settings.profiles[2].id, "vibe-coding");
     assert!(settings
         .profiles
         .iter()
@@ -86,7 +90,7 @@ fn save_round_trips_and_writes_the_json_contract() {
     assert_eq!(
         raw,
         serde_json::json!({
-            "version": 1,
+            "version": 2,
             "enabled": true,
             "provider": "opencode-go",
             "active": "friendly",
@@ -252,9 +256,9 @@ fn profile_crud_keeps_one_active_and_refuses_to_delete_the_last() {
     let created = store
         .save_profile(None, "Friends", "Warm and brief", Some("model/a"), None)
         .expect("create");
-    assert_eq!(created.profiles.len(), 3);
-    let new_id = created.profiles[2].id.clone();
-    assert_eq!(new_id, "profile-3");
+    assert_eq!(created.profiles.len(), 4);
+    let new_id = created.profiles[3].id.clone();
+    assert_eq!(new_id, "profile-4");
     assert_eq!(created.active, "office");
 
     let updated = store
@@ -272,7 +276,7 @@ fn profile_crud_keeps_one_active_and_refuses_to_delete_the_last() {
     let activated = store.set_active(&new_id).expect("activate");
     assert_eq!(activated.active, new_id);
     let deleted = store.delete_profile(&new_id).expect("delete active");
-    assert_eq!(deleted.profiles.len(), 2);
+    assert_eq!(deleted.profiles.len(), 3);
     assert_eq!(deleted.active, "office", "another profile becomes active");
     assert!(matches!(
         store.delete_profile("missing"),
@@ -284,6 +288,9 @@ fn profile_crud_keeps_one_active_and_refuses_to_delete_the_last() {
     ));
 
     store.delete_profile("friendly").expect("delete friendly");
+    store
+        .delete_profile("vibe-coding")
+        .expect("delete vibe coding");
     assert!(matches!(
         store.delete_profile("office"),
         Err(CoreError::InvalidProfiles(_))
@@ -407,9 +414,12 @@ fn an_old_file_without_colours_still_loads() {
     let loaded = store.load();
     assert!(loaded.enabled);
     assert_eq!(loaded.active, "work");
-    assert_eq!(loaded.profiles.len(), 2);
-    assert!(loaded
-        .profiles
+    assert_eq!(
+        loaded.profiles.len(),
+        3,
+        "a version-1 file gets the Vibe coding preset"
+    );
+    assert!(loaded.profiles[..2]
         .iter()
         .all(|profile| profile.color.is_none()));
     assert_eq!(loaded.profiles[1].display_color(1), PALETTE[1]);
@@ -447,4 +457,56 @@ fn save_profile_keeps_picks_and_assigns_colours() {
     let raw: serde_json::Value =
         serde_json::from_slice(&fs::read(store.path()).expect("profiles.json")).expect("json");
     assert_eq!(raw["profiles"][0]["color"], "#4cc3ff");
+}
+
+const OLD_FILE: &str = r#"{"version":1,"enabled":true,"provider":"openrouter","active":"work","profiles":[{"id":"work","name":"Work","guardrails":"Short.","model":null},{"id":"home","name":"Home","guardrails":"","model":null}]}"#;
+
+#[test]
+fn version_one_files_get_the_vibe_coding_preset_once() {
+    let root = tempfile::tempdir().expect("root");
+    let store = ProfileStore::new(root.path());
+    fs::write(store.path(), OLD_FILE).expect("old file");
+    let loaded = store.load();
+    let ids: Vec<&str> = loaded.profiles.iter().map(|p| p.id.as_str()).collect();
+    assert_eq!(ids, vec!["work", "home", "vibe-coding"]);
+    assert_eq!(loaded.profiles[2].name, "Vibe coding");
+    assert_eq!(loaded.active, "work", "the active profile does not change");
+
+    let saved = store.save(&loaded).expect("save");
+    let raw: serde_json::Value =
+        serde_json::from_slice(&fs::read(store.path()).expect("profiles.json")).expect("json");
+    assert_eq!(raw["version"], 2);
+    assert_eq!(store.load(), saved);
+
+    let deleted = store.delete_profile("vibe-coding").expect("delete preset");
+    assert!(deleted.profiles.iter().all(|p| p.id != "vibe-coding"));
+    assert_eq!(store.load(), deleted, "a deleted preset stays deleted");
+}
+
+#[test]
+fn a_full_version_one_file_gets_no_extra_profile() {
+    let root = tempfile::tempdir().expect("root");
+    let store = ProfileStore::new(root.path());
+    let profiles: Vec<serde_json::Value> = (0..MAX_PROFILES)
+        .map(|index| serde_json::json!({"id": format!("p{index}"), "name": format!("P{index}"), "guardrails": "", "model": null}))
+        .collect();
+    let file = serde_json::json!({"version":1,"enabled":false,"provider":"openrouter","active":"p0","profiles":profiles});
+    fs::write(store.path(), file.to_string()).expect("full file");
+    let loaded = store.load();
+    assert_eq!(loaded.profiles.len(), MAX_PROFILES);
+    assert!(loaded.profiles.iter().all(|p| p.id != "vibe-coding"));
+}
+
+#[test]
+fn a_version_one_file_that_already_has_the_preset_id_keeps_its_own() {
+    let root = tempfile::tempdir().expect("root");
+    let store = ProfileStore::new(root.path());
+    fs::write(
+        store.path(),
+        r#"{"version":1,"enabled":false,"provider":"openrouter","active":"vibe-coding","profiles":[{"id":"vibe-coding","name":"Mine","guardrails":"x","model":null}]}"#,
+    )
+    .expect("file");
+    let loaded = store.load();
+    assert_eq!(loaded.profiles.len(), 1);
+    assert_eq!(loaded.profiles[0].name, "Mine");
 }
