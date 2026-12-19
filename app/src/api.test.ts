@@ -40,7 +40,7 @@ const models = [
     sizeBytes: 137567017, state: "notDownloaded", recommended: false,
   },
   {
-    id: "omnilingual-asr-300m-ctc-int8", tier: "high", status: "testing", languages: ["en", "de", "zh"], license: "Apache-2.0",
+    id: "omnilingual-asr-300m-ctc-int8", tier: "high", status: "testing", languages: ["en", "hi", "ta", "te", "kn", "ml", "bn", "mr", "gu", "pa", "or", "as", "ur"], license: "Apache-2.0",
     attribution: "Omnilingual ASR CTC 300M by Meta, Apache-2.0 (https://github.com/facebookresearch/omnilingual-asr), converted to ONNX and int8-quantized by k2-fsa/sherpa-onnx.",
     sizeBytes: 365438543, state: "notDownloaded", recommended: false,
   },

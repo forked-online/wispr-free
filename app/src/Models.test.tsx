@@ -51,9 +51,9 @@ describe("the model library", () => {
     expect(shown()).toHaveLength(6);
     fireEvent.click(filter.getByRole("button", { name: "Hindi" }));
     expect(filter.getByRole("button", { name: "Hindi" }).getAttribute("aria-pressed")).toBe("true");
-    expect(shown()).toEqual(["Hindi"]);
+    expect(shown()).toEqual(["Hindi", "Many languages"]);
     fireEvent.click(filter.getByRole("button", { name: "Tamil" }));
-    expect(shown()).toEqual(["Tamil"]);
+    expect(shown()).toEqual(["Tamil", "Many languages"]);
     fireEvent.click(filter.getByRole("button", { name: "English" }));
     expect(shown()).toEqual(["Most accurate", "Balanced", "Light", "Many languages"]);
     fireEvent.click(filter.getByRole("button", { name: "All languages" }));
