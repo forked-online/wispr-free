@@ -16,7 +16,7 @@ export interface ModelView {
 }
 
 export interface ApiError {
-  kind: "network" | "checksum" | "storage" | "cancelled" | "busy" | "modelInUse" | "notInstalled" | "unknownModel" | "unsupported" | "internal";
+  kind: "network" | "checksum" | "storage" | "cancelled" | "busy" | "notInstalled" | "unknownModel" | "unsupported" | "internal";
   message: string;
 }
 
@@ -47,7 +47,7 @@ export function isApiError(value: unknown): value is ApiError {
   if (typeof value !== "object" || value === null || !("kind" in value) || !("message" in value)) return false;
   const { kind, message } = value;
   return typeof kind === "string" && typeof message === "string" && [
-    "network", "checksum", "storage", "cancelled", "busy", "modelInUse", "notInstalled", "unknownModel", "unsupported", "internal",
+    "network", "checksum", "storage", "cancelled", "busy", "notInstalled", "unknownModel", "unsupported", "internal",
   ].includes(kind);
 }
 

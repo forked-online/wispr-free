@@ -65,7 +65,7 @@ Shared fixtures in `crates/wispr-core/tests/fixtures/*.json` are platform-neutra
 |---|---|---|
 | P2.1 Manifest | `ModelManifest` serde types: id, tier, languages, license, attribution, HF commit URL, sha256, size_bytes, files[] | rejects unknown tier; rejects size 0 or > 2 GiB; rejects file names with `/`, `..`, absolute paths or NUL; round-trips a real entry |
 | P2.2 Verified download | Streaming SHA-256 + size cap into `models/.tmp-<id>/`, then atomic rename; resumable is out of scope | wrong hash → error and temp dir removed; oversize stream aborts at the cap without allocating it; success leaves exactly the manifest files; an existing active model is untouched on any failure |
-| P2.3 Model store | install/list/delete/activate; `active-model.json` atomic write; deleting the active model is refused | concurrent read during write sees old-or-new, never partial; corrupt JSON → treated as "no active model", not a panic |
+| P2.3 Model store | install/list/delete/activate; `active-model.json` atomic write; deleting the active model clears `active-model.json` | concurrent read during write sees old-or-new, never partial; corrupt JSON → treated as "no active model", not a panic |
 | P2.4 Recommend | `recommend_model(total_ram_bytes, &Tiers) -> TierId` | **blocked on BENCH** for thresholds; until then only the "user override wins" test |
 | P2.5 Audio buffer | PCM16 accumulation, 16 kHz mono, hard cap 2 min (=3,840,000 bytes), `f32` conversion | cap enforced; odd byte counts rejected; empty clip → `NoSpeech` |
 | P2.6 Transcriber | `trait Transcriber { fn transcribe(&self, pcm: &[f32]) -> Result<String> }` + sherpa-onnx impl | unit tests via a fake; one integration test behind feature `model-tests` with Moonshine tiny-en (smallest) and a fixture WAV |

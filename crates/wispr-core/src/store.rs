@@ -51,7 +51,7 @@ impl ModelStore {
             .collect()
     }
 
-    pub fn active<'a>(&self, manifest: &'a ModelManifest) -> Option<&'a ModelEntry> {
+    fn active_id(&self) -> Option<ModelId> {
         let path = self.root.join("active-model.json");
         let metadata = fs::symlink_metadata(&path).ok()?;
         if !metadata.is_file()
@@ -72,7 +72,11 @@ impl ModelStore {
         if state.version != 1 {
             return None;
         }
-        let id = ModelId::try_from(state.id).ok()?;
+        ModelId::try_from(state.id).ok()
+    }
+
+    pub fn active<'a>(&self, manifest: &'a ModelManifest) -> Option<&'a ModelEntry> {
+        let id = self.active_id()?;
         manifest
             .models()
             .iter()
@@ -98,25 +102,32 @@ impl ModelStore {
         let Some(entry) = manifest.models().iter().find(|entry| entry.id() == id) else {
             return Err(CoreError::UnknownModel(id.to_string()));
         };
-        if self
-            .active(manifest)
-            .is_some_and(|active| active.id() == id)
-        {
-            return Err(CoreError::ModelInUse(id.to_string()));
-        }
         let source = self.model_dir(entry.id());
         let deleting = self.models_dir().join(format!("{}.deleting", id));
         remove_path_without_following_symlink(&deleting)?;
         match fs::symlink_metadata(&source) {
-            Err(error) if error.kind() == std::io::ErrorKind::NotFound => return Ok(()),
+            Err(error) if error.kind() == std::io::ErrorKind::NotFound => {}
             Err(error) => return Err(error.into()),
-            Ok(_) => {}
+            Ok(_) => {
+                fs::create_dir_all(self.models_dir())?;
+                fs::rename(&source, &deleting)?;
+                sync_directory(&self.models_dir())?;
+                remove_path_without_following_symlink(&deleting)?;
+                sync_directory(&self.models_dir())?;
+            }
         }
-        fs::create_dir_all(self.models_dir())?;
-        fs::rename(&source, &deleting)?;
-        sync_directory(&self.models_dir())?;
-        remove_path_without_following_symlink(&deleting)?;
-        sync_directory(&self.models_dir())
+        self.clear_active(entry.id())
+    }
+
+    fn clear_active(&self, id: &ModelId) -> Result<()> {
+        if self.active_id().as_ref() != Some(id) {
+            return Ok(());
+        }
+        match fs::remove_file(self.root.join("active-model.json")) {
+            Ok(()) => sync_directory(&self.root),
+            Err(error) if error.kind() == std::io::ErrorKind::NotFound => Ok(()),
+            Err(error) => Err(error.into()),
+        }
     }
 
     pub fn bytes_used(&self) -> Result<u64> {

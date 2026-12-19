@@ -40,7 +40,6 @@ const ERRORS: Record<ApiError["kind"], string> = {
   storage: "Your phone couldn’t save the change. Free up some space, then try again.",
   cancelled: "Download stopped.",
   busy: "An earlier download is still running. Wait a few minutes, or stop it and try again.",
-  modelInUse: "You’re using this model. Switch to another one first, then delete it.",
   notInstalled: "This model is no longer on your phone. Download it again.",
   unknownModel: "This version of the app doesn’t know that model.",
   unsupported: "This only works in the Android app.",

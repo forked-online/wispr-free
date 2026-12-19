@@ -37,6 +37,7 @@ function ModelCard({ model, setup, download, refresh }: Props & { model: ModelVi
   const [confirming, setConfirming] = useState(false);
   const heading = useRef<HTMLHeadingElement>(null);
   const running = download.running?.id === model.id ? download.running : null;
+  const downloaded = model.state === "ready" || model.state === "active";
   const titleId = `model-${model.id}`;
 
   // The tapped button is about to disappear; without this the focus would jump to the page's top.
@@ -82,9 +83,17 @@ function ModelCard({ model, setup, download, refresh }: Props & { model: ModelVi
             onClick={fromButton(() => setConfirming(true))}>Delete</button>
         </div>
       )}
-      {model.state === "ready" && confirming && (
+      {model.state === "active" && !confirming && (
+        <button type="button" className="btn" aria-describedby={titleId} disabled={action.busy}
+          onClick={fromButton(() => setConfirming(true))}>Delete</button>
+      )}
+      {downloaded && confirming && (
         <div className="confirm-box" role="group" aria-label={`Delete ${name}?`}>
-          <p role="alert">Deleting {name} frees {formatBytes(model.sizeBytes)}. You can download it again later.</p>
+          <p role="alert">
+            {model.state === "active"
+              ? `Deleting ${name} stops dictation until you choose another model. It frees ${formatBytes(model.sizeBytes)}. You can download it again later.`
+              : `Deleting ${name} frees ${formatBytes(model.sizeBytes)}. You can download it again later.`}
+          </p>
           <div className="pair">
             <button type="button" className="btn danger" onClick={fromButton(remove)}>Delete model</button>
             <button type="button" className="btn" onClick={fromButton(() => setConfirming(false))}>Keep it</button>

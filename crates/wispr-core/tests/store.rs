@@ -46,7 +46,7 @@ fn lists_installed_manifest_entries_and_ignores_partial_old_and_unknown() {
 }
 
 #[test]
-fn activation_requires_installed_manifest_model_and_delete_refuses_active() {
+fn activation_requires_installed_manifest_model_and_delete_allows_active() {
     let root = tempfile::tempdir().expect("root");
     let manifest = manifest(&["first", "second"]);
     install_model(root.path(), "first");
@@ -62,10 +62,12 @@ fn activation_requires_installed_manifest_model_and_delete_refuses_active() {
         store.active(&manifest).map(|entry| entry.id()),
         Some(&model_id("first"))
     );
-    assert!(matches!(
-        store.delete(&manifest, &model_id("first")),
-        Err(CoreError::ModelInUse(_))
-    ));
+    store
+        .delete(&manifest, &model_id("first"))
+        .expect("delete active model");
+    assert!(store.installed(&manifest).is_empty());
+    assert!(store.active(&manifest).is_none());
+    assert!(!root.path().join("active-model.json").exists());
     assert!(matches!(
         store.delete(&manifest, &model_id("unknown")),
         Err(CoreError::UnknownModel(_))
@@ -73,6 +75,74 @@ fn activation_requires_installed_manifest_model_and_delete_refuses_active() {
     store
         .delete(&manifest, &model_id("second"))
         .expect("delete absent model");
+}
+
+#[test]
+fn delete_active_model_leaves_the_other_installed_without_switching() {
+    let root = tempfile::tempdir().expect("root");
+    let manifest = manifest(&["first", "second"]);
+    install_model(root.path(), "first");
+    install_model(root.path(), "second");
+    let store = wispr_core::store::ModelStore::new(root.path());
+    store
+        .activate(&manifest, &model_id("first"))
+        .expect("activate");
+    store
+        .delete(&manifest, &model_id("first"))
+        .expect("delete active model");
+    assert_eq!(store.installed(&manifest), vec![model_id("second")]);
+    assert!(store.active(&manifest).is_none());
+    assert!(!root.path().join("active-model.json").exists());
+    assert!(!root.path().join("models/first").exists());
+    assert_eq!(store.bytes_used().expect("storage"), 4);
+    store
+        .activate(&manifest, &model_id("second"))
+        .expect("activate remaining model");
+    assert_eq!(
+        store.active(&manifest).map(|entry| entry.id()),
+        Some(&model_id("second"))
+    );
+}
+
+#[test]
+fn delete_the_only_model_leaves_no_active_model() {
+    let root = tempfile::tempdir().expect("root");
+    let manifest = manifest(&["only"]);
+    install_model(root.path(), "only");
+    let store = wispr_core::store::ModelStore::new(root.path());
+    store
+        .activate(&manifest, &model_id("only"))
+        .expect("activate");
+    store
+        .delete(&manifest, &model_id("only"))
+        .expect("delete the only model");
+    assert!(store.installed(&manifest).is_empty());
+    assert!(store.active(&manifest).is_none());
+    assert!(!root.path().join("active-model.json").exists());
+    assert_eq!(store.bytes_used().expect("storage"), 0);
+}
+
+#[test]
+fn deleting_a_missing_model_clears_a_stale_active_state() {
+    let root = tempfile::tempdir().expect("root");
+    let manifest = manifest(&["only"]);
+    fs::create_dir_all(root.path().join("models")).expect("models directory");
+    fs::write(
+        root.path().join("active-model.json"),
+        r#"{"version":1,"id":"only"}"#,
+    )
+    .expect("active state");
+    let store = wispr_core::store::ModelStore::new(root.path());
+    assert!(store.active(&manifest).is_none());
+    store
+        .delete(&manifest, &model_id("only"))
+        .expect("delete missing active model");
+    assert!(!root.path().join("active-model.json").exists());
+    install_model(root.path(), "only");
+    assert!(
+        store.active(&manifest).is_none(),
+        "a deleted choice must not become active again"
+    );
 }
 
 #[test]
@@ -110,6 +180,10 @@ fn delete_removes_only_the_requested_model() {
         .delete(&manifest, &model_id("second"))
         .expect("delete inactive model");
     assert_eq!(store.installed(&manifest), vec![model_id("first")]);
+    assert_eq!(
+        store.active(&manifest).map(|entry| entry.id()),
+        Some(&model_id("first"))
+    );
     assert_eq!(store.bytes_used().expect("storage"), 4);
 }
 

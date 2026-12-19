@@ -129,7 +129,6 @@ fn api_error(error: CoreError) -> ApiError {
         CoreError::ChecksumMismatch => ErrorKind::Checksum,
         CoreError::Cancelled => ErrorKind::Cancelled,
         CoreError::ModelNotInstalled(_) => ErrorKind::NotInstalled,
-        CoreError::ModelInUse(_) => ErrorKind::ModelInUse,
         CoreError::UnknownModel(_) => ErrorKind::UnknownModel,
         // Listed one by one so that a new core error has to be mapped here.
         CoreError::Io(_)
@@ -369,7 +368,6 @@ mod tests {
             (CoreError::Cancelled, ErrorKind::Cancelled),
             (CoreError::Http("offline".into()), ErrorKind::Network),
             (CoreError::TooLarge { limit: 3 }, ErrorKind::Network),
-            (CoreError::ModelInUse("x".into()), ErrorKind::ModelInUse),
             (
                 CoreError::ModelNotInstalled("x".into()),
                 ErrorKind::NotInstalled,
@@ -522,20 +520,16 @@ mod tests {
     }
 
     #[test]
-    fn active_model_delete_is_reported_and_unknown_ids_never_form_paths() {
+    fn active_model_delete_clears_active_and_unknown_ids_never_form_paths() {
         let root = tempfile::tempdir().expect("temp dir");
         let manifest = small_manifest();
         install_test_model(root.path(), "small-standard");
         let id = ModelId::try_from("small-standard".to_owned()).expect("valid id");
         let store = ModelStore::new(root.path());
         store.activate(&manifest, &id).expect("activate");
-        assert_eq!(
-            store
-                .delete(&manifest, &id)
-                .expect_err("active model cannot be deleted")
-                .to_string(),
-            "model small-standard is active and cannot be deleted"
-        );
+        store.delete(&manifest, &id).expect("delete active model");
+        assert!(store.active(&manifest).is_none());
+        assert!(store.installed(&manifest).is_empty());
         assert_eq!(
             known_id(&manifest, "../x").expect_err("reject path").kind,
             ErrorKind::UnknownModel
