@@ -1,0 +1,347 @@
+{
+  "warmup": true,
+  "summary": {
+    "device": "laptop i5-1135G7",
+    "cpu": "11th Gen Intel(R) Core(TM) i5-1135G7 @ 2.40GHz",
+    "model": "parakeet-tdt-0-6b-v2-int8",
+    "threads": 4,
+    "repeat": 3,
+    "unix_time": 1797427717,
+    "build_profile": "release",
+    "sherpa_version": "2.0.4",
+    "load_ms": 1649.353302,
+    "peak_rss_mb": 1497.30859375,
+    "medium_p50_ms": 2353.603107,
+    "medium_p95_ms": 3389.493995,
+    "wer_total": 0.025087108013937282,
+    "wer_noisy": 0.07142857142857142,
+    "silence_hypotheses": 0,
+    "pass": {
+      "latency": false,
+      "rss": false,
+      "wer": true
+    }
+  },
+  "clips": [
+    {
+      "file": "long-01.wav",
+      "class": "long",
+      "duration_s": 87.29,
+      "latency_ms": 5200.713265,
+      "latencies_ms": [
+        4471.198178,
+        5200.713265,
+        6743.58503
+      ],
+      "rtf": 0.05957971434299461,
+      "words": 238,
+      "errors": 8,
+      "wer": 0.03361344537815126,
+      "hypothesis": "He lives, thy loss he dies from every limb Mangled by thee, lightnings of Godhead shine, From which thy darkness hath not where to hide. Quinci em para stupirti in flesh was raimented. How He was killed and buried from the dead How He arose to life with victory, And reigned in Heaven how all of us shall be Glorious like Him whose hearts to His are wed How they who die for love of reason give Hypocrites, tyrants, Sophists, all who sell Their neighbour's ill for holiness, to Hell How the dead saint condemns the bad who live How all he does becomes a law for men How he at last to judge shall come again This world's thick vapours whelm Your eyes unworthy of that glorious show, Blind to His splendour, bent upon his shame Money is false, and light, unless it be Bought by a man's own worthy qualities And blood is such that its corrupt disease And ignorant pretence are foul to see. O poppolo iona bestia The People is a beast of muddy brain That knows not its own force, and therefore stands Loaded with wood and stone, the powerless hands Of a mere child guide it with bit and rein. One kick would be enough to break the chain But the Beast fears and what the child demands It does nor its own terror understands, Confused and stupefied by bugbears"
+    },
+    {
+      "file": "long-02.wav",
+      "class": "long",
+      "duration_s": 87.85,
+      "latency_ms": 6868.411996,
+      "latencies_ms": [
+        6610.120045000001,
+        6868.411996,
+        6880.087256999999
+      ],
+      "rtf": 0.07818340348321003,
+      "words": 231,
+      "errors": 5,
+      "wer": 0.021645021645021644,
+      "hypothesis": "Because you are sleeping instead of conquering, the lovely Rose Princess has become a fiddle without a bow, while poor Shaggy sits there a cooing dove. He has gone, and gone for good, answered Polychrome, who had managed to squeeze into the room beside the dragon, and had witnessed the occurrences with much interest. I have remained a prisoner only because I wished to be one, And with this he stepped forward and burst the stout chains as easily as if they had been threads. The little girl had been asleep, but she heard the raps and opened the door. The king has fled in disgrace, and your friends are asking for you. I begged Ruggedo long ago to send him away, but he would not do so. I also offered to help your brother to escape, but he would not go. He eats and sleeps very steadily, replied the new king. I hope he doesn't work too hard, said Shygy. He doesn't work at all. In fact, there is nothing he can do in these dominions as well as our gnomes, whose numbers are so great that it worries us to keep them all busy. Not exactly, returned Kalico. Where is my brother now? inquired Shaggy. In the Metal Forest. where is that? The Metal Forest is in the great domed cavern, the largest in all our dominions, replied Calico."
+    },
+    {
+      "file": "medium-01.wav",
+      "class": "medium",
+      "duration_s": 27.62,
+      "latency_ms": 2011.917123,
+      "latencies_ms": [
+        1993.322678,
+        2011.917123,
+        2219.891939
+      ],
+      "rtf": 0.07284276332367849,
+      "words": 87,
+      "errors": 1,
+      "wer": 0.011494252873563218,
+      "hypothesis": "She was four years older than I, to be sure, and had seen more of the world. But I was a boy and she was a girl, and I resented her protecting manner. This change came about from an adventure we had together. One day when I rode over to the Shimerdas I found Antonia starting off on foot for Russian Peter's house to borrow a spade Ambroch needed. There had been another black frost the night before, and the air was clear and heady as wine."
+    },
+    {
+      "file": "medium-02.wav",
+      "class": "medium",
+      "duration_s": 25.9,
+      "latency_ms": 1965.934307,
+      "latencies_ms": [
+        1908.605597,
+        1965.934307,
+        2056.722833
+      ],
+      "rtf": 0.0759047994980695,
+      "words": 81,
+      "errors": 0,
+      "wer": 0.0,
+      "hypothesis": "I imagine there were several kinds of old fashioned Christmases but it could hardly be worse than a chop in my chambers, or horror of horrors at the club, or my cousin Lucy's notion of what she calls the festive season, Festive? Yes. The reply was written in a sprawling feminine hand. It was a little vague. It appeared that the terms would be five guineas, but there was no mention of the length of time which that fee would cover."
+    },
+    {
+      "file": "medium-03.wav",
+      "class": "medium",
+      "duration_s": 32.84,
+      "latency_ms": 2459.08112,
+      "latencies_ms": [
+        2353.603107,
+        2459.08112,
+        2607.858233
+      ],
+      "rtf": 0.07488066747868452,
+      "words": 93,
+      "errors": 0,
+      "wer": 0.0,
+      "hypothesis": "But, with full ravishment, the hours of prime, Singing, received they in the midst of leaves That ever bore a burden to their rhymes. All waters that on earth most limpid are Would seem to have within themselves some mixture Compared with that which nothing doth conceal thou makest me remember where and what Proserpina that moment was when lost her mother her, and she herself the spring. I do not think there shone so great a light under the lids of Venus when transfixed by her own son, beyond his usual custom."
+    },
+    {
+      "file": "medium-04.wav",
+      "class": "medium",
+      "duration_s": 31.81,
+      "latency_ms": 2342.634338,
+      "latencies_ms": [
+        2272.758838,
+        2342.634338,
+        2416.502016
+      ],
+      "rtf": 0.07364458780257781,
+      "words": 83,
+      "errors": 0,
+      "wer": 0.0,
+      "hypothesis": "On the last Saturday in April the New York Times published an account of the strike complications which were delaying Alexander's New Jersey bridge, and stated that the engineer himself was in town and at his office on West Tenth Street. Over the fireplace there was a large, old fashioned, gilt mirror. He rose and crossed the room quickly. Of course I know, Bartley, she said, at last, that after this you won't owe me the least consideration. But we sail on Tuesday."
+    },
+    {
+      "file": "medium-05.wav",
+      "class": "medium",
+      "duration_s": 25.27,
+      "latency_ms": 2671.477823,
+      "latencies_ms": [
+        2650.954055,
+        2671.477823,
+        2807.936589
+      ],
+      "rtf": 0.10571736537396122,
+      "words": 64,
+      "errors": 2,
+      "wer": 0.03125,
+      "hypothesis": "Captain Frere says that the scenery is delightful abandoned, indeed, by God and man, almost. In the valley of the shadow of death he is with us. You have not been long in the colony, mister Meakin. if you please, said Meakin gravely. Pray help yourself to wine. Have you many visitors, Captain Burgess? Very few. I was quartered with him at Sarah Island."
+    },
+    {
+      "file": "medium-06.wav",
+      "class": "medium",
+      "duration_s": 32.33,
+      "latency_ms": 3001.290551,
+      "latencies_ms": [
+        2498.155561,
+        3001.290551,
+        3389.493995
+      ],
+      "rtf": 0.09283298951438293,
+      "words": 78,
+      "errors": 0,
+      "wer": 0.0,
+      "hypothesis": "In those very early times there was a man named Deucalion, and he was the son of Prometheus. After Jupiter had bound Prometheus on Mount Caucasus and had sent diseases and cares into the world, men became very, very wicked. These men, he said to his mighty company, are nothing but a source of trouble. But men kept on fighting and robbing, even while the rain was pouring down and the sea was coming up over the land."
+    },
+    {
+      "file": "short-01.wav",
+      "class": "short",
+      "duration_s": 6.24,
+      "latency_ms": 494.638406,
+      "latencies_ms": [
+        479.81469500000003,
+        494.638406,
+        547.673888
+      ],
+      "rtf": 0.07926897532051282,
+      "words": 16,
+      "errors": 1,
+      "wer": 0.0625,
+      "hypothesis": "I began to enjoy the exhilarating delight of travelling, a life of desire, gratification, and liberty."
+    },
+    {
+      "file": "short-02.wav",
+      "class": "short",
+      "duration_s": 3.72,
+      "latency_ms": 420.831535,
+      "latencies_ms": [
+        323.864038,
+        420.831535,
+        444.793578
+      ],
+      "rtf": 0.1131267567204301,
+      "words": 11,
+      "errors": 0,
+      "wer": 0.0,
+      "hypothesis": "No one who is himself honest will doubt my being so."
+    },
+    {
+      "file": "short-03.wav",
+      "class": "short",
+      "duration_s": 4.72,
+      "latency_ms": 406.69986400000005,
+      "latencies_ms": [
+        392.959469,
+        406.69986400000005,
+        489.644227
+      ],
+      "rtf": 0.08616522542372883,
+      "words": 16,
+      "errors": 0,
+      "wer": 0.0,
+      "hypothesis": "How can we feed our children, when we have no more than we can eat ourselves?"
+    },
+    {
+      "file": "short-04.wav",
+      "class": "short",
+      "duration_s": 9.83,
+      "latency_ms": 728.639569,
+      "latencies_ms": [
+        715.417744,
+        728.639569,
+        788.114236
+      ],
+      "rtf": 0.07412406602238047,
+      "words": 26,
+      "errors": 1,
+      "wer": 0.038461538461538464,
+      "hypothesis": "Evil to him that thinks otherwise said mister Morton or who holds church government and ceremonies as the exclusive gauge of Christian faith or moral virtue."
+    },
+    {
+      "file": "short-05.wav",
+      "class": "short",
+      "duration_s": 9.49,
+      "latency_ms": 767.4477410000001,
+      "latencies_ms": [
+        722.81826,
+        767.4477410000001,
+        779.656428
+      ],
+      "rtf": 0.08086909810326659,
+      "words": 19,
+      "errors": 0,
+      "wer": 0.0,
+      "hypothesis": "The sweetest perfumes floated through the air while thousands of birds answered the music of fountains with their songs."
+    },
+    {
+      "file": "short-06.wav",
+      "class": "short",
+      "duration_s": 5.91,
+      "latency_ms": 509.367162,
+      "latencies_ms": [
+        470.931627,
+        509.367162,
+        544.924756
+      ],
+      "rtf": 0.08618733705583756,
+      "words": 12,
+      "errors": 1,
+      "wer": 0.08333333333333333,
+      "hypothesis": "In Gwynplaine's evil thoughts never ripened, and he had therefore no remorse."
+    },
+    {
+      "file": "short-07.wav",
+      "class": "short",
+      "duration_s": 8.46,
+      "latency_ms": 694.8371589999999,
+      "latencies_ms": [
+        694.184947,
+        694.8371589999999,
+        704.243783
+      ],
+      "rtf": 0.08213205189125294,
+      "words": 28,
+      "errors": 1,
+      "wer": 0.03571428571428571,
+      "hypothesis": "A person would think that, after a family had lived so long in a place, all the neighbours would be fond of them yet it is not so."
+    },
+    {
+      "file": "short-08.wav",
+      "class": "short",
+      "duration_s": 7.88,
+      "latency_ms": 677.19002,
+      "latencies_ms": [
+        580.393298,
+        677.19002,
+        690.436194
+      ],
+      "rtf": 0.08593781979695432,
+      "words": 17,
+      "errors": 0,
+      "wer": 0.0,
+      "hypothesis": "Colonel Leonidas Talbot regarded the white flag with feelings in which triumph and sadness were mingled strangely."
+    },
+    {
+      "file": "short-09.wav",
+      "class": "short",
+      "duration_s": 3.94,
+      "latency_ms": 420.364658,
+      "latencies_ms": [
+        337.16054699999995,
+        420.364658,
+        448.150267
+      ],
+      "rtf": 0.10669153756345177,
+      "words": 6,
+      "errors": 1,
+      "wer": 0.16666666666666666,
+      "hypothesis": "Oh, now, traitor exclaimed Don Quixote,"
+    },
+    {
+      "file": "short-10.wav",
+      "class": "short",
+      "duration_s": 7.17,
+      "latency_ms": 551.759278,
+      "latencies_ms": [
+        538.767663,
+        551.759278,
+        715.0364470000001
+      ],
+      "rtf": 0.07695387419804742,
+      "words": 19,
+      "errors": 2,
+      "wer": 0.10526315789473684,
+      "hypothesis": "Perhaps the profession of doing good may be full, but everybody should be kind at least to himself."
+    },
+    {
+      "file": "silence-01.wav",
+      "class": "silence",
+      "duration_s": 10.0,
+      "latency_ms": 0.258525,
+      "latencies_ms": [
+        0.25664699999999996,
+        0.258525,
+        0.26697
+      ],
+      "rtf": 0.0000258525,
+      "words": 0,
+      "errors": 0,
+      "wer": null,
+      "hypothesis": ""
+    },
+    {
+      "file": "two-minute-01.wav",
+      "class": "two-minute",
+      "duration_s": 115.78,
+      "latency_ms": 9000.130162,
+      "latencies_ms": [
+        8490.131699,
+        9000.130162,
+        11160.403599000001
+      ],
+      "rtf": 0.07773475697011573,
+      "words": 310,
+      "errors": 13,
+      "wer": 0.041935483870967745,
+      "hypothesis": "Fuchs brought up a sack of potatoes and a piece of cured pork from the cellar and grandmother packed some loaves of Saturday's bread, a jar of butter, and several pumpkin pies in the straw of the wagon box. Occasionally one of the horses would tear off, with his teeth, a plant full of blossoms, and walk along munching it, the flowers nodding in time to his bites as he ate down toward them. It's no better than a badger hole no proper dug out at all. Now, why is that, Otto? Presently, against one of those banks, I saw a sort of shed, thatched with the same wine coloured grass that grew everywhere. Very glad very glad she ejaculated. You'll get fixed up comfortable after a while, misses Shimerda. Make good house My grandmother always spoke in a very loud tone to foreigners. as if they were deaf. She made misses Shimierda understand the friendly intention of our visit and the Bohemian woman handled the loaves of bread, and even smelled them, and examined the pies with lively curiosity, exclaiming, Much good much thank The family had been living on corn cakes and sorghum molasses for three days. I remembered what the conductor had said about her eyes. Her skin was brown, too, and in her cheeks she had a glow of rich, dark colour. Even from a distance one could see that there was something strange about this boy, He was born like that. The others are smart. Ambroch, he make good farmer. He struck Ambroch on the back. and the boy smiled knowingly. At that moment the father came out of the hole in the bank. It was so long that it bushed out behind his ears and made him look like the old portraits I remember in Virginia. I noticed how white and well shaped his own hands were."
+    }
+  ]
+}

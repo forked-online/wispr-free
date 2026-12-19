@@ -1,0 +1,210 @@
+import { beforeEach, describe, expect, it, vi } from "vitest";
+import { invoke } from "@tauri-apps/api/core";
+import {
+  activateModel, aiSettings, ApiError, cancelDownload, clearAiKey, deleteModel, deleteProfile, downloadModel,
+  hasAiKey, isApiError, keepScreenOn, listModels, onDownloadProgress, openSettings, requestMicrophone, saveAiKey,
+  saveProfile, setActiveProfile, setAiEnabled, setAiProvider, storageUsed, systemStatus, testAiKey,
+  type AiKeyTestResult, type AiSettings, type DownloadProgress, type ModelView, type SystemStatus,
+} from "./api";
+import aiKeyTestFixture from "../fixtures/ai-key-test.json";
+import aiProfilesFixture from "../fixtures/ai-profiles.json";
+import modelFixture from "../fixtures/model-view.json";
+import errorFixture from "../fixtures/api-error.json";
+import progressFixture from "../fixtures/download-progress.json";
+import systemFixture from "../fixtures/system-status.json";
+
+const models = [
+  {
+    id: "parakeet-tdt-0-6b-v2-int8", tier: "high", status: "stable", languages: ["en"], license: "CC-BY-4.0",
+    attribution: "NVIDIA Parakeet TDT 0.6B v2, CC-BY-4.0 (https://huggingface.co/nvidia/parakeet-tdt-0.6b-v2), converted to ONNX and int8-quantized by k2-fsa/sherpa-onnx.",
+    sizeBytes: 661288526, state: "notDownloaded", recommended: false, inCatalog: true,
+  },
+  {
+    id: "parakeet-tdt-110m-int8", tier: "standard", status: "stable", languages: ["en"], license: "CC-BY-4.0",
+    attribution: "NVIDIA Parakeet TDT 110M, CC-BY-4.0 (https://huggingface.co/nvidia/parakeet-tdt_ctc-110m), converted to ONNX and int8-quantized by k2-fsa/sherpa-onnx.",
+    sizeBytes: 136490421, state: "notDownloaded", recommended: false, inCatalog: true,
+  },
+  {
+    id: "moonshine-tiny-en-v2", tier: "lite", status: "stable", languages: ["en"], license: "MIT",
+    attribution: "Moonshine tiny-en by Useful Sensors, Inc. (dba Moonshine AI), MIT.",
+    sizeBytes: 44243206, state: "notDownloaded", recommended: true, inCatalog: true,
+  },
+  {
+    id: "indicconformer-hi-ctc-int8", tier: "standard", status: "testing", languages: ["hi"], license: "MIT",
+    attribution: "IndicConformer Hindi by AI4Bharat, MIT, Copyright (c) AI4Bharat. NeMo CTC converted to sherpa-onnx int8 by daxpatel235 (https://huggingface.co/daxpatel235/sherpa-onnx-indicconformer-hi-ctc-int8).",
+    sizeBytes: 137509939, state: "notDownloaded", recommended: false, inCatalog: true,
+  },
+  {
+    id: "indicconformer-ta-ctc-int8", tier: "standard", status: "testing", languages: ["ta"], license: "MIT",
+    attribution: "IndicConformer Tamil by AI4Bharat, MIT (https://huggingface.co/ai4bharat/indicconformer_stt_ta_hybrid_ctc_rnnt_large). NeMo CTC converted to sherpa-onnx int8 by csndhanasekar (https://huggingface.co/csndhanasekar/sherpa-onnx-indicconformer-ta-int8).",
+    sizeBytes: 137567017, state: "notDownloaded", recommended: false, inCatalog: true,
+  },
+  {
+    id: "omnilingual-asr-300m-ctc-int8", tier: "high", status: "testing", languages: ["en", "hi", "ta", "te", "kn", "ml", "bn", "mr", "gu", "pa", "or", "as", "ur"], license: "Apache-2.0",
+    attribution: "Omnilingual ASR CTC 300M by Meta, Apache-2.0 (https://github.com/facebookresearch/omnilingual-asr), converted to ONNX and int8-quantized by k2-fsa/sherpa-onnx.",
+    sizeBytes: 365438543, state: "notDownloaded", recommended: false, inCatalog: true,
+  },
+] satisfies ModelView[];
+const apiError = { kind: "checksum", message: "checksum mismatch" } satisfies ApiError;
+const progress = { id: "moonshine-tiny-en-v2", doneBytes: 30, totalBytes: 100 } satisfies DownloadProgress;
+const status = {
+  platform: "android", accessibilityEnabled: true, microphone: "notAsked", batteryUnrestricted: false,
+  vendor: "vivo", androidVersion: 36, freeBytes: 52613349376,
+} satisfies SystemStatus;
+const defaultAi = {
+  enabled: false,
+  provider: "openrouter",
+  active: "office",
+  profiles: [
+    {
+      id: "office",
+      name: "Office",
+      guardrails: "Professional but human. Short sentences. No emojis. Never invent facts, dates or numbers I didn't say. Keep my meaning; fix grammar and word choice. Indian English is fine.",
+      model: null,
+      color: "#6a48ff",
+    },
+    {
+      id: "friendly",
+      name: "Friendly",
+      guardrails: "Casual, warm, short",
+      model: null,
+      color: "#53e0a4",
+    },
+    {
+      id: "vibe-coding",
+      name: "Vibe coding",
+      guardrails: "I'm describing a software problem or task out loud for an AI coding agent. Rewrite it as a clear prompt for that agent. Use the correct technical terms for what I describe, but never add facts I didn't say: no invented file names, error messages, versions, numbers or causes. Keep every detail I gave, and keep code names, commands and paths exactly as I said them. Structure: Goal (one line), What happens now, What should happen, Context and constraints, then Open questions for anything I left vague. Plain sentences, no greeting, no filler.",
+      model: null,
+      color: "#ffd23f",
+    },
+  ],
+} satisfies AiSettings;
+const keyTests = [
+  { ok: true, models: ["openai/gpt-4o-mini", "anthropic/claude-3.5-haiku"] },
+  { ok: false, error: "provider", status: 429 },
+] satisfies AiKeyTestResult[];
+
+vi.mock("@tauri-apps/api/core", () => ({ invoke: vi.fn() }));
+vi.mock("@tauri-apps/api/event", () => ({ listen: vi.fn() }));
+
+describe("typed model API", () => {
+  beforeEach(() => vi.clearAllMocks());
+
+  it("uses the Tauri command names and arguments", async () => {
+    vi.mocked(invoke).mockResolvedValue([]);
+    await listModels();
+    await downloadModel("moonshine-tiny-en-v2");
+    await cancelDownload();
+    await activateModel("moonshine-tiny-en-v2");
+    await deleteModel("moonshine-tiny-en-v2");
+    await storageUsed();
+    expect(vi.mocked(invoke).mock.calls.map(([command]) => command)).toEqual([
+      "list_models", "download_model", "cancel_download", "activate_model", "delete_model", "storage_used",
+    ]);
+  });
+
+  it("keeps the shared contract fixtures type checked", () => {
+    expect(modelFixture).toEqual(models);
+    expect(errorFixture).toEqual(apiError);
+    expect(progressFixture).toEqual(progress);
+    expect(models[2]?.recommended).toBe(true);
+    expect(apiError.kind).toBe("checksum");
+    expect(progress.totalBytes).toBe(100);
+  });
+
+  it("normalizes unknown invoke rejections", async () => {
+    vi.mocked(invoke).mockRejectedValue("offline");
+    await expect(listModels()).rejects.toMatchObject<ApiError>({ kind: "internal", message: "offline" });
+  });
+
+  it("exposes a typed progress listener", async () => {
+    const { listen } = await import("@tauri-apps/api/event");
+    vi.mocked(listen).mockResolvedValue(vi.fn());
+    await onDownloadProgress(() => undefined);
+    expect(vi.mocked(listen)).toHaveBeenCalledWith("download-progress", expect.any(Function));
+  });
+
+  it("normalizes progress listener failures too", async () => {
+    const { listen } = await import("@tauri-apps/api/event");
+    vi.mocked(listen).mockRejectedValue("permission denied");
+    await expect(onDownloadProgress(() => undefined)).rejects.toMatchObject<ApiError>({
+      kind: "internal", message: "permission denied",
+    });
+  });
+});
+
+describe("typed system API", () => {
+  beforeEach(() => vi.clearAllMocks());
+
+  it("uses the Tauri command names and arguments", async () => {
+    vi.mocked(invoke).mockResolvedValue(undefined);
+    await systemStatus();
+    await requestMicrophone();
+    await openSettings("appInfo");
+    await keepScreenOn(true);
+    expect(vi.mocked(invoke).mock.calls).toEqual([
+      ["system_status", undefined],
+      ["request_microphone", undefined],
+      ["open_settings", { target: "appInfo" }],
+      ["keep_screen_on", { on: true }],
+    ]);
+  });
+
+  it("keeps the shared status fixture type checked", () => {
+    expect(systemFixture).toEqual(status);
+  });
+
+  it("keeps the unsupported error kind", async () => {
+    const error = { kind: "unsupported", message: "only on Android" };
+    expect(isApiError(error)).toBe(true);
+    vi.mocked(invoke).mockRejectedValue(error);
+    await expect(openSettings("battery")).rejects.toEqual(error);
+  });
+});
+
+describe("typed AI writing API", () => {
+  beforeEach(() => vi.clearAllMocks());
+
+  it("sends a picked profile colour and leaves it out otherwise", async () => {
+    vi.mocked(invoke).mockResolvedValue(undefined);
+    await saveProfile({ id: "office", name: "Office", guardrails: "", color: "#4cc3ff" });
+    await saveProfile({ id: "office", name: "Office", guardrails: "" });
+    expect(vi.mocked(invoke).mock.calls).toEqual([
+      ["save_profile", { id: "office", name: "Office", guardrails: "", model: null, color: "#4cc3ff" }],
+      ["save_profile", { id: "office", name: "Office", guardrails: "", model: null }],
+    ]);
+  });
+
+  it("uses the Tauri command names and arguments for profiles and keys", async () => {
+    vi.mocked(invoke).mockResolvedValue(undefined);
+    await aiSettings();
+    await saveProfile({ name: "Short", guardrails: "Keep it brief" });
+    await saveProfile({ id: "office", name: "Office", guardrails: "Polite", model: "openai/gpt-4o-mini" });
+    await deleteProfile("friendly");
+    await setActiveProfile("office");
+    await setAiEnabled(true);
+    await setAiProvider("opencode-go");
+    await saveAiKey("sk-test");
+    await hasAiKey();
+    await clearAiKey();
+    await testAiKey("openrouter");
+    expect(vi.mocked(invoke).mock.calls).toEqual([
+      ["ai_settings", undefined],
+      ["save_profile", { id: null, name: "Short", guardrails: "Keep it brief", model: null }],
+      ["save_profile", { id: "office", name: "Office", guardrails: "Polite", model: "openai/gpt-4o-mini" }],
+      ["delete_profile", { id: "friendly" }],
+      ["set_active_profile", { id: "office" }],
+      ["set_ai_enabled", { enabled: true }],
+      ["set_ai_provider", { provider: "opencode-go" }],
+      ["save_ai_key", { key: "sk-test" }],
+      ["has_ai_key", undefined],
+      ["clear_ai_key", undefined],
+      ["test_ai_key", { provider: "openrouter" }],
+    ]);
+  });
+
+  it("keeps the shared AI contract fixtures type checked", () => {
+    expect(aiProfilesFixture).toEqual(defaultAi);
+    expect(aiKeyTestFixture).toEqual(keyTests);
+  });
+});

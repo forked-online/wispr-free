@@ -1,0 +1,114 @@
+# Builds, signs and checks the APK for a version tag, then makes a DRAFT release.
+# The maintainer's steps, and the secrets this needs, are in docs/release.md.
+name: Release
+
+on:
+  push:
+    tags: ["v*"]
+
+permissions:
+  contents: read
+
+concurrency:
+  group: release-${{ github.ref }}
+  cancel-in-progress: false
+
+jobs:
+  check:
+    name: Check tag and settings
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          fetch-depth: 0
+          persist-credentials: false
+      - name: Check the version and the tested phones
+        run: scripts/release.sh check "$GITHUB_REF_NAME"
+      - name: Check that the tagged commit is on main
+        run: |
+          git merge-base --is-ancestor HEAD origin/main || {
+            echo "::error::The tagged commit is not on main."
+            exit 1
+          }
+      # Only "true" or "false" reaches this job, never a secret.
+      - name: Check that signing is set up
+        env:
+          ANDROID_KEYSTORE_BASE64: ${{ secrets.ANDROID_KEYSTORE_BASE64 != '' }}
+          ANDROID_KEYSTORE_PASSWORD: ${{ secrets.ANDROID_KEYSTORE_PASSWORD != '' }}
+          ANDROID_KEY_ALIAS: ${{ secrets.ANDROID_KEY_ALIAS != '' }}
+          ANDROID_CERT_SHA256: ${{ vars.ANDROID_CERT_SHA256 != '' }}
+        run: |
+          missing=0
+          for name in ANDROID_KEYSTORE_BASE64 ANDROID_KEYSTORE_PASSWORD ANDROID_KEY_ALIAS ANDROID_CERT_SHA256; do
+            if [[ ${!name} != true ]]; then
+              echo "::error::$name is not set. See docs/release.md."
+              missing=1
+            fi
+          done
+          exit "$missing"
+
+  build:
+    name: Build
+    needs: check
+    uses: ./.github/workflows/android.yml
+
+  # The key is only here. No npm, Gradle or Cargo code runs in this job.
+  release:
+    name: Sign and draft
+    needs: build
+    runs-on: ubuntu-latest
+    permissions:
+      contents: write
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - name: Install Android SDK packages
+        run: |
+          "$ANDROID_HOME/cmdline-tools/latest/bin/sdkmanager" \
+            "build-tools;36.0.0" \
+            "ndk;28.2.13676358"
+      - uses: actions/download-artifact@634f93cb2916e3fdff6788551b99b062d0335ce0 # v5.0.0
+        with:
+          name: wispr-free-android-unsigned
+          path: unsigned
+      - name: Sign the APK
+        env:
+          ANDROID_KEYSTORE_BASE64: ${{ secrets.ANDROID_KEYSTORE_BASE64 }}
+          ANDROID_KEYSTORE_PASSWORD: ${{ secrets.ANDROID_KEYSTORE_PASSWORD }}
+          ANDROID_KEY_ALIAS: ${{ secrets.ANDROID_KEY_ALIAS }}
+        run: |
+          umask 077
+          printf '%s' "$ANDROID_KEYSTORE_BASE64" | base64 --decode > "$RUNNER_TEMP/release.keystore"
+          mkdir release
+          scripts/release.sh sign "$RUNNER_TEMP/release.keystore" \
+            unsigned/app-universal-release-unsigned.apk \
+            "release/wispr-free-${GITHUB_REF_NAME#v}-arm64.apk"
+      - name: Delete the key
+        if: always()
+        run: rm -f "$RUNNER_TEMP/release.keystore"
+      - name: Check the signed APK
+        env:
+          ANDROID_CERT_SHA256: ${{ vars.ANDROID_CERT_SHA256 }}
+        run: |
+          apk="release/wispr-free-${GITHUB_REF_NAME#v}-arm64.apk"
+          scripts/release.sh verify "$apk"
+          scripts/check-apk.sh "$apk"
+      - name: Write checksums and notes
+        env:
+          ANDROID_CERT_SHA256: ${{ vars.ANDROID_CERT_SHA256 }}
+        run: |
+          (cd release && sha256sum -- *.apk > SHA256SUMS)
+          scripts/release.sh notes "$GITHUB_REF_NAME" release/SHA256SUMS > notes.md
+          cat notes.md >> "$GITHUB_STEP_SUMMARY"
+      - name: Create the draft release
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          if gh release view "$GITHUB_REF_NAME" >/dev/null 2>&1; then
+            echo "::error::A release or draft for $GITHUB_REF_NAME already exists. If it is an old draft, delete it and run this again."
+            exit 1
+          fi
+          gh release create "$GITHUB_REF_NAME" --draft --verify-tag \
+            --title "Wispr Free ${GITHUB_REF_NAME#v}" --notes-file notes.md \
+            release/*.apk release/SHA256SUMS

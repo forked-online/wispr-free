@@ -8,4 +8,4 @@ FOSS, on-device, open-model alternative to Wispr Flow. Android first (floating b
 - **Caveats:** [`KNOWN-GAPS.md`](KNOWN-GAPS.md)
 - **Product spec:** [`/PRODUCT.md`](../../PRODUCT.md)
 
-Next step: start the three tracks from epic #52: T00 #1 / T10 #7 (phone), T02 #3 (your Rust), T01 #2 / T03 #4 (infra).
+Next step: test the model picker on the iQOO. [Phone checks](plans/2026-12-20-model-switch-logos.md).

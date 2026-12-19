@@ -4,7 +4,7 @@
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width, initial-scale=1">
 <meta name="description" content="Wispr Free: free, open-source dictation for Android. A floating mic over any supported text field, open speech models on your phone, no cloud.">
-<link rel="icon" href="data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 32 32'%3E%3Ccircle cx='16' cy='16' r='16' fill='%236a48ff'/%3E%3Cpath d='M9 14v4m4.5-8v12m4.5-14v16m4.5-10v4' stroke='%23fff' stroke-width='2.4' stroke-linecap='round'/%3E%3C/svg%3E">
+<link rel="icon" href="data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='198 198 628 628'%3E%3Crect x='198' y='198' width='628' height='628' rx='128' fill='%230f0e13'/%3E%3Crect x='276.5' y='431' width='67' height='162' rx='33.5' fill='%236a48ff'/%3E%3Crect x='377.5' y='367' width='67' height='290' rx='33.5' fill='%2353e0a4'/%3E%3Crect x='478.5' y='303' width='67' height='418' rx='33.5' fill='%23ffd23f'/%3E%3Crect x='579.5' y='367' width='67' height='290' rx='33.5' fill='%236a48ff'/%3E%3Crect x='680.5' y='431' width='67' height='162' rx='33.5' fill='%236a48ff'/%3E%3C/svg%3E">
 <title>Wispr Free — Your voice. Your model. Your phone.</title>
 <style>
   :root{--ink:#0f0e13;--cream:#f4f0e8;--violet:#6a48ff;--sun:#ffd23f;--mint:#53e0a4;--rec:#ff5f6d;--soft:#a7a3b3;--line:#26232f;--sans:"Inter",system-ui,sans-serif}
@@ -18,6 +18,7 @@
   h1{font-weight:900;font-size:clamp(2.7rem,11vw,9.5rem);line-height:.88;letter-spacing:-.06em;text-transform:uppercase}
   h1 span{display:block}h1 .v{color:var(--violet)}h1 .s{color:var(--sun)}
   .hero p{max-width:46ch;margin:2rem auto 0;color:var(--soft);font-size:1.2rem}
+  .hero .soon{margin-top:1rem;font-size:1rem;color:var(--sun)}
   .cta{display:flex;justify-content:center;gap:.8rem;flex-wrap:wrap;margin-top:2rem}
   .btn{min-height:50px;padding:0 1.6rem;border-radius:2rem;font-weight:800;display:inline-flex;align-items:center;text-decoration:none;border:2px solid var(--cream);background:transparent;color:var(--cream);transition:transform .15s}
   .btn.go{background:var(--sun);color:var(--ink);border-color:var(--sun)}.btn:hover{transform:translateY(-2px)}
@@ -39,7 +40,7 @@
   .block{border-radius:1.6rem;padding:clamp(1.4rem,4vw,2.2rem);color:var(--ink)}.block h2{font-weight:900;font-size:clamp(2rem,4vw,3.2rem);line-height:.95;letter-spacing:-.05em;margin-bottom:1rem}.block p{max-width:40ch}
   .b-models{background:var(--violet);color:#fff;grid-row:span 2}.b-priv{background:var(--sun)}.b-free{background:var(--mint)}
   .mlist{display:grid;gap:.6rem;margin-top:1.6rem}.mrow{display:flex;align-items:center;justify-content:space-between;gap:1rem;background:#ffffff1f;border-radius:1rem;padding:.9rem 1rem}
-  .mrow b{display:block;font-size:1.1rem}.mrow small{opacity:.8}
+  .mrow b{display:block;font-size:1.1rem}.mrow small{opacity:.8}.mrow p{margin-top:.2rem;font-size:.95rem;line-height:1.4}
   .mrow button{min-height:44px;padding:0 1rem;border-radius:2rem;border:2px solid #fff;background:transparent;color:#fff;font-weight:800;white-space:nowrap}.mrow button:disabled{background:#fff;color:var(--violet);cursor:default}
   .mnote{margin-top:1rem;font-size:.9rem;opacity:.85;min-height:1.4em}
   .x{list-style:none;padding:0;margin:1.2rem 0 0;display:grid;gap:.35rem;font-weight:700}.x li:before{content:"✕  ";color:#c0392b}
@@ -91,11 +92,12 @@
 <body>
 <svg width="0" height="0" style="position:absolute" aria-hidden="true"><symbol id="mic" viewBox="0 0 24 24"><path d="M9 5a3 3 0 0 1 6 0v6a3 3 0 0 1-6 0zm-4 6a7 7 0 0 0 14 0m-7 7v4" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round"/></symbol><symbol id="ok" viewBox="0 0 24 24"><path d="m5 12 4 4L19 6" fill="none" stroke="currentColor" stroke-width="2.6" stroke-linecap="round" stroke-linejoin="round"/></symbol></svg>
 <div class="wrap">
-<nav><a class="logo" href="#">wispr<span>free</span></a><div class="pillnav"><a href="#how">How</a><a href="#models">Models</a><a href="PRODUCT.md">Spec</a></div></nav>
+<nav><a class="logo" href="#">wispr<span>free</span></a><div class="pillnav"><a href="#how">How</a><a href="#models">Models</a><a href="https://github.com/forked-online/wispr-free/blob/main/docs/install.md">Install</a><a href="https://github.com/forked-online/wispr-free">GitHub</a></div></nav>
 <header class="hero">
   <h1><span>Your voice.</span><span class="v">Your model.</span><span class="s">Your phone.</span></h1>
   <p>Free, open-source dictation for Android. A floating mic sits beside any supported text box. Open speech models turn what you say into text on your phone. No cloud, no subscription.</p>
-  <div class="cta"><a class="btn go" href="#how">See how it works ↓</a><a class="btn" href="#models">Pick a model</a></div>
+  <p class="soon">In development. There is no release yet. A first test build is running on a real phone.</p>
+  <div class="cta"><a class="btn go" href="#how">See how it works ↓</a><a class="btn" href="https://github.com/forked-online/wispr-free/blob/main/docs/install.md">Install guide</a></div>
 </header>
 </div>
 <div class="marquee" aria-hidden="true"><div>floating mic <b>●</b> on-device <b>●</b> open source <b>●</b> open models <b>●</b> works offline <b>●</b> keep your keyboard <b>●</b> no account <b>●</b> floating mic <b>●</b> on-device <b>●</b> open source <b>●</b> open models <b>●</b> works offline <b>●</b> keep your keyboard <b>●</b> no account <b>●</b>&nbsp;</div></div>
@@ -103,10 +105,10 @@
 <div class="wrap">
 <section class="story" id="how">
   <div class="steps">
-    <div data-step="idle"><span class="num">1</span><h2>Tap a text box. The bubble shows up.</h2><p>A small floating mic appears over WhatsApp, Gmail, Chrome, and other supported fields. Drag it wherever you like. Your keyboard stays as it is, and password fields never get the bubble.</p></div>
+    <div data-step="idle"><span class="num">1</span><h2>Tap a text box. The bubble shows up.</h2><p>A small floating mic appears next to supported text boxes in your other apps. Drag it up or down. Your keyboard stays as it is, and password fields never get the bubble.</p></div>
     <div data-step="recording"><span class="num">2</span><h2>Tap the bubble. Talk.</h2><p>The bubble opens into a recording pill. The mic is on only while the pill is showing. Tap × and the recording is thrown away.</p></div>
     <div data-step="processing"><span class="num">3</span><h2>Hit ✓.</h2><p>The mic turns off right away. An open model transcribes on your phone, even in airplane mode.</p></div>
-    <div data-step="done"><span class="num">4</span><h2>It's in your draft.</h2><p>The text lands where your cursor was. Wispr Free never presses Send. If a field won't accept it, you get a Copy button instead.</p></div>
+    <div data-step="done"><span class="num">4</span><h2>It's in your draft.</h2><p>The text lands where your cursor was. Wispr Free never presses Send. If it can't go in safely, it's copied for you, so you can paste it yourself.</p></div>
   </div>
   <div class="sticky" data-s="blur">
     <div class="glow"></div>
@@ -137,21 +139,21 @@
 
 <section class="blocks" id="models">
   <div class="block b-models">
-    <h2>Swap the brain.</h2><p>Choose an open speech model that suits your phone and languages. Keep a few and switch between them offline. These are candidates; each one gets listed only after on-device testing and a license check.</p>
+    <h2>Swap the brain.</h2><p>Choose one of three open speech models. All of them understand English. Keep one or several, and switch between them offline. So far we have measured them on a laptop, not on a phone. Opening the model catalog in the app contacts GitHub to check for new models.</p>
     <div class="mlist">
-      <div class="mrow" data-m="Parakeet"><div><b>Parakeet</b><small>0.6B · English · accurate</small></div><button type="button" disabled>Active</button></div>
-      <div class="mrow" data-m="Whisper tiny"><div><b>Whisper tiny</b><small>39M · multilingual · light</small></div><button type="button">Get</button></div>
-      <div class="mrow" data-m="Moonshine"><div><b>Moonshine</b><small>61M · English · fast</small></div><button type="button">Get</button></div>
+      <div class="mrow" data-m="Most accurate"><div><b>Most accurate</b><small>Parakeet 0.6B v2 · 661 MB</small><p>Makes the fewest mistakes. Slower, and needs a phone with lots of memory.</p></div><button type="button">Get</button></div>
+      <div class="mrow" data-m="Balanced"><div><b>Balanced</b><small>Parakeet 110M · 136 MB</small><p>Quick, and gets most words right. A good pick for newer phones.</p></div><button type="button" disabled>Active</button></div>
+      <div class="mrow" data-m="Light"><div><b>Light</b><small>Moonshine Tiny v2 · 44 MB</small><p>The smallest download. Quick, but it makes a few more mistakes.</p></div><button type="button">Get</button></div>
     </div>
     <p class="mnote" id="mnote" role="status"></p>
   </div>
-  <div class="block b-priv"><h2>Zero cloud.</h2><p>Your audio becomes text on your phone and is then discarded.</p><ul class="x"><li>No servers</li><li>No account</li><li>No saved recordings</li></ul></div>
+  <div class="block b-priv"><h2>Zero cloud.</h2><p>Your audio becomes text on your phone and is then discarded. Optional Generate and Polish (off by default, with your own key) send text to the provider you choose, while speech to text stays on your phone.</p><ul class="x"><li>No servers</li><li>No account</li><li>No saved recordings</li></ul></div>
   <div class="block b-free"><h2>Free. Open. Yours.</h2><p>Open-source code and open models. No subscription, no lock-in. Fork it, audit it, make it better.</p></div>
 </section>
 
-<section class="end"><h2>Say it.<br><span style="color:var(--violet)">Send it</span> yourself.</h2><div class="cta"><a class="btn go" href="#how">Replay the demo ↑</a><a class="btn" href="PRODUCT.md">Read the spec</a></div></section>
+<section class="end"><h2>Say it.<br><span style="color:var(--violet)">Send it</span> yourself.</h2><div class="cta"><a class="btn go" href="https://github.com/forked-online/wispr-free">See the code on GitHub</a><a class="btn" href="https://github.com/forked-online/wispr-free/blob/main/docs/install.md">Read the install guide</a></div></section>
 </div>
-<footer class="wrap"><span>wisprfree · Android first · tester APK, then Play Store</span><span>Simulated demo · no microphone access</span></footer>
+<footer class="wrap"><span>wisprfree · Android first · no release yet</span><span>Simulated demo · no microphone access</span></footer>
 <script>
 const phrases=["Absolutely, meet you downstairs at two.","Running five minutes late, save me a seat.","Sounds good. I'll bring the notes."];
 const ph=document.querySelector('.phone'),stick=document.querySelector('.sticky'),$=s=>ph.querySelector(s);

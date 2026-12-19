@@ -1,0 +1,200 @@
+<!doctype html>
+<html lang="en">
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Prototype — Generate & Polish (bring your own key)</title>
+<!-- Clickable prototype, 2026-12-19. Made-up model names and outputs; no network calls. -->
+<style>
+  :root{--ink:#0f0e13;--cream:#f4f0e8;--violet:#6a48ff;--mint:#53e0a4;--sun:#ffd23f;--rec:#ff5f6d;--soft:#a7a3b3;--line:#26232f;--panel:#17151d}
+  *{box-sizing:border-box}
+  body{margin:0;background:#0b0a0e;color:var(--cream);font:15px/1.45 system-ui,sans-serif;display:flex;gap:40px;justify-content:center;padding:32px 20px;flex-wrap:wrap}
+  h1{font-size:22px;margin:0 0 6px} h2{font-size:16px;margin:22px 0 6px;color:var(--sun)}
+  .spec{max-width:520px} .spec p,.spec li{color:#d8d4cc} .spec code{background:var(--line);padding:1px 5px;border-radius:4px}
+  .tabs{display:flex;gap:8px;margin-bottom:12px}
+  .tabs button{background:var(--panel);color:var(--cream);border:1px solid var(--line);border-radius:999px;padding:6px 14px;cursor:pointer}
+  .tabs button.on{background:var(--violet);border-color:var(--violet)}
+  .phone{width:360px;height:740px;border-radius:36px;border:10px solid #000;background:#ece5dd;position:relative;overflow:hidden;color:#111;box-shadow:0 20px 60px #0008}
+  .screen{position:absolute;inset:0;display:none;flex-direction:column} .screen.on{display:flex}
+  /* chat app */
+  .bar{background:#075e54;color:#fff;padding:14px 16px;font-weight:600}
+  .msgs{flex:1;padding:12px;display:flex;flex-direction:column;gap:8px;overflow:auto}
+  .m{max-width:78%;padding:8px 10px;border-radius:10px;background:#fff;box-shadow:0 1px 1px #0002}
+  .m.me{align-self:flex-end;background:#dcf8c6}
+  .compose{display:flex;gap:8px;padding:8px;background:#f0f0f0}
+  .field{flex:1;background:#fff;border-radius:22px;padding:10px 14px;min-height:42px;color:#111;white-space:pre-wrap}
+  .field.empty{color:#888}
+  .send{width:42px;height:42px;border-radius:50%;background:#075e54;color:#fff;display:grid;place-items:center;cursor:pointer;border:0}
+  /* overlay */
+  .bubble{position:absolute;right:6px;top:52%;width:52px;height:52px;border-radius:16px;background:var(--ink);display:grid;place-items:center;cursor:pointer;user-select:none;box-shadow:0 4px 14px #0006;touch-action:none}
+  .bubble svg{width:30px}
+  .fan{position:absolute;right:66px;top:calc(52% - 56px);display:flex;flex-direction:column;gap:8px;opacity:0;pointer-events:none;transform:translateX(16px);transition:.18s}
+  .fan.on{opacity:1;pointer-events:auto;transform:none}
+  .fan button{display:flex;align-items:center;gap:8px;background:var(--ink);color:var(--cream);border:0;border-radius:14px;padding:9px 14px;font-size:14px;cursor:pointer;box-shadow:0 4px 14px #0005}
+  .fan .dot{width:10px;height:10px;border-radius:50%}
+  .card{position:absolute;left:10px;right:10px;bottom:70px;background:var(--ink);color:var(--cream);border-radius:18px;padding:14px;display:none;box-shadow:0 8px 30px #0007}
+  .card.on{display:block}
+  .card .row{display:flex;gap:8px;margin-top:10px;flex-wrap:wrap}
+  .card button,.btn{background:var(--line);color:var(--cream);border:0;border-radius:10px;padding:8px 12px;cursor:pointer}
+  .card .go,.btn.go{background:var(--sun);color:var(--ink);font-weight:600}
+  .chip{display:inline-block;background:var(--line);border-radius:999px;padding:3px 10px;font-size:12px;color:var(--soft);cursor:pointer}
+  .wave{display:flex;gap:4px;align-items:center;height:28px;margin:8px 0}
+  .wave i{width:5px;border-radius:3px;background:var(--rec);animation:w .8s infinite ease-in-out}
+  @keyframes w{50%{height:6px}0%,100%{height:26px}}
+  .wave i:nth-child(2){animation-delay:.1s}.wave i:nth-child(3){animation-delay:.2s}.wave i:nth-child(4){animation-delay:.3s}.wave i:nth-child(5){animation-delay:.4s}
+  .fine{font-size:12px;color:var(--soft)}
+  /* settings app */
+  .app{background:var(--ink);color:var(--cream)}
+  .app .bar{background:var(--panel)}
+  .app .body{padding:16px;overflow:auto;flex:1}
+  .app label{display:block;font-size:13px;color:var(--soft);margin:12px 0 4px}
+  .app input,.app select,.app textarea{width:100%;background:var(--panel);color:var(--cream);border:1px solid var(--line);border-radius:10px;padding:10px;font:inherit}
+  .app textarea{min-height:110px}
+  .prof{border:1px solid var(--line);border-radius:14px;padding:12px;margin:10px 0;cursor:pointer}
+  .prof.active{border-color:var(--violet)}
+  .warn{background:#2a2433;border-left:3px solid var(--sun);padding:10px;border-radius:8px;font-size:13px;margin:12px 0}
+</style>
+<body>
+
+<div>
+  <div class="tabs">
+    <button class="on" data-s="chat">In a chat app</button>
+    <button data-s="settings">Settings: AI</button>
+    <button data-s="profile">Edit profile</button>
+  </div>
+
+  <div class="phone">
+    <!-- 1. Chat app with overlay -->
+    <div class="screen on" id="chat">
+      <div class="bar">Priya (Office)</div>
+      <div class="msgs">
+        <div class="m">Hey, can you join the 4pm review today? Need your numbers.</div>
+      </div>
+      <div class="compose"><div class="field empty" id="field">Message</div><button class="send">➤</button></div>
+
+      <div class="fan" id="fan">
+        <button data-a="generate"><span class="dot" style="background:var(--sun)"></span>Generate</button>
+        <button data-a="polish"><span class="dot" style="background:var(--mint)"></span>Polish</button>
+        <button data-a="stt"><span class="dot" style="background:var(--violet)"></span>Speech to text</button>
+      </div>
+      <div class="bubble" id="bubble" title="Tap = speech to text · Hold = Generate / Polish / STT">
+        <svg viewBox="260 290 500 450"><rect x="276.5" y="431" width="67" height="162" rx="33.5" fill="#6a48ff"/><rect x="377.5" y="367" width="67" height="290" rx="33.5" fill="#53e0a4"/><rect x="478.5" y="303" width="67" height="418" rx="33.5" fill="#ffd23f"/><rect x="579.5" y="367" width="67" height="290" rx="33.5" fill="#6a48ff"/><rect x="680.5" y="431" width="67" height="162" rx="33.5" fill="#6a48ff"/></svg>
+      </div>
+      <div class="card" id="card"></div>
+    </div>
+
+    <!-- 2. Settings: provider + profiles -->
+    <div class="screen app" id="settings">
+      <div class="bar">AI writing</div>
+      <div class="body">
+        <div class="warn">Off by default. Generate and Polish send your words to the provider you choose. Speech to text always stays on the phone.</div>
+        <label>Provider</label>
+        <select><option>OpenRouter</option><option>OpenCode</option></select>
+        <label>API key</label>
+        <input type="password" value="sk-or-xxxxxxxxxxxxxxxx">
+        <p class="fine">Stored encrypted on this phone (Android Keystore). Never logged, never backed up. <a href="#" style="color:var(--violet)">Test key</a></p>
+        <label>Profiles</label>
+        <div class="prof active" data-go="profile"><b>Office</b> <span class="chip">active</span><div class="fine">Polite, clear, no slang · model: provider default</div></div>
+        <div class="prof" data-go="profile"><b>Friendly</b><div class="fine">Casual, warm, short · model: provider default</div></div>
+        <button class="btn">+ New profile</button>
+      </div>
+    </div>
+
+    <!-- 3. Profile editor -->
+    <div class="screen app" id="profile">
+      <div class="bar">Profile: Office</div>
+      <div class="body">
+        <label>Name</label><input value="Office">
+        <label>How should it write? (your guardrails)</label>
+        <textarea>Professional but human. Short sentences. No emojis. Never invent facts, dates or numbers I didn't say. Keep my meaning; fix grammar and word choice. Indian English is fine.</textarea>
+        <label>Model</label>
+        <select><option>Provider default</option><option>a small fast model</option><option>a larger model</option></select>
+        <p class="fine">Model list comes from the provider once the key works.</p>
+        <div style="display:flex;gap:8px;margin-top:14px"><button class="btn go">Save</button><button class="btn">Delete</button></div>
+      </div>
+    </div>
+  </div>
+  <p class="fine" style="max-width:360px">Try it: <b>tap</b> the bubble = speech to text. <b>Hold</b> it (≥400 ms) = Generate / Polish / STT. Tap the profile chip on a card to switch profile.</p>
+</div>
+
+<div class="spec">
+  <h1>Generate & Polish — prototype spec</h1>
+  <p class="fine">2026-12-19 · agreed with the maintainer · made-up outputs</p>
+
+  <h2>Decisions</h2>
+  <ul>
+    <li><b>Tap = speech to text</b>, unchanged. <b>Hold = three actions</b>: Generate, Polish, Speech to text.</li>
+    <li><b>Generate</b>: you <i>speak an instruction</i> ("say yes, but I'll be 10 min late"). The field's current text and the active profile go with it. <b>No typing box in the overlay</b>: a focusable overlay steals focus from the chat field and the insert has nowhere to go.</li>
+    <li><b>Polish</b>: you speak the message itself; the active profile rewrites it.</li>
+    <li><b>Insert directly</b>, then a card offers <b>Regenerate</b> and <b>Undo</b> (restores the field as it was).</li>
+    <li><b>Bring your own key</b>: OpenRouter and OpenCode for the MVP. Off by default; speech to text never leaves the phone.</li>
+    <li><b>Profiles</b>: name + guardrail prompt + model. One is active; switch it from the card's chip or in settings.</li>
+  </ul>
+
+  <h2>Failure rules</h2>
+  <ul>
+    <li>No key, bad key, offline, timeout (15 s): insert the <b>raw transcript</b> instead, and the card says why. Never lose what was said.</li>
+    <li>Never send the field's text for Polish; for Generate, send it only as context, capped (e.g. 2,000 chars).</li>
+    <li>Password and sensitive fields: actions hidden, as today.</li>
+  </ul>
+
+  <h2>To verify before building</h2>
+  <ul>
+    <li>Both providers accept the OpenAI-style <code>/chat/completions</code> request (one client, two base URLs).</li>
+    <li>The existing download HTTP code can be reused (no new dependency).</li>
+    <li>Where the call lives: Rust core (reusable on desktop) vs Kotlin.</li>
+  </ul>
+</div>
+
+<script>
+const $=s=>document.querySelector(s);
+const field=$('#field'),fan=$('#fan'),card=$('#card'),bubble=$('#bubble');
+let profile='Office',before='',lastAction=null,holdTimer=null,held=false;
+const out={
+  Office:{generate:"Hi Priya, yes, I'll join the 4pm review. I may be about 10 minutes late; I'll share my numbers as soon as I'm in.",
+          polish:"Sure, I'll be there at 4. I'll bring the numbers."},
+  Friendly:{generate:"Yep, I'm in! Might be 10 mins late though, will bring the numbers 👍",
+            polish:"Sure, see you at 4! Bringing the numbers."}};
+const spoken={generate:'"say yes but I\'ll be ten minutes late and bring the numbers"',
+              polish:'"ya sure I\'ll be there at four uh I\'ll bring the the numbers"',
+              stt:'"ya sure I\'ll be there at four uh I\'ll bring the the numbers"'};
+const raw="ya sure I'll be there at four uh I'll bring the the numbers";
+
+document.querySelectorAll('.tabs button').forEach(b=>b.onclick=()=>show(b.dataset.s));
+document.querySelectorAll('[data-go]').forEach(p=>p.onclick=()=>show(p.dataset.go));
+function show(id){document.querySelectorAll('.screen').forEach(s=>s.classList.toggle('on',s.id===id));
+  document.querySelectorAll('.tabs button').forEach(b=>b.classList.toggle('on',b.dataset.s===id));}
+
+bubble.onpointerdown=()=>{held=false;holdTimer=setTimeout(()=>{held=true;fan.classList.add('on')},400)};
+bubble.onpointerup=()=>{clearTimeout(holdTimer);if(!held){fan.classList.remove('on');run('stt')}};
+fan.querySelectorAll('button').forEach(b=>b.onclick=()=>{fan.classList.remove('on');run(b.dataset.a)});
+
+function setField(t){field.textContent=t||'Message';field.classList.toggle('empty',!t)}
+function chip(){return `<span class="chip" onclick="switchProfile()">${profile} ▾</span>`}
+window.switchProfile=()=>{profile=profile==='Office'?'Friendly':'Office';if(lastAction&&lastAction!=='stt')finish(lastAction)};
+
+function run(a){
+  lastAction=a;before=field.classList.contains('empty')?'':field.textContent;
+  const what={generate:'Say what you want to send',polish:'Say your message',stt:'Listening'}[a];
+  card.innerHTML=`<div style="display:flex;justify-content:space-between"><b>${what}</b>${a==='stt'?'':chip()}</div>
+    <div class="wave"><i></i><i></i><i></i><i></i><i></i></div><div class="fine">${spoken[a]}</div>
+    <div class="row"><button class="go" onclick="stopRec()">Done</button><button onclick="cancel()">Cancel</button></div>`;
+  card.classList.add('on');
+}
+window.cancel=()=>card.classList.remove('on');
+window.stopRec=()=>{
+  if(lastAction==='stt'){setField(raw);card.classList.remove('on');return}
+  card.innerHTML=`<div style="display:flex;justify-content:space-between"><b>${lastAction==='generate'?'Writing':'Polishing'}…</b>${chip()}</div><p class="fine">Sending to OpenRouter · ${profile}</p>`;
+  setTimeout(()=>finish(lastAction),900);
+};
+function finish(a){
+  setField(out[profile][a]);
+  card.innerHTML=`<div style="display:flex;justify-content:space-between"><b>Inserted</b>${chip()}</div>
+    <div class="row"><button onclick="finish('${a}')">↻ Regenerate</button><button onclick="undo()">Undo</button><button onclick="offline()">Simulate offline</button><button onclick="cancel()">Close</button></div>`;
+  card.classList.add('on');
+}
+window.finish=finish;
+window.undo=()=>{setField(before);card.classList.remove('on')};
+window.offline=()=>{setField(raw);card.innerHTML=`<b>Couldn't reach OpenRouter</b><p class="fine">Inserted what you said instead. Nothing was lost.</p><div class="row"><button onclick="finish(lastAction)">Try again</button><button onclick="cancel()">Close</button></div>`};
+</script>
+</body>
+</html>

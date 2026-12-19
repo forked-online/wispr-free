@@ -1,0 +1,369 @@
+import { act, fireEvent, render, screen, waitFor, within } from "@testing-library/react";
+import { describe, expect, it, vi } from "vitest";
+import * as api from "./api";
+import type { ApiError, ModelState, SystemStatus } from "./api";
+import App from "./App";
+import { modelInfo } from "./copy";
+import { fakePhone, HIGH, LITE, STANDARD } from "./testing";
+
+vi.mock("./api", { spy: true });
+
+async function openModels(states?: Record<string, ModelState>, status?: Partial<SystemStatus>) {
+  const phone = fakePhone(status, states);
+  render(<App />);
+  fireEvent.click(await screen.findByRole("button", { name: "See all models" }));
+  await screen.findByRole("heading", { level: 1, name: "Speech models" });
+  return phone;
+}
+const card = (name: string) => within(screen.getByRole("article", { name }));
+const buttons = (name: string) => card(name).queryAllByRole("button").map((button) => button.textContent);
+const press = (name: string, button: string | RegExp) => fireEvent.click(card(name).getByRole("button", { name: button }));
+
+describe("the model library", () => {
+  it("shows what each model is and the actions its state allows", async () => {
+    await openModels({ [LITE]: "active", [STANDARD]: "ready" });
+    expect(buttons("Light")).toEqual(["Delete"]);
+    expect(card("Light").getByText("In use")).toBeTruthy();
+    expect(card("Light").getByText("Best for your phone")).toBeTruthy();
+    expect(buttons("Balanced")).toEqual(["Use this one", "Delete"]);
+    expect(buttons("Most accurate")).toEqual(["Download"]);
+    for (const text of ["Parakeet TDT 0.6B v2", "661 MB", "English", "CC-BY-4.0"]) {
+      expect(card("Most accurate").getByText(text)).toBeTruthy();
+    }
+    expect(screen.getByText(/44 MB used/)).toBeTruthy();
+  });
+
+  it("marks models still being tested", async () => {
+    await openModels();
+    for (const name of ["Hindi", "Tamil", "Many languages"]) {
+      expect(card(name).getByText("Testing")).toBeTruthy();
+    }
+    for (const name of ["Light", "Balanced", "Most accurate"]) {
+      expect(card(name).queryByText("Testing")).toBeNull();
+    }
+  });
+
+  it("filters the list by language", async () => {
+    await openModels();
+    const shown = () => screen.getAllByRole("article").map((article) => within(article).getByRole("heading").textContent);
+    const filter = within(screen.getByRole("group", { name: "Language" }));
+    expect(filter.getByRole("button", { name: "All languages" }).getAttribute("aria-pressed")).toBe("true");
+    expect(shown()).toHaveLength(6);
+    fireEvent.click(filter.getByRole("button", { name: "Hindi" }));
+    expect(filter.getByRole("button", { name: "Hindi" }).getAttribute("aria-pressed")).toBe("true");
+    expect(shown()).toEqual(["Hindi", "Many languages"]);
+    fireEvent.click(filter.getByRole("button", { name: "Tamil" }));
+    expect(shown()).toEqual(["Tamil", "Many languages"]);
+    fireEvent.click(filter.getByRole("button", { name: "English" }));
+    expect(shown()).toEqual(["Most accurate", "Balanced", "Light", "Many languages"]);
+    fireEvent.click(filter.getByRole("button", { name: "All languages" }));
+    expect(shown()).toHaveLength(6);
+  });
+
+  it("asks before deleting the active model and does not switch to another", async () => {
+    const phone = await openModels({ [LITE]: "active", [STANDARD]: "ready" });
+    let used = 44243206;
+    vi.mocked(api.storageUsed).mockImplementation(async () => used);
+    vi.mocked(api.deleteModel).mockImplementation(async (id) => {
+      phone.setState(id, "notDownloaded");
+      used = 0;
+    });
+    press("Light", "Delete");
+    expect(card("Light").getByText(/stops dictation until you choose another model/)).toBeTruthy();
+    expect(card("Light").getByText(/frees 44 MB/)).toBeTruthy();
+    expect(api.deleteModel).not.toHaveBeenCalled();
+    press("Light", "Keep it");
+    expect(buttons("Light")).toEqual(["Delete"]);
+    press("Light", "Delete");
+    press("Light", "Delete model");
+    await waitFor(() => expect(buttons("Light")).toEqual(["Download"]));
+    expect(api.deleteModel).toHaveBeenCalledWith(LITE);
+    expect(card("Balanced").getByText("On your phone")).toBeTruthy();
+    expect(card("Balanced").queryByText("In use")).toBeNull();
+    await waitFor(() => expect(screen.getByText(/0 MB used/)).toBeTruthy());
+    fireEvent.click(screen.getByRole("button", { name: "Back" }));
+    expect(await screen.findByRole("heading", { level: 1, name: "No speech model yet" })).toBeTruthy();
+  });
+
+  it("deletes the only model on the phone", async () => {
+    const phone = await openModels({ [LITE]: "active" });
+    vi.mocked(api.deleteModel).mockImplementation(async (id) => phone.setState(id, "notDownloaded"));
+    press("Light", "Delete");
+    press("Light", "Delete model");
+    await waitFor(() => expect(buttons("Light")).toEqual(["Download"]));
+    fireEvent.click(screen.getByRole("button", { name: "Back" }));
+    expect(await screen.findByRole("heading", { level: 1, name: "No speech model yet" })).toBeTruthy();
+    expect(screen.getByRole("button", { name: "Choose a model" })).toBeTruthy();
+  });
+
+  it("uses the list's name for a model it has no words for, and its own words first", () => {
+    const fetched = { ...fakePhone().models[0]!, id: "new-model", tier: "lite" as api.Tier, name: "Fetched name" };
+    expect(modelInfo(fetched).name).toBe("Fetched name");
+    const known = { ...fakePhone().models[0]!, id: "indicconformer-hi-ctc-int8", name: "Other" };
+    expect(modelInfo(known).name).toBe("Hindi");
+  });
+
+  it("falls back to the id for a model it has no words for", () => {
+    const model = { ...fakePhone().models[0]!, id: "new-model", tier: "huge" as api.Tier };
+    expect(modelInfo(model).name).toBe("new-model");
+  });
+
+  it("shows progress and allows only one download at a time", async () => {
+    const phone = await openModels();
+    press("Balanced", /Download/);
+    await waitFor(() => expect(api.downloadModel).toHaveBeenCalledWith(STANDARD));
+    expect(api.keepScreenOn).toHaveBeenCalledWith(true);
+    await phone.progress({ id: STANDARD, doneBytes: 34122605, totalBytes: 136490421 });
+    expect((card("Balanced").getByRole("progressbar") as HTMLProgressElement).value).toBe(34122605);
+    expect(card("Balanced").getByText("34 MB of 136 MB")).toBeTruthy();
+    expect((card("Most accurate").getByRole("button") as HTMLButtonElement).disabled).toBe(true);
+  });
+
+  it("turns the screen lock back on after success", async () => {
+    const phone = await openModels();
+    press("Balanced", /Download/);
+    await waitFor(() => expect(api.downloadModel).toHaveBeenCalled());
+    phone.setState(STANDARD, "ready");
+    await phone.finishDownload();
+    expect(api.keepScreenOn).toHaveBeenLastCalledWith(false);
+    expect(buttons("Balanced")).toEqual(["Use this one", "Delete"]);
+  });
+
+  it("cancels without calling it an error", async () => {
+    const phone = await openModels();
+    press("Balanced", /Download/);
+    await waitFor(() => expect(api.downloadModel).toHaveBeenCalled());
+    press("Balanced", "Cancel download");
+    expect(api.cancelDownload).toHaveBeenCalledOnce();
+    await phone.failDownload("cancelled");
+    expect(card("Balanced").getByText("Download stopped.")).toBeTruthy();
+    expect(buttons("Balanced")).toEqual(["Download"]);
+    expect(api.keepScreenOn).toHaveBeenLastCalledWith(false);
+  });
+
+  it.each<[ApiError["kind"], RegExp]>([
+    ["network", /internet/], ["checksum", /damaged/], ["storage", /space/], ["internal", /went wrong/],
+  ])("explains a %s failure and keeps the model in use", async (kind, words) => {
+    const phone = await openModels();
+    press("Balanced", /Download/);
+    await waitFor(() => expect(api.downloadModel).toHaveBeenCalled());
+    await phone.failDownload(kind);
+    expect(card("Balanced").getByText(words).textContent).toContain("Light still works");
+    expect(card("Light").getByText("In use")).toBeTruthy();
+    expect(api.keepScreenOn).toHaveBeenLastCalledWith(false);
+  });
+
+  it("downloads even when the screen can't be kept on", async () => {
+    await openModels();
+    vi.mocked(api.keepScreenOn).mockRejectedValue({ kind: "internal", message: "no window" });
+    const logged = vi.spyOn(console, "error").mockImplementation(() => undefined);
+    press("Balanced", /Download/);
+    await waitFor(() => expect(api.downloadModel).toHaveBeenCalled());
+    expect(logged).toHaveBeenCalled();
+  });
+
+  it("explains a download left over from before a reload and can stop it", async () => {
+    const phone = await openModels();
+    press("Balanced", /Download/);
+    await waitFor(() => expect(api.downloadModel).toHaveBeenCalled());
+    await phone.failDownload("busy");
+    expect(card("Balanced").getByText(/still running/)).toBeTruthy();
+    press("Balanced", "Stop that download");
+    await waitFor(() => expect(api.cancelDownload).toHaveBeenCalledOnce());
+  });
+
+  it("checks the free space first", async () => {
+    await openModels({ [LITE]: "active" }, { freeBytes: 661288526 });
+    press("Most accurate", /Download/);
+    expect(await card("Most accurate").findByText(/needs about 727 MB free/)).toBeTruthy();
+    expect(api.downloadModel).not.toHaveBeenCalled();
+  });
+
+  it("downloads when the free space is unknown", async () => {
+    await openModels({ [LITE]: "active" }, { freeBytes: null });
+    press("Most accurate", /Download/);
+    await waitFor(() => expect(api.downloadModel).toHaveBeenCalledWith(HIGH));
+  });
+
+  it("switches to another model", async () => {
+    const phone = await openModels({ [LITE]: "active", [STANDARD]: "ready" });
+    vi.mocked(api.activateModel).mockImplementation(async () => {
+      phone.setState(LITE, "ready");
+      phone.setState(STANDARD, "active");
+    });
+    press("Balanced", "Use this one");
+    expect(await card("Balanced").findByText("In use")).toBeTruthy();
+    expect(buttons("Light")).toEqual(["Use this one", "Delete"]);
+  });
+
+  it("deletes only after a confirmation that names the space", async () => {
+    const phone = await openModels({ [LITE]: "active", [STANDARD]: "ready" });
+    vi.mocked(api.deleteModel).mockImplementation(async (id) => phone.setState(id, "notDownloaded"));
+    press("Balanced", "Delete");
+    expect(card("Balanced").getByText(/frees 136 MB/)).toBeTruthy();
+    expect(api.deleteModel).not.toHaveBeenCalled();
+    press("Balanced", "Keep it");
+    expect(buttons("Balanced")).toEqual(["Use this one", "Delete"]);
+    press("Balanced", "Delete");
+    press("Balanced", "Delete model");
+    await waitFor(() => expect(buttons("Balanced")).toEqual(["Download"]));
+    expect(api.deleteModel).toHaveBeenCalledWith(STANDARD);
+  });
+
+  it("explains a failed delete", async () => {
+    await openModels({ [LITE]: "active", [STANDARD]: "ready" });
+    vi.mocked(api.deleteModel).mockRejectedValue({ kind: "internal", message: "disk busy" });
+    press("Balanced", "Delete");
+    press("Balanced", "Delete model");
+    expect(await card("Balanced").findByText(/went wrong/)).toBeTruthy();
+  });
+});
+
+describe("the model tabs", () => {
+  const tab = (name: string) => screen.getByRole("tab", { name });
+  const headings = () => screen.queryAllByRole("article").map((article) => within(article).getByRole("heading").textContent);
+
+  it("opens on the Catalog, which asks GitHub for a newer list once, then lists again", async () => {
+    await openModels();
+    expect(tab("Catalog").getAttribute("aria-selected")).toBe("true");
+    await waitFor(() => expect(api.refreshCatalog).toHaveBeenCalledOnce());
+    await waitFor(() => expect(vi.mocked(api.listModels).mock.calls.length).toBeGreaterThan(1));
+    expect(screen.getByText(/contacts GitHub/)).toBeTruthy();
+    expect(screen.queryByText(/Couldn’t refresh/)).toBeNull();
+  });
+
+  it("does not contact GitHub on My models", async () => {
+    await openModels({ [LITE]: "active", [STANDARD]: "ready" });
+    await waitFor(() => expect(api.refreshCatalog).toHaveBeenCalledOnce());
+    fireEvent.click(tab("My models"));
+    expect(tab("My models").getAttribute("aria-selected")).toBe("true");
+    expect(headings()).toEqual(["Balanced", "Light"]);
+    fireEvent.click(tab("Catalog"));
+    await waitFor(() => expect(api.refreshCatalog).toHaveBeenCalledTimes(2));
+  });
+
+  it("keeps a downloaded model the catalog dropped in My models only", async () => {
+    const phone = fakePhone(undefined, { [LITE]: "active" });
+    phone.models = phone.models.map((model) => (model.id === LITE ? { ...model, inCatalog: false } : model));
+    render(<App />);
+    fireEvent.click(await screen.findByRole("button", { name: "See all models" }));
+    await screen.findByRole("tab", { name: "Catalog" });
+    expect(headings()).not.toContain("Light");
+    fireEvent.click(tab("My models"));
+    expect(headings()).toEqual(["Light"]);
+    expect(buttons("Light")).toEqual(["Delete"]);
+  });
+
+  it("says when nothing is downloaded yet", async () => {
+    const phone = await openModels();
+    phone.setState(LITE, "notDownloaded");
+    fireEvent.click(screen.getByRole("button", { name: "Refresh" }));
+    await waitFor(() => expect(card("Light").queryByText("In use")).toBeNull());
+    fireEvent.click(tab("My models"));
+    expect(headings()).toEqual([]);
+    expect(screen.getByText(/No models on your phone yet/)).toBeTruthy();
+  });
+
+  it("refreshes on request and quietly keeps the last list when that fails", async () => {
+    await openModels();
+    await waitFor(() => expect(api.refreshCatalog).toHaveBeenCalledOnce());
+    vi.mocked(api.refreshCatalog).mockRejectedValue({ kind: "network", message: "offline" });
+    vi.spyOn(console, "error").mockImplementation(() => undefined);
+    fireEvent.click(screen.getByRole("button", { name: "Refresh" }));
+    expect(await screen.findByText(/Couldn’t refresh/)).toBeTruthy();
+    expect(api.refreshCatalog).toHaveBeenCalledTimes(2);
+    expect(headings()).toHaveLength(6);
+  });
+});
+
+describe("compare on your phone", () => {
+  const run = {
+    audioMs: 3200,
+    rows: [
+      { outcome: "measured", id: STANDARD, text: "hello there", loadMs: 900, transcribeMs: 1240, peakBytes: 312e6 },
+      { outcome: "failed", id: LITE },
+    ],
+  } satisfies api.CompareRun;
+
+  async function openCompare(states: Record<string, ModelState> = { [LITE]: "active", [STANDARD]: "ready" }) {
+    const phone = await openModels(states);
+    vi.mocked(api.compareRecord).mockResolvedValue();
+    vi.mocked(api.compareCancel).mockResolvedValue();
+    fireEvent.click(screen.getByRole("tab", { name: "Compare" }));
+    return phone;
+  }
+
+  it("records one sentence, runs every downloaded model and shows the results", async () => {
+    const phone = await openCompare();
+    vi.mocked(api.compareRun).mockResolvedValue(run);
+    fireEvent.click(screen.getByRole("button", { name: "Record a sentence" }));
+    await waitFor(() => expect(api.compareRecord).toHaveBeenCalledOnce());
+    fireEvent.click(await screen.findByRole("button", { name: "Stop and compare" }));
+    await waitFor(() => expect(api.compareRun).toHaveBeenCalledWith([STANDARD, LITE]));
+    const row = within(await screen.findByRole("article", { name: "Balanced" }));
+    for (const text of ["hello there", "1.2 s", "312 MB"]) expect(row.getByText(text)).toBeTruthy();
+    expect(within(screen.getByRole("article", { name: "Light" })).getByText("This model failed.")).toBeTruthy();
+    vi.mocked(api.activateModel).mockImplementation(async (id) => phone.setState(id, "active"));
+    fireEvent.click(row.getByRole("button", { name: "Use this one" }));
+    await waitFor(() => expect(api.activateModel).toHaveBeenCalledWith(STANDARD));
+    expect(screen.getByRole("button", { name: "Record again" })).toBeTruthy();
+  });
+
+  it("stops by itself after 15 seconds", async () => {
+    vi.useFakeTimers({ shouldAdvanceTime: true });
+    try {
+      await openCompare();
+      vi.mocked(api.compareRun).mockResolvedValue(run);
+      fireEvent.click(screen.getByRole("button", { name: "Record a sentence" }));
+      await waitFor(() => expect(api.compareRecord).toHaveBeenCalledOnce());
+      expect(api.compareRun).not.toHaveBeenCalled();
+      await act(async () => { vi.advanceTimersByTime(15_000); });
+      await waitFor(() => expect(api.compareRun).toHaveBeenCalledOnce());
+    } finally {
+      vi.useRealTimers();
+    }
+  });
+
+  it("cancels a recording or a running comparison", async () => {
+    await openCompare();
+    fireEvent.click(screen.getByRole("button", { name: "Record a sentence" }));
+    fireEvent.click(await screen.findByRole("button", { name: "Cancel" }));
+    await waitFor(() => expect(api.compareCancel).toHaveBeenCalledOnce());
+    expect(api.compareRun).not.toHaveBeenCalled();
+    expect(screen.getByRole("button", { name: "Record a sentence" })).toBeTruthy();
+
+    let finish: (value: api.CompareRun) => void = () => undefined;
+    vi.mocked(api.compareRun).mockImplementation(() => new Promise((resolve) => { finish = resolve; }));
+    fireEvent.click(screen.getByRole("button", { name: "Record a sentence" }));
+    fireEvent.click(await screen.findByRole("button", { name: "Stop and compare" }));
+    fireEvent.click(await screen.findByRole("button", { name: "Cancel" }));
+    await waitFor(() => expect(api.compareCancel).toHaveBeenCalledTimes(2));
+    await act(async () => finish({ audioMs: 3200, rows: [{ outcome: "skipped", id: STANDARD }, { outcome: "skipped", id: LITE }] }));
+    expect(within(screen.getByRole("article", { name: "Balanced" })).getByText("Cancelled.")).toBeTruthy();
+  });
+
+  it("needs a downloaded model and the microphone", async () => {
+    const phone = await openCompare({ [LITE]: "active" });
+    phone.setState(LITE, "notDownloaded");
+    fireEvent.click(screen.getByRole("tab", { name: "Catalog" }));
+    await waitFor(() => expect(card("Light").queryByText("In use")).toBeNull());
+    fireEvent.click(screen.getByRole("tab", { name: "Compare" }));
+    expect((screen.getByRole("button", { name: "Record a sentence" }) as HTMLButtonElement).disabled).toBe(true);
+
+    const other = await openCompare({ [LITE]: "active" });
+    expect((screen.getByRole("button", { name: "Record a sentence" }) as HTMLButtonElement).disabled).toBe(false);
+    other.status.microphone = "denied";
+    await other.comeBack();
+    await waitFor(() => expect(screen.getByText(/Allow the microphone/)).toBeTruthy());
+    expect((screen.getByRole("button", { name: "Record a sentence" }) as HTMLButtonElement).disabled).toBe(true);
+  });
+
+  it("shows a measured time on the model card", async () => {
+    const phone = fakePhone(undefined, { [LITE]: "active" });
+    phone.models = phone.models.map((model) => (model.id === LITE ? { ...model, measuredMs: 940 } : model));
+    render(<App />);
+    fireEvent.click(await screen.findByRole("button", { name: "See all models" }));
+    expect(await card("Light").findByText("0.9 s on your phone")).toBeTruthy();
+    expect(card("Balanced").queryByText(/on your phone$/)).toBeNull();
+  });
+});

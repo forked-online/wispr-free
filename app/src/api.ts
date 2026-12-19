@@ -1,0 +1,171 @@
+import { invoke } from "@tauri-apps/api/core";
+import { listen, type UnlistenFn } from "@tauri-apps/api/event";
+
+export type Tier = "high" | "standard" | "lite";
+export type ModelState = "notDownloaded" | "ready" | "active";
+/** "testing": offered, never recommended, still being judged on a phone. */
+export type ModelStatus = "stable" | "testing";
+
+export interface ModelView {
+  id: string;
+  tier: Tier;
+  status: ModelStatus;
+  /** The list's display name; the app's own words in copy.ts win over it. */
+  name?: string;
+  languages: string[];
+  license: string;
+  attribution: string;
+  sizeBytes: number;
+  state: ModelState;
+  recommended: boolean;
+  /** False for a downloaded model that the current list no longer offers. */
+  inCatalog: boolean;
+  /** Transcription time from the last "Compare on your phone"; absent until measured. */
+  measuredMs?: number;
+}
+
+/** One model's result in "Compare on your phone". The text is shown, never saved. */
+export type CompareRow =
+  | { outcome: "measured"; id: string; text: string; loadMs: number; transcribeMs: number; peakBytes: number | null }
+  | { outcome: "failed"; id: string }
+  | { outcome: "skipped"; id: string };
+
+export interface CompareRun {
+  audioMs: number;
+  rows: CompareRow[];
+}
+
+export interface ApiError {
+  kind: "network" | "checksum" | "storage" | "cancelled" | "busy" | "notInstalled" | "unknownModel" | "unsupported" | "internal";
+  message: string;
+}
+
+export interface DownloadProgress {
+  id: string;
+  doneBytes: number;
+  totalBytes: number;
+}
+
+export type Microphone = "granted" | "notAsked" | "denied";
+export type SettingsTarget = "accessibility" | "appInfo" | "battery";
+
+export type AiProvider = "openrouter" | "opencode-go";
+
+export interface AiProfile {
+  id: string;
+  name: string;
+  guardrails: string;
+  model: string | null;
+  /** One of PROFILE_COLORS; absent in files saved before profiles had colours. */
+  color?: string | null;
+}
+
+export interface AiSettings {
+  enabled: boolean;
+  provider: AiProvider;
+  active: string;
+  profiles: AiProfile[];
+}
+
+export type AiKeyErrorKind =
+  | "noKey"
+  | "badKey"
+  | "offline"
+  | "timeout"
+  | "provider"
+  | "empty"
+  | "tooLarge"
+  | "disabled"
+  | "failed";
+
+export type AiKeyTestResult =
+  | { ok: true; models: string[] }
+  | { ok: false; error: AiKeyErrorKind; status?: number };
+
+export interface SaveProfileInput {
+  id?: string | null;
+  name: string;
+  guardrails: string;
+  model?: string | null;
+  /** Left out keeps the saved colour (a new profile gets the first unused one). */
+  color?: string;
+}
+
+export interface SystemStatus {
+  platform: "android" | "desktop";
+  accessibilityEnabled: boolean;
+  /** "denied" means Android won't ask again: send the user to the app's settings. */
+  microphone: Microphone;
+  batteryUnrestricted: boolean;
+  /** Lowercase manufacturer; iQOO phones report "vivo". Empty on desktop. */
+  vendor: string;
+  /** The SDK number (36 is Android 16). 0 on desktop. */
+  androidVersion: number;
+  /** null on desktop: unknown. */
+  freeBytes: number | null;
+}
+
+export function isApiError(value: unknown): value is ApiError {
+  if (typeof value !== "object" || value === null || !("kind" in value) || !("message" in value)) return false;
+  const { kind, message } = value;
+  return typeof kind === "string" && typeof message === "string" && [
+    "network", "checksum", "storage", "cancelled", "busy", "notInstalled", "unknownModel", "unsupported", "internal",
+  ].includes(kind);
+}
+
+export function toApiError(error: unknown): ApiError {
+  if (isApiError(error)) return error;
+  const message = typeof error === "string" ? error : error instanceof Error ? error.message : "Unexpected application error";
+  return { kind: "internal", message };
+}
+
+async function call<T>(command: string, args?: Record<string, string | string[] | boolean | null | undefined>): Promise<T> {
+  try {
+    return await invoke<T>(command, args);
+  } catch (error: unknown) {
+    throw toApiError(error);
+  }
+}
+
+export const listModels = (): Promise<ModelView[]> => call("list_models");
+export const downloadModel = (id: string): Promise<void> => call("download_model", { id });
+export const cancelDownload = (): Promise<void> => call("cancel_download");
+export const activateModel = (id: string): Promise<void> => call("activate_model", { id });
+export const deleteModel = (id: string): Promise<void> => call("delete_model", { id });
+/** Asks GitHub for a newer model list. Only when the user opens the catalog or taps Refresh. */
+export const refreshCatalog = (): Promise<void> => call("refresh_catalog");
+export const storageUsed = (): Promise<number> => call("storage_used");
+/** Starts recording one sentence, at most 15 s, kept in memory on the phone. */
+export const compareRecord = (): Promise<void> => call("compare_record");
+/** Stops the recording and runs it through each model, one at a time. */
+export const compareRun = (ids: string[]): Promise<CompareRun> => call("compare_run", { ids });
+/** Drops the recording, or stops the comparison before the next model. */
+export const compareCancel = (): Promise<void> => call("compare_cancel");
+
+export const systemStatus = (): Promise<SystemStatus> => call("system_status");
+export const requestMicrophone = (): Promise<Microphone> => call("request_microphone");
+export const openSettings = (target: SettingsTarget): Promise<void> => call("open_settings", { target });
+export const keepScreenOn = (on: boolean): Promise<void> => call("keep_screen_on", { on });
+
+export const aiSettings = (): Promise<AiSettings> => call("ai_settings");
+export const saveProfile = ({ id = null, name, guardrails, model = null, color }: SaveProfileInput): Promise<AiSettings> =>
+  call("save_profile", { id, name, guardrails, model, ...(color ? { color } : {}) });
+export const deleteProfile = (id: string): Promise<AiSettings> => call("delete_profile", { id });
+export const setActiveProfile = (id: string): Promise<AiSettings> => call("set_active_profile", { id });
+export const setAiEnabled = (enabled: boolean): Promise<AiSettings> => call("set_ai_enabled", { enabled });
+export const setAiProvider = (provider: AiProvider): Promise<AiSettings> => call("set_ai_provider", { provider });
+
+export const saveAiKey = (key: string): Promise<void> => call("save_ai_key", { key });
+export const hasAiKey = (): Promise<boolean> => call("has_ai_key");
+export const clearAiKey = (): Promise<void> => call("clear_ai_key");
+export const testAiKey = (provider: AiProvider): Promise<AiKeyTestResult> => call("test_ai_key", { provider });
+
+export async function onDownloadProgress(handler: (progress: DownloadProgress) => void): Promise<UnlistenFn> {
+  try {
+    return await listen<DownloadProgress>("download-progress", (event) => handler(event.payload));
+  } catch (error: unknown) {
+    throw toApiError(error);
+  }
+}
+
+// JSON fixtures are the shared Rust/TypeScript contract; each side checks its shape against them.

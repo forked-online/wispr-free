@@ -1,0 +1,1008 @@
+/* Same colors, headlines and round buttons as the landing page (index.html in the repo root). */
+:root {
+  --ink: #0f0e13;
+  --cream: #f4f0e8;
+  --violet: #6a48ff;
+  --sun: #ffd23f;
+  --mint: #53e0a4;
+  --rec: #ff5f6d;
+
+  color-scheme: light dark;
+  --bg: var(--cream);
+  --fg: var(--ink);
+  --soft: #5b5766;
+  --line: #d8d1c4;
+  --card: #fffdf8;
+  --focus: var(--violet);
+  --danger: #b3202f;
+
+  font: 17px/1.5 "Inter", system-ui, sans-serif;
+  color: var(--fg);
+  background: var(--bg);
+  -webkit-text-size-adjust: 100%;
+}
+
+@media (prefers-color-scheme: dark) {
+  :root {
+    --bg: var(--ink);
+    --fg: var(--cream);
+    --soft: #a7a3b3;
+    --line: #35313f;
+    --card: #1d1b24;
+    --focus: var(--sun);
+    --danger: #ff8791;
+  }
+}
+
+* {
+  box-sizing: border-box;
+}
+
+body {
+  margin: 0;
+}
+
+/* Splash screen: dark in light mode too, so there is never a white flash before first paint. */
+html.launching,
+html.launching body {
+  background: var(--ink);
+}
+
+.splash {
+  position: fixed;
+  inset: 0;
+  z-index: 100;
+  overflow: hidden;
+  background: var(--ink);
+  cursor: pointer;
+  user-select: none;
+  -webkit-tap-highlight-color: transparent;
+}
+
+/* Centered at 192px so the five bars (144px wide) match Android's 288dp native splash icon. */
+.splash-logo {
+  position: absolute;
+  top: 50%;
+  left: 50%;
+  width: 192px;
+  height: 192px;
+  margin: -96px 0 0 -96px;
+  overflow: visible;
+  transform-origin: center;
+}
+
+.splash-logo rect {
+  transform-box: fill-box;
+  transform-origin: center;
+}
+
+.splash-defs {
+  position: absolute;
+  width: 0;
+  height: 0;
+}
+
+.splash-wordmark {
+  position: absolute;
+  top: calc(50% + 112px);
+  right: 0;
+  left: 0;
+  display: flex;
+  justify-content: center;
+  height: 56px;
+  color: var(--cream);
+  font: 900 31px/56px "Inter", system-ui, sans-serif;
+}
+
+.splash-slot {
+  position: relative;
+  height: 56px;
+}
+
+.splash-slot:last-child {
+  color: #9a83ff;
+}
+
+.splash-slot span {
+  position: absolute;
+  top: 0;
+  left: 50%;
+  white-space: pre;
+  transform: translateX(-50%);
+  opacity: 0;
+}
+
+.splash-slot span:lang(ta) {
+  font-size: 24px;
+}
+
+h1, h2, h3, p, ol, ul, dl, dd, fieldset {
+  margin: 0;
+  padding: 0;
+}
+
+ul {
+  list-style: none;
+}
+
+h1 {
+  font-size: 2.6rem;
+  font-weight: 900;
+  line-height: 0.98;
+  letter-spacing: -0.05em;
+  text-wrap: balance;
+}
+
+h2 {
+  font-size: 1.15rem;
+  font-weight: 800;
+  line-height: 1.2;
+  letter-spacing: -0.02em;
+}
+
+/* Headings only receive the focus from code, never from the keyboard. */
+h1:focus, h2:focus {
+  outline: none;
+}
+
+:focus-visible {
+  outline: 3px solid var(--focus);
+  outline-offset: 3px;
+}
+
+.icon {
+  display: block;
+  width: 1.4rem;
+  height: 1.4rem;
+  fill: none;
+  stroke: currentColor;
+  stroke-width: 2.4;
+  stroke-linecap: round;
+  stroke-linejoin: round;
+}
+
+.hidden {
+  position: absolute;
+  width: 1px;
+  height: 1px;
+  overflow: hidden;
+  clip-path: inset(50%);
+}
+
+/* Page: one column. The app draws behind the system bars, so it keeps clear of them itself. */
+.page {
+  display: flex;
+  flex-direction: column;
+  gap: 1.1rem;
+  max-width: 34rem;
+  min-height: 100dvh;
+  margin: 0 auto;
+  padding:
+    calc(env(safe-area-inset-top) + 1rem)
+    calc(env(safe-area-inset-right) + 1.25rem)
+    calc(env(safe-area-inset-bottom) + 1.25rem)
+    calc(env(safe-area-inset-left) + 1.25rem);
+}
+
+.step {
+  display: flex;
+  flex: 1;
+  flex-direction: column;
+  gap: 1.1rem;
+}
+
+.top {
+  display: flex;
+  align-items: center;
+  gap: 0.75rem;
+  min-height: 48px;
+  color: var(--soft);
+  font-size: 0.9rem;
+  font-weight: 700;
+  white-space: nowrap;
+}
+
+.top progress {
+  flex: 1;
+}
+
+.lead {
+  color: var(--soft);
+  font-size: 1.1rem;
+}
+
+.fine, .exact {
+  color: var(--soft);
+  font-size: 0.9rem;
+}
+
+.logo {
+  font-size: 1.3rem;
+  font-weight: 900;
+  letter-spacing: -0.04em;
+}
+
+.logo span {
+  color: var(--violet);
+}
+
+@media (prefers-color-scheme: dark) {
+  .logo span {
+    color: #9a83ff;
+  }
+}
+
+/* Buttons */
+.btn {
+  min-height: 52px;
+  padding: 0.5rem 1.5rem;
+  border: 2px solid currentColor;
+  border-radius: 2rem;
+  background: transparent;
+  color: var(--fg);
+  font: inherit;
+  font-weight: 800;
+  line-height: 1.2;
+  cursor: pointer;
+}
+
+.btn.go {
+  border-color: var(--ink);
+  background: var(--sun);
+  color: var(--ink);
+}
+
+.btn.danger {
+  color: var(--danger);
+}
+
+.btn:active {
+  transform: scale(0.98);
+}
+
+.btn:disabled {
+  opacity: 0.5;
+  cursor: default;
+}
+
+.back {
+  display: grid;
+  width: 48px;
+  height: 48px;
+  margin-left: -0.6rem;
+  place-items: center;
+  border: 0;
+  border-radius: 50%;
+  background: transparent;
+  color: var(--fg);
+  cursor: pointer;
+}
+
+/* The main button stays in reach, at the bottom of the screen. */
+.actions {
+  position: sticky;
+  bottom: 0;
+  display: grid;
+  gap: 0.7rem;
+  margin: auto -1.25rem calc((env(safe-area-inset-bottom) + 1.25rem) * -1);
+  padding: 1rem 1.25rem calc(env(safe-area-inset-bottom) + 1.25rem);
+  background: var(--bg);
+}
+
+.pair {
+  display: grid;
+  grid-template-columns: 1fr 1fr;
+  gap: 0.6rem;
+}
+
+.pair .btn {
+  padding-inline: 0.75rem;
+}
+
+/* Messages */
+.notice:not(:empty) {
+  padding: 0.8rem 1rem;
+  border-left: 5px solid var(--sun);
+  border-radius: 0.4rem 1rem 1rem 0.4rem;
+  background: var(--card);
+}
+
+.notice:empty {
+  display: none;
+}
+
+.banner {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 1rem;
+  padding: calc(env(safe-area-inset-top) + 0.75rem) 1.25rem 0.75rem;
+  background: var(--card);
+}
+
+.mark {
+  display: grid;
+  flex: none;
+  width: 2rem;
+  height: 2rem;
+  place-items: center;
+  border-radius: 50%;
+  background: var(--sun);
+  color: var(--ink);
+}
+
+.mark .icon {
+  width: 1.2rem;
+  height: 1.2rem;
+  stroke-width: 3;
+}
+
+[data-ok="true"] > .mark {
+  background: var(--mint);
+}
+
+.state {
+  display: flex;
+  align-items: center;
+  gap: 0.75rem;
+  font-weight: 700;
+}
+
+progress {
+  width: 100%;
+  height: 0.6rem;
+  overflow: hidden;
+  border: 0;
+  border-radius: 1rem;
+  appearance: none;
+  background: var(--line);
+}
+
+progress::-webkit-progress-bar {
+  background: var(--line);
+}
+
+progress::-webkit-progress-value {
+  border-radius: 1rem;
+  background: var(--violet);
+}
+
+.downloading {
+  display: grid;
+  gap: 0.6rem;
+}
+
+/* The floating button and the recording pill, as they look on the phone */
+.bubble, .glyph {
+  display: grid;
+  flex: none;
+  width: 48px;
+  height: 48px;
+  place-items: center;
+  border-radius: 50%;
+}
+
+.bubble {
+  border: 3px solid #fff;
+  background: var(--ink);
+  box-shadow: 0 0 0 1px #0f0e1333, 0 8px 20px #0f0e1344;
+  color: #fff;
+}
+
+.glyph.confirm {
+  background: var(--mint);
+  color: var(--ink);
+}
+
+.glyph.cancel {
+  background: #34313f;
+  color: #fff;
+}
+
+.glyph.field {
+  border: 2px solid var(--line);
+  border-radius: 0.9rem;
+  background: var(--card);
+}
+
+.scene {
+  position: relative;
+  margin: 0.4rem 1.4rem 0.4rem 0;
+  padding: 1rem 3rem 1rem 1.1rem;
+  border: 2px solid #c9bfff;
+  border-radius: 1.3rem;
+  background: #fff;
+  color: var(--ink);
+}
+
+.scene .bubble {
+  position: absolute;
+  top: 50%;
+  right: -1.4rem;
+  width: 56px;
+  height: 56px;
+  translate: 0 -50%;
+}
+
+.pill {
+  display: flex;
+  align-items: center;
+  gap: 0.5rem;
+  padding: 5px 5px 5px 1.2rem;
+  border: 1px solid #ffffff22;
+  border-radius: 2rem;
+  background: #16151b;
+  color: #fff;
+  font-weight: 700;
+  font-variant-numeric: tabular-nums;
+}
+
+.wave {
+  display: flex;
+  flex: 1;
+  align-items: center;
+  justify-content: center;
+  gap: 4px;
+  color: var(--rec);
+}
+
+.wave i {
+  width: 4px;
+  height: 18px;
+  border-radius: 2px;
+  background: currentColor;
+  animation: wave 0.5s ease-in-out infinite alternate;
+}
+
+.wave i:nth-child(2n) {
+  height: 10px;
+  animation-delay: -0.2s;
+}
+
+.wave i:nth-child(3n) {
+  height: 26px;
+  animation-delay: -0.3s;
+}
+
+@keyframes wave {
+  to {
+    transform: scaleY(0.4);
+  }
+}
+
+.howto {
+  display: grid;
+  gap: 0.9rem;
+  list-style: none;
+}
+
+.howto li {
+  display: flex;
+  align-items: center;
+  gap: 1rem;
+}
+
+/* Onboarding */
+.shout h1 {
+  font-size: clamp(3rem, 15.5vw, 4.6rem);
+  line-height: 0.9;
+  letter-spacing: -0.06em;
+  text-transform: uppercase;
+}
+
+.shout span {
+  display: block;
+  width: fit-content;
+}
+
+.shout .v {
+  color: var(--violet);
+}
+
+/* Yellow text on cream can't be read, so light mode swaps text and background. */
+.shout .s {
+  display: inline;
+  padding: 0 0.1em;
+  -webkit-box-decoration-break: clone;
+  box-decoration-break: clone;
+  /* As tall as one line; a full background would cover the letters above it. */
+  background: linear-gradient(transparent 14%, var(--sun) 14% 91%, transparent 91%);
+}
+
+@media (prefers-color-scheme: dark) {
+  .shout .s {
+    padding: 0;
+    background: none;
+    color: var(--sun);
+  }
+}
+
+.promises, .nevers {
+  display: grid;
+  gap: 0.4rem;
+}
+
+.promises li, .nevers li {
+  display: flex;
+  gap: 0.7rem;
+}
+
+.promises {
+  font-weight: 700;
+}
+
+.promises .icon {
+  flex: none;
+  padding: 0.2rem;
+  border-radius: 50%;
+  background: var(--mint);
+  color: var(--ink);
+  stroke-width: 3.4;
+}
+
+.nevers .icon {
+  flex: none;
+  color: var(--danger);
+}
+
+.terms {
+  display: grid;
+  gap: 0.7rem;
+}
+
+.terms > div {
+  padding-top: 0.6rem;
+  border-top: 2px solid var(--line);
+}
+
+dt {
+  font-weight: 800;
+}
+
+.list {
+  display: grid;
+  gap: 0.6rem;
+  padding-left: 1.4rem;
+}
+
+.list li::marker {
+  font-weight: 800;
+}
+
+details {
+  border: 2px solid var(--line);
+  border-radius: 1.2rem;
+  padding: 0 1rem;
+}
+
+details[open] {
+  display: grid;
+  padding-bottom: 1rem;
+}
+
+details > :not(summary) {
+  margin-top: 0.7rem;
+}
+
+summary {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  min-height: 48px;
+  font-weight: 800;
+  cursor: pointer;
+}
+
+summary::after {
+  content: "+";
+  font-size: 1.5rem;
+}
+
+details[open] > summary::after {
+  content: "–";
+}
+
+.choices {
+  display: grid;
+  gap: 0.7rem;
+  min-width: 0;
+  border: 0;
+}
+
+.choice {
+  display: flex;
+  gap: 0.9rem;
+  padding: 0.9rem 1rem;
+  border: 2px solid var(--line);
+  border-radius: 1.3rem;
+  background: var(--card);
+  line-height: 1.4;
+  cursor: pointer;
+}
+
+.choice > span {
+  display: grid;
+  flex: 1;
+  justify-items: start;
+  gap: 0.15rem;
+}
+
+.choice-head {
+  display: flex;
+  justify-content: space-between;
+  width: 100%;
+  gap: 1rem;
+}
+
+.choice-head b {
+  font-size: 1.15rem;
+  letter-spacing: -0.02em;
+}
+
+.choice input {
+  flex: none;
+  width: 1.4rem;
+  height: 1.4rem;
+  margin: 0.1rem 0 0;
+  accent-color: var(--violet);
+}
+
+.choice:has(input:checked) {
+  border-color: var(--violet);
+}
+
+.choice:has(input:focus-visible) {
+  outline: 3px solid var(--focus);
+  outline-offset: 3px;
+}
+
+/* Home */
+.hero {
+  position: relative;
+  display: grid;
+  align-content: end;
+  gap: 0.6rem;
+  min-height: 11rem;
+  padding: 1.4rem 5rem 1.4rem 1.4rem;
+  border-radius: 1.8rem;
+  background: var(--sun);
+  color: var(--ink);
+}
+
+.hero[data-ready="true"] {
+  background: var(--mint);
+}
+
+.hero .bubble {
+  position: absolute;
+  top: 1.2rem;
+  right: 1.2rem;
+  width: 56px;
+  height: 56px;
+}
+
+.row {
+  display: flex;
+  gap: 0.9rem;
+  padding: 1rem 0;
+  border-bottom: 2px solid var(--line);
+}
+
+.row > div {
+  flex: 1;
+}
+
+.row p {
+  color: var(--soft);
+}
+
+.fixes {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 0.6rem;
+  margin-top: 0.8rem;
+}
+
+.section {
+  display: grid;
+  gap: 1rem;
+  padding-top: 0.8rem;
+}
+
+/* Models */
+.storage {
+  display: flex;
+  flex-wrap: wrap;
+  justify-content: space-between;
+  gap: 0.2rem 1rem;
+  padding-block: 0.7rem;
+  border-block: 2px solid var(--line);
+}
+
+.storage span {
+  color: var(--soft);
+}
+
+.cards {
+  display: grid;
+  gap: 1rem;
+}
+
+.card {
+  display: grid;
+  gap: 0.7rem;
+  padding: 1.2rem;
+  border: 2px solid var(--line);
+  border-radius: 1.6rem;
+  background: var(--card);
+}
+
+.card[data-active="true"] {
+  border-color: var(--violet);
+}
+
+.card h2 {
+  font-size: 1.7rem;
+  font-weight: 900;
+  line-height: 1;
+  letter-spacing: -0.045em;
+}
+
+.card .exact {
+  margin-top: -0.4rem;
+}
+
+.card .notice {
+  background: var(--bg);
+}
+
+.badges {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 0.4rem;
+}
+
+.badges:empty {
+  display: none;
+}
+
+.badge {
+  padding: 0.2rem 0.7rem;
+  border: 2px solid var(--line);
+  border-radius: 1rem;
+  font-size: 0.8rem;
+  font-weight: 800;
+}
+
+.badge.on {
+  border-color: var(--violet);
+  background: var(--violet);
+  color: #fff;
+}
+
+.badge.best {
+  border-color: var(--mint);
+  background: var(--mint);
+  color: var(--ink);
+}
+
+.badge.testing {
+  border-style: dashed;
+}
+
+.chips {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 0.4rem;
+  margin-bottom: 1rem;
+}
+
+.chip {
+  padding: 0.3rem 0.8rem;
+  border: 2px solid var(--line);
+  border-radius: 1rem;
+  background: none;
+  color: inherit;
+  font: inherit;
+  font-size: 0.85rem;
+  font-weight: 700;
+}
+
+.chip[aria-pressed="true"],
+.chip[aria-selected="true"] {
+  border-color: var(--violet);
+  background: var(--violet);
+  color: #fff;
+}
+
+.choice .badge {
+  margin-top: 0.4rem;
+}
+
+.facts {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 0.5rem 1.6rem;
+}
+
+.facts dt {
+  color: var(--soft);
+  font-size: 0.8rem;
+  font-weight: 600;
+}
+
+.facts dd {
+  font-weight: 700;
+}
+
+.confirm-box {
+  display: grid;
+  gap: 0.8rem;
+}
+
+/* AI writing */
+.warn {
+  padding: 0.85rem 1rem;
+  border-left: 5px solid var(--sun);
+  border-radius: 0.4rem 1rem 1rem 0.4rem;
+  background: var(--card);
+  font-size: 0.95rem;
+}
+
+.switch-row {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 1rem;
+  cursor: pointer;
+}
+
+.switch-row > span {
+  display: grid;
+  gap: 0.2rem;
+}
+
+.switch-row input[type="checkbox"] {
+  flex: none;
+  width: 1.5rem;
+  height: 1.5rem;
+  margin: 0;
+  accent-color: var(--violet);
+}
+
+.field-group {
+  display: grid;
+  gap: 0.45rem;
+}
+
+.field-group label {
+  font-size: 0.95rem;
+  font-weight: 800;
+}
+
+.field-group input[type="text"],
+.field-group input[type="password"],
+.field-group select,
+.field-group textarea {
+  width: 100%;
+  min-height: 48px;
+  padding: 0.7rem 0.9rem;
+  border: 2px solid var(--line);
+  border-radius: 1rem;
+  background: var(--card);
+  color: var(--fg);
+  font: inherit;
+}
+
+.field-group textarea {
+  min-height: 7.5rem;
+  resize: vertical;
+}
+
+.key-actions {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 0.6rem;
+}
+
+.key-actions .btn {
+  flex: 1 1 auto;
+  padding-inline: 1rem;
+}
+
+.single-action {
+  display: grid;
+}
+
+.card h3 {
+  font-size: 1.35rem;
+  font-weight: 900;
+  line-height: 1.1;
+  letter-spacing: -0.03em;
+}
+
+.profile-preview {
+  overflow-wrap: anywhere;
+}
+
+/* Licenses */
+.url {
+  color: var(--soft);
+  overflow-wrap: anywhere;
+}
+
+.credit, .packages {
+  display: grid;
+  gap: 0.7rem;
+}
+
+/* Otherwise the browser holds the next entry in place, and opening a text jumps to its end. */
+.licenses {
+  overflow-anchor: none;
+}
+
+.nowrap {
+  white-space: nowrap;
+}
+
+/* Some texts are very long. The name stays in view, so it can be closed from anywhere. */
+.licenses details[open] > summary {
+  position: sticky;
+  top: env(safe-area-inset-top);
+  background: var(--bg);
+}
+
+.packages summary {
+  gap: 1rem;
+  padding-block: 0.6rem;
+  line-height: 1.3;
+}
+
+.packages summary > span {
+  display: grid;
+  min-width: 0;
+  overflow-wrap: anywhere;
+}
+
+.packages .fine {
+  font-weight: 400;
+}
+
+pre {
+  min-width: 0;
+  margin: 0;
+  font: 0.75rem/1.5 ui-monospace, monospace;
+  white-space: pre-wrap;
+  overflow-wrap: anywhere;
+}
+
+@media (prefers-reduced-motion: reduce) {
+  * {
+    animation: none !important;
+    transition: none !important;
+  }
+}
+
+/* Profile colour picker: a used colour is dimmed but still selectable. */
+.swatches {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 0.6rem;
+}
+
+.swatch {
+  width: 2.4rem;
+  height: 2.4rem;
+  border: 3px solid transparent;
+  border-radius: 50%;
+  cursor: pointer;
+}
+
+.swatch[data-used="true"] {
+  opacity: 0.35;
+}
+
+.swatch[aria-checked="true"] {
+  border-color: var(--fg);
+  opacity: 1;
+}

@@ -1,0 +1,2 @@
+[env]
+SHERPA_ONNX_ARCHIVE_DIR = { value = "third_party/sherpa-onnx", relative = true }

@@ -1,0 +1,3 @@
+# Phones each version was really tested on. The release notes are made from this file, and a
+# release fails without a line for its version. One line per phone:
+#   <version>: <phone>, Android <version> (<system version>)

@@ -1,0 +1,156 @@
+import type { AiKeyErrorKind, AiProfile, AiProvider, ApiError, ModelView } from "./api";
+import type { DownloadOutcome } from "./actions";
+import { spaceNeeded } from "./setup";
+
+interface ModelInfo {
+  name: string;
+  /** The name the model's makers use. */
+  exactName: string;
+  description: string;
+}
+
+const MODELS = new Map<string, ModelInfo>([
+  ["lite", {
+    name: "Light", exactName: "Moonshine Tiny v2",
+    description: "The smallest download. Quick, but it makes a few more mistakes.",
+  }],
+  ["standard", {
+    name: "Balanced", exactName: "Parakeet TDT 110M",
+    description: "Quick, and gets most words right. A good pick for newer phones.",
+  }],
+  ["high", {
+    name: "Most accurate", exactName: "Parakeet TDT 0.6B v2",
+    description: "Makes the fewest mistakes. Slower, and needs a phone with lots of memory.",
+  }],
+]);
+
+/** The app's own words for the models it ships with; they win over the list's name. */
+const MODELS_BY_ID = new Map<string, ModelInfo>([
+  ["moonshine-tiny-en-v2", MODELS.get("lite")!],
+  ["parakeet-tdt-110m-int8", MODELS.get("standard")!],
+  ["parakeet-tdt-0-6b-v2-int8", MODELS.get("high")!],
+  ["indicconformer-hi-ctc-int8", {
+    name: "Hindi", exactName: "IndicConformer Hindi",
+    description: "Made for Hindi, written in Devanagari. Still being tested on phones.",
+  }],
+  ["indicconformer-ta-ctc-int8", {
+    name: "Tamil", exactName: "IndicConformer Tamil",
+    description: "Made for Tamil. Still being tested on phones.",
+  }],
+  ["omnilingual-asr-300m-ctc-int8", {
+    name: "Many languages", exactName: "Omnilingual ASR 300M",
+    description: "One model for many languages. A big download, still being tested on phones.",
+  }],
+]);
+
+/** Then the list's own name for a model the app has no words for, then its tier's, then its id. */
+export const modelInfo = (model: ModelView): ModelInfo =>
+  MODELS_BY_ID.get(model.id)
+  ?? (model.name ? { name: model.name, exactName: model.name, description: "" } : undefined)
+  ?? MODELS.get(model.tier)
+  ?? { name: model.id, exactName: model.id, description: "" };
+
+const languages = new Intl.DisplayNames("en", { type: "language" });
+export const languageName = (code: string): string => languages.of(code) ?? code;
+export const languageNames = (model: ModelView): string => model.languages.map(languageName).join(", ");
+
+/** Counts in thousands, like Android's own storage screen. */
+export const formatBytes = (bytes: number): string =>
+  bytes >= 1e9 ? `${(bytes / 1e9).toFixed(1)} GB` : `${Math.round(bytes / 1e6)} MB`;
+
+const ERRORS: Record<ApiError["kind"], string> = {
+  network: "We couldn’t get the file. Check your internet connection, then try again.",
+  checksum: "The file arrived damaged, so we threw it away. Try again.",
+  storage: "Your phone couldn’t save the change. Free up some space, then try again.",
+  cancelled: "Download stopped.",
+  busy: "An earlier download is still running. Wait a few minutes, or stop it and try again.",
+  notInstalled: "This model is no longer on your phone. Download it again.",
+  unknownModel: "This version of the app doesn’t know that model.",
+  unsupported: "This only works in the Android app.",
+  internal: "Something went wrong in the app. Try again.",
+};
+
+export const errorText = (error: ApiError): string => ERRORS[error.kind];
+
+export const settingsErrorText = (error: ApiError): string =>
+  error.kind === "unsupported" ? ERRORS.unsupported : "That screen didn’t open. Open your phone’s Settings and look for it there.";
+
+export function downloadText(outcome: DownloadOutcome, model: ModelView, active: ModelView | undefined, freeBytes: number | null): string {
+  switch (outcome) {
+    case "done":
+      return model.state === "active"
+        ? `${modelInfo(model).name} is ready and in use.`
+        : `${modelInfo(model).name} is on your phone. Switch to it whenever you like.`;
+    case "cancelled":
+      return ERRORS.cancelled;
+    case "stopRequested":
+      return "The earlier download is stopping. Try again in a moment.";
+    case "lowSpace": {
+      const free = freeBytes === null ? "" : ` Your phone has ${formatBytes(freeBytes)} free.`;
+      return `This model needs about ${formatBytes(spaceNeeded(model))} free.${free} Make some room, then try again.`;
+    }
+    default:
+      return active ? `${ERRORS[outcome]} ${modelInfo(active).name} still works.` : ERRORS[outcome];
+  }
+}
+
+export const AI_MAX_NAME_CHARS = 40;
+export const AI_MAX_PROMPT_CHARS = 4000;
+export const AI_MAX_PROFILES = 20;
+
+/** Profile colours, same order as `PALETTE` in crates/wispr-core/src/profiles.rs. */
+export const PROFILE_COLORS: ReadonlyArray<{ value: string; name: string }> = [
+  { value: "#6a48ff", name: "Violet" },
+  { value: "#53e0a4", name: "Mint" },
+  { value: "#ffd23f", name: "Sun" },
+  { value: "#ff5f6d", name: "Coral" },
+  { value: "#4cc3ff", name: "Sky" },
+  { value: "#ff8a3d", name: "Orange" },
+  { value: "#e05bd6", name: "Pink" },
+  { value: "#b8c0cc", name: "Grey" },
+];
+
+/** The saved colour, or the palette entry for the profile's position (as the Rust side does). */
+export const profileColor = (profile: AiProfile, index: number): string =>
+  profile.color ?? PROFILE_COLORS[index % PROFILE_COLORS.length]!.value;
+
+/** The colour a new profile gets: the first one no profile shows yet. */
+export function firstUnusedColor(profiles: readonly AiProfile[]): string {
+  const used = profiles.map(profileColor);
+  return (PROFILE_COLORS.find((color) => !used.includes(color.value))
+    ?? PROFILE_COLORS[profiles.length % PROFILE_COLORS.length]!).value;
+}
+
+export const AI_PROVIDERS: ReadonlyArray<{ id: AiProvider; name: string }> = [
+  { id: "openrouter", name: "OpenRouter" },
+  { id: "opencode-go", name: "OpenCode Go" },
+];
+
+export const providerName = (provider: AiProvider): string =>
+  AI_PROVIDERS.find((item) => item.id === provider)?.name ?? provider;
+
+export function aiKeyErrorText(error: AiKeyErrorKind, provider: AiProvider, status?: number): string {
+  const name = providerName(provider);
+  switch (error) {
+    case "noKey":
+      return "Save an API key first.";
+    case "badKey":
+      return `${name} rejected this key. Check it and save it again.`;
+    case "offline":
+      return `Couldn’t reach ${name}. Check your internet connection, then try again.`;
+    case "timeout":
+      return `${name} took too long to answer. Try again.`;
+    case "provider":
+      return status !== undefined
+        ? `${name} returned an error (${status}). Try again later.`
+        : `${name} returned an error. Try again later.`;
+    case "empty":
+      return `${name} didn’t return any models.`;
+    case "tooLarge":
+      return `${name}’s model list was too large to read.`;
+    case "disabled":
+      return "AI writing is off.";
+    case "failed":
+      return `Couldn’t check the key with ${name}. Try again.`;
+  }
+}

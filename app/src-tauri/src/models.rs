@@ -1,0 +1,801 @@
+use serde::Serialize;
+use std::io::Read;
+use std::path::PathBuf;
+use std::sync::atomic::{AtomicBool, Ordering};
+use std::sync::{Arc, Mutex, MutexGuard};
+use std::time::{Duration, Instant};
+use tauri::{AppHandle, Emitter, State};
+use wispr_core::manifest::{ModelEntry, ModelId, ModelManifest, Status, Tier};
+use wispr_core::store::ModelStore;
+use wispr_core::{catalog, download};
+use wispr_core::{CoreError, Result as CoreResult};
+
+use crate::error::{ApiError, ApiResult, ErrorKind};
+
+const PROGRESS_INTERVAL: Duration = Duration::from_millis(100);
+/// The last good fetched list, next to the models.
+const CATALOG_FILE: &str = "catalog.json";
+
+#[derive(Clone, Debug, Eq, PartialEq, Serialize)]
+#[serde(rename_all = "camelCase")]
+pub struct ModelView {
+    id: String,
+    tier: Tier,
+    status: Status,
+    /// The display name for a model outside the bundled list.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    name: Option<String>,
+    languages: Vec<String>,
+    license: String,
+    attribution: String,
+    size_bytes: u64,
+    state: ModelState,
+    recommended: bool,
+    /// False for a downloaded model that the current list no longer offers.
+    in_catalog: bool,
+    /// Transcription time of the last "Compare on your phone" run, if any.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    measured_ms: Option<u64>,
+}
+
+#[derive(Clone, Debug, Eq, PartialEq, Serialize)]
+#[serde(rename_all = "camelCase")]
+enum ModelState {
+    NotDownloaded,
+    Ready,
+    Active,
+}
+
+#[derive(Clone, Debug, Eq, PartialEq, Serialize)]
+#[serde(rename_all = "camelCase")]
+struct DownloadProgress {
+    id: String,
+    done_bytes: u64,
+    total_bytes: u64,
+}
+
+struct DownloadSlot {
+    cancellation: Mutex<Option<Arc<AtomicBool>>>,
+}
+
+pub struct ModelsState {
+    root: PathBuf,
+    catalog: Arc<Mutex<ModelManifest>>,
+    downloads: Arc<DownloadSlot>,
+}
+
+impl ModelsState {
+    pub fn new(root: PathBuf) -> CoreResult<Self> {
+        let bundled = ModelManifest::bundled()?;
+        let catalog = match catalog::load(bundled.clone(), &root.join(CATALOG_FILE)) {
+            Ok(catalog) => catalog,
+            Err(error) => {
+                eprintln!("Ignoring the cached model list: {error}");
+                bundled
+            }
+        };
+        Ok(Self {
+            root,
+            catalog: Arc::new(Mutex::new(catalog)),
+            downloads: Arc::new(DownloadSlot {
+                cancellation: Mutex::new(None),
+            }),
+        })
+    }
+}
+
+impl ModelsState {
+    fn catalog(&self) -> ModelManifest {
+        lock(&self.catalog).clone()
+    }
+
+    pub(crate) fn root(&self) -> &std::path::Path {
+        &self.root
+    }
+
+    /// Ids come from the WebView: each must be a model installed on this phone.
+    pub(crate) fn installed_ids(&self, raw: &[String]) -> ApiResult<Vec<String>> {
+        let (store, manifest) = (ModelStore::new(&self.root), self.catalog());
+        raw.iter()
+            .map(|raw| {
+                let id = installed_or_listed_id(&store, &manifest, raw)?;
+                match store.entry(&manifest, &id) {
+                    Some(_) => Ok(id.to_string()),
+                    None => Err(ApiError {
+                        kind: ErrorKind::NotInstalled,
+                        message: "the model is not downloaded".into(),
+                    }),
+                }
+            })
+            .collect()
+    }
+}
+
+fn lock<T>(mutex: &Mutex<T>) -> MutexGuard<'_, T> {
+    mutex
+        .lock()
+        .unwrap_or_else(std::sync::PoisonError::into_inner)
+}
+
+fn parse_mem_total(meminfo: &str) -> Option<u64> {
+    if meminfo.len() > 64 * 1024 {
+        return None;
+    }
+    let line = meminfo.lines().find(|line| line.starts_with("MemTotal:"))?;
+    let mut parts = line.split_ascii_whitespace();
+    if parts.next()? != "MemTotal:" {
+        return None;
+    }
+    let kib = parts.next()?.parse::<u64>().ok()?;
+    if parts.next()? != "kB" || parts.next().is_some() || kib == 0 {
+        return None;
+    }
+    kib.checked_mul(1024)
+}
+
+fn total_ram_bytes() -> u64 {
+    let meminfo = std::fs::File::open("/proc/meminfo").and_then(|file| {
+        let mut text = String::with_capacity(64 * 1024);
+        file.take(64 * 1024 + 1).read_to_string(&mut text)?;
+        Ok(text)
+    });
+    match meminfo.ok().and_then(|text| parse_mem_total(&text)) {
+        Some(bytes) => bytes,
+        None => {
+            eprintln!(
+                "Could not read total system RAM from /proc/meminfo; recommending for 0 bytes"
+            );
+            0
+        }
+    }
+}
+
+/// Ids come from the WebView: only one that is in the manifest goes any further.
+fn known_id(manifest: &ModelManifest, raw: &str) -> ApiResult<ModelId> {
+    manifest
+        .models()
+        .iter()
+        .map(ModelEntry::id)
+        .find(|id| id.as_str() == raw)
+        .cloned()
+        .ok_or_else(|| ApiError {
+            kind: ErrorKind::UnknownModel,
+            message: "the model is not in the manifest".into(),
+        })
+}
+
+/// For activate and delete: also a downloaded model that the current list no longer has.
+fn installed_or_listed_id(
+    store: &ModelStore,
+    manifest: &ModelManifest,
+    raw: &str,
+) -> ApiResult<ModelId> {
+    known_id(manifest, raw).or_else(|error| {
+        ModelId::try_from(raw.to_owned())
+            .ok()
+            .filter(|id| store.entry(manifest, id).is_some())
+            .ok_or(error)
+    })
+}
+
+fn api_error(error: CoreError) -> ApiError {
+    let kind = match &error {
+        CoreError::Io(error) if error.kind() == std::io::ErrorKind::StorageFull => {
+            ErrorKind::Storage
+        }
+        CoreError::Http(_) | CoreError::Truncated { .. } | CoreError::TooLarge { .. } => {
+            ErrorKind::Network
+        }
+        CoreError::ChecksumMismatch => ErrorKind::Checksum,
+        CoreError::Cancelled => ErrorKind::Cancelled,
+        CoreError::ModelNotInstalled(_) => ErrorKind::NotInstalled,
+        CoreError::UnknownModel(_) => ErrorKind::UnknownModel,
+        // Listed one by one so that a new core error has to be mapped here.
+        CoreError::Io(_)
+        | CoreError::InvalidManifest(_)
+        | CoreError::InvalidProfiles(_)
+        | CoreError::InvalidAudio
+        | CoreError::NoSpeech
+        | CoreError::Transcription(_) => ErrorKind::Internal,
+    };
+    ApiError {
+        kind,
+        message: error.to_string(),
+    }
+}
+
+/// Runs disk and network work on its own thread, so the UI never waits for it.
+pub(crate) async fn blocking<T: Send + 'static>(
+    work: impl FnOnce() -> CoreResult<T> + Send + 'static,
+) -> ApiResult<T> {
+    match tauri::async_runtime::spawn_blocking(work).await {
+        Ok(result) => result.map_err(api_error),
+        Err(error) => Err(ApiError {
+            kind: ErrorKind::Internal,
+            message: error.to_string(),
+        }),
+    }
+}
+
+fn size_bytes(entry: &ModelEntry) -> Option<u64> {
+    entry
+        .files()
+        .iter()
+        .try_fold(0u64, |sum, file| sum.checked_add(file.size_bytes()))
+}
+
+fn list_models_at(
+    root: &std::path::Path,
+    manifest: &ModelManifest,
+    ram: u64,
+) -> CoreResult<Vec<ModelView>> {
+    let store = ModelStore::new(root);
+    let active = store.active(manifest).map(|entry| entry.id().clone());
+    let measured = wispr_core::compare::load(root);
+    let bundled = ModelManifest::bundled()?;
+    let recommended = wispr_core::compare::recommend(manifest, ram, &measured).map(ModelEntry::id);
+    let dropped: Vec<ModelEntry> = store
+        .installed(manifest)
+        .iter()
+        .filter(|id| !manifest.models().iter().any(|entry| entry.id() == *id))
+        .filter_map(|id| store.entry(manifest, id))
+        .collect();
+    manifest
+        .models()
+        .iter()
+        .map(|entry| (entry, true))
+        .chain(dropped.iter().map(|entry| (entry, false)))
+        .map(|(entry, in_catalog)| {
+            let state = if active.as_ref() == Some(entry.id()) {
+                ModelState::Active
+            } else if store.entry(manifest, entry.id()).is_some() {
+                ModelState::Ready
+            } else {
+                ModelState::NotDownloaded
+            };
+            Ok(ModelView {
+                id: entry.id().to_string(),
+                tier: entry.tier(),
+                status: entry.status(),
+                name: entry
+                    .name()
+                    .filter(|_| {
+                        !bundled
+                            .models()
+                            .iter()
+                            .any(|model| model.id() == entry.id())
+                    })
+                    .map(str::to_owned),
+                languages: entry.languages().to_vec(),
+                license: entry.license().to_owned(),
+                attribution: entry.attribution().to_owned(),
+                size_bytes: size_bytes(entry).ok_or(CoreError::TooLarge { limit: u64::MAX })?,
+                state,
+                recommended: Some(entry.id()) == recommended,
+                in_catalog,
+                measured_ms: measured
+                    .iter()
+                    .find(|m| m.id == entry.id().as_str())
+                    .map(|m| m.transcribe_ms),
+            })
+        })
+        .collect()
+}
+
+fn activate_if_none(store: &ModelStore, manifest: &ModelManifest, id: &ModelId) -> CoreResult<()> {
+    if store.active(manifest).is_none() {
+        store.activate(manifest, id)?;
+    }
+    Ok(())
+}
+
+fn download_and_activate<F>(
+    store: &ModelStore,
+    manifest: &ModelManifest,
+    id: &ModelId,
+    download: F,
+) -> CoreResult<()>
+where
+    F: FnOnce(&ModelEntry, &std::path::Path) -> CoreResult<()>,
+{
+    let entry = manifest
+        .models()
+        .iter()
+        .find(|entry| entry.id() == id)
+        .ok_or_else(|| CoreError::UnknownModel(id.to_string()))?;
+    download(entry, &store.models_dir())?;
+    activate_if_none(store, manifest, id)
+}
+
+#[tauri::command]
+pub async fn list_models(state: State<'_, ModelsState>) -> ApiResult<Vec<ModelView>> {
+    let (root, manifest) = (state.root.clone(), state.catalog());
+    blocking(move || list_models_at(&root, &manifest, total_ram_bytes())).await
+}
+
+/// Fetches the list once; an error leaves the last good list in place.
+fn refresh_catalog_at(
+    current: &Mutex<ModelManifest>,
+    cache: &std::path::Path,
+    fetch: impl FnOnce() -> CoreResult<String>,
+) -> CoreResult<()> {
+    let snapshot = lock(current).clone();
+    if let Some(newer) = catalog::refresh(&snapshot, cache, &fetch()?)? {
+        let mut current = lock(current);
+        if newer.revision() > current.revision() {
+            *current = newer;
+        }
+    }
+    Ok(())
+}
+
+/// Called when the user opens the catalog or taps Refresh; never in the background.
+#[tauri::command]
+pub async fn refresh_catalog(state: State<'_, ModelsState>) -> ApiResult<()> {
+    let (current, cache) = (state.catalog.clone(), state.root.join(CATALOG_FILE));
+    blocking(move || refresh_catalog_at(&current, &cache, catalog::fetch)).await
+}
+
+/// Holds the only download slot and frees it when dropped: after success, an error or a panic.
+struct DownloadLease {
+    slot: Arc<DownloadSlot>,
+    cancellation: Arc<AtomicBool>,
+}
+
+impl DownloadLease {
+    fn acquire(slot: Arc<DownloadSlot>) -> ApiResult<Self> {
+        let cancellation = Arc::new(AtomicBool::new(false));
+        let mut current = lock(&slot.cancellation);
+        if current.is_some() {
+            return Err(ApiError {
+                kind: ErrorKind::Busy,
+                message: "another model download is running".into(),
+            });
+        }
+        *current = Some(cancellation.clone());
+        Ok(Self {
+            slot: slot.clone(),
+            cancellation,
+        })
+    }
+}
+
+impl Drop for DownloadLease {
+    fn drop(&mut self) {
+        let mut current = lock(&self.slot.cancellation);
+        if current
+            .as_ref()
+            .is_some_and(|active| Arc::ptr_eq(active, &self.cancellation))
+        {
+            *current = None;
+        }
+    }
+}
+
+/// Returns when the download has finished; "download-progress" events arrive meanwhile.
+#[tauri::command]
+pub async fn download_model(
+    app: AppHandle,
+    state: State<'_, ModelsState>,
+    id: String,
+) -> ApiResult<()> {
+    let manifest = state.catalog();
+    let id = known_id(&manifest, &id)?;
+    let store = ModelStore::new(&state.root);
+    let lease = DownloadLease::acquire(state.downloads.clone())?;
+    blocking(move || {
+        let is_cancelled = || lease.cancellation.load(Ordering::Acquire);
+        let mut last_emit: Option<Instant> = None;
+        let mut on_progress = |done_bytes, total_bytes| {
+            let due = last_emit.is_none_or(|last| last.elapsed() >= PROGRESS_INTERVAL);
+            if !due && done_bytes != total_bytes {
+                return;
+            }
+            last_emit = Some(Instant::now());
+            let progress = DownloadProgress {
+                id: id.to_string(),
+                done_bytes,
+                total_bytes,
+            };
+            // A missed progress update is no reason to stop the download.
+            if let Err(error) = app.emit("download-progress", progress) {
+                eprintln!("Could not report download progress: {error}");
+            }
+        };
+        download_and_activate(&store, &manifest, &id, |entry, models_dir| {
+            download::download_model(entry, models_dir, &mut on_progress, &is_cancelled)
+        })
+    })
+    .await
+}
+
+#[tauri::command]
+pub fn cancel_download(state: State<'_, ModelsState>) {
+    if let Some(cancellation) = lock(&state.downloads.cancellation).as_ref() {
+        cancellation.store(true, Ordering::Release);
+    }
+}
+
+#[tauri::command]
+pub async fn activate_model(state: State<'_, ModelsState>, id: String) -> ApiResult<()> {
+    let (store, manifest) = (ModelStore::new(&state.root), state.catalog());
+    let id = installed_or_listed_id(&store, &manifest, &id)?;
+    blocking(move || store.activate(&manifest, &id)).await
+}
+
+#[tauri::command]
+pub async fn delete_model(state: State<'_, ModelsState>, id: String) -> ApiResult<()> {
+    let (store, manifest) = (ModelStore::new(&state.root), state.catalog());
+    let id = installed_or_listed_id(&store, &manifest, &id)?;
+    blocking(move || store.delete(&manifest, &id)).await
+}
+
+#[tauri::command]
+pub async fn storage_used(state: State<'_, ModelsState>) -> ApiResult<u64> {
+    let store = ModelStore::new(&state.root);
+    blocking(move || store.bytes_used()).await
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    fn small_manifest() -> ModelManifest {
+        let models = [
+            ("small-standard", "standard", 10u64),
+            ("small-lite", "lite", 0u64),
+        ];
+        let entries = models.map(|(id, tier, threshold)| serde_json::json!({
+            "id": id, "tier": tier, "languages": ["en"], "license": "MIT", "attribution": "test",
+            "recommend_min_ram_bytes": threshold,
+            "engine": {"type":"moonshine-v2", "encoder":"model.bin", "merged_decoder":"model.bin", "tokens":"model.bin"},
+            "files": [{"name":"model.bin", "url":"https://huggingface.co/test/model/resolve/0123456789abcdef0123456789abcdef01234567/model.bin",
+                "sha256":"0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef", "size_bytes":1}]
+        }));
+        ModelManifest::parse(&serde_json::json!({"version":1,"models":entries}).to_string())
+            .expect("valid test manifest")
+    }
+
+    fn install_test_model(root: &std::path::Path, id: &str) {
+        let dir = root.join("models").join(id);
+        std::fs::create_dir_all(&dir).expect("model dir");
+        std::fs::write(dir.join("model.bin"), b"x").expect("model file");
+    }
+
+    #[test]
+    fn parses_linux_meminfo_in_kib_with_bounds() {
+        assert_eq!(parse_mem_total("MemTotal: 1234 kB\n"), Some(1_263_616));
+        assert_eq!(parse_mem_total("MemTotal: 0 kB\n"), None);
+        assert_eq!(parse_mem_total("MemTotal: 18446744073709551615 kB\n"), None);
+        assert_eq!(parse_mem_total("MemFree: 1234 kB\n"), None);
+        assert_eq!(parse_mem_total(&"x".repeat(65_537)), None);
+    }
+
+    #[test]
+    fn error_mapping_covers_core_errors() {
+        let cases = [
+            (CoreError::ChecksumMismatch, ErrorKind::Checksum),
+            (CoreError::Cancelled, ErrorKind::Cancelled),
+            (CoreError::Http("offline".into()), ErrorKind::Network),
+            (CoreError::TooLarge { limit: 3 }, ErrorKind::Network),
+            (
+                CoreError::ModelNotInstalled("x".into()),
+                ErrorKind::NotInstalled,
+            ),
+            (CoreError::UnknownModel("x".into()), ErrorKind::UnknownModel),
+            (
+                CoreError::InvalidManifest("bad".into()),
+                ErrorKind::Internal,
+            ),
+            (
+                CoreError::Io(std::io::Error::other("disk")),
+                ErrorKind::Internal,
+            ),
+            (
+                CoreError::Io(std::io::Error::new(std::io::ErrorKind::StorageFull, "full")),
+                ErrorKind::Storage,
+            ),
+            (
+                CoreError::Truncated {
+                    expected: 2,
+                    actual: 1,
+                },
+                ErrorKind::Network,
+            ),
+            (CoreError::InvalidAudio, ErrorKind::Internal),
+            (CoreError::NoSpeech, ErrorKind::Internal),
+            (
+                CoreError::InvalidProfiles("bad".into()),
+                ErrorKind::Internal,
+            ),
+            (
+                CoreError::Transcription("engine".into()),
+                ErrorKind::Internal,
+            ),
+        ];
+        for (error, expected) in cases {
+            assert_eq!(api_error(error).kind, expected);
+        }
+    }
+
+    #[test]
+    fn download_lease_rejects_overlap_and_frees_after_drop() {
+        let slot = Arc::new(DownloadSlot {
+            cancellation: Mutex::new(None),
+        });
+        let lease = DownloadLease::acquire(slot.clone()).expect("lease");
+        assert!(
+            matches!(DownloadLease::acquire(slot.clone()), Err(error) if error.kind == ErrorKind::Busy)
+        );
+        drop(lease);
+        assert!(DownloadLease::acquire(slot).is_ok());
+    }
+
+    #[test]
+    fn bundled_model_views_match_the_shared_json_fixture() {
+        let root = tempfile::tempdir().expect("temp dir");
+        let manifest = ModelManifest::bundled().expect("bundled manifest");
+        let actual = list_models_at(root.path(), &manifest, 0).expect("model views");
+        let expected: serde_json::Value =
+            serde_json::from_str(include_str!("../../fixtures/model-view.json"))
+                .expect("valid fixture");
+        assert_eq!(
+            serde_json::to_value(actual).expect("serialize views"),
+            expected
+        );
+        assert_eq!(
+            serde_json::to_value(ApiError {
+                kind: ErrorKind::Checksum,
+                message: "checksum mismatch".into()
+            })
+            .expect("serialize error"),
+            serde_json::from_str::<serde_json::Value>(include_str!(
+                "../../fixtures/api-error.json"
+            ))
+            .expect("error fixture")
+        );
+        assert_eq!(
+            serde_json::to_value(DownloadProgress {
+                id: "moonshine-tiny-en-v2".into(),
+                done_bytes: 30,
+                total_bytes: 100
+            })
+            .expect("serialize progress"),
+            serde_json::from_str::<serde_json::Value>(include_str!(
+                "../../fixtures/download-progress.json"
+            ))
+            .expect("progress fixture")
+        );
+    }
+
+    #[test]
+    fn path_like_and_unknown_ids_are_rejected_before_store_access() {
+        let manifest = ModelManifest::bundled().expect("bundled manifest");
+        assert_eq!(
+            known_id(&manifest, "../x").expect_err("path invalid").kind,
+            ErrorKind::UnknownModel
+        );
+        assert_eq!(
+            known_id(&manifest, "missing-model")
+                .expect_err("unknown")
+                .kind,
+            ErrorKind::UnknownModel
+        );
+    }
+
+    #[test]
+    fn model_views_cover_not_downloaded_ready_active_and_recommendation() {
+        let root = tempfile::tempdir().expect("temp dir");
+        let manifest = small_manifest();
+        let views = list_models_at(root.path(), &manifest, 0).expect("empty models");
+        assert_eq!(views[0].state, ModelState::NotDownloaded);
+        assert!(views[1].recommended);
+        install_test_model(root.path(), "small-standard");
+        let views = list_models_at(root.path(), &manifest, 0).expect("one installed model");
+        assert_eq!(views[0].state, ModelState::Ready);
+        let id = ModelId::try_from("small-standard".to_owned()).expect("valid id");
+        let store = ModelStore::new(root.path());
+        store.activate(&manifest, &id).expect("activate test model");
+        let views = list_models_at(root.path(), &manifest, 0).expect("active model");
+        assert_eq!(views[0].state, ModelState::Active);
+    }
+
+    #[test]
+    fn the_list_name_reaches_the_view_only_when_given() {
+        let root = tempfile::tempdir().expect("temp dir");
+        let mut manifest: serde_json::Value =
+            serde_json::from_str(&small_manifest().to_json().expect("json")).expect("value");
+        manifest["models"][0]["name"] = serde_json::json!("Fetched");
+        let manifest = ModelManifest::parse(&manifest.to_string()).expect("named manifest");
+        let views = list_models_at(root.path(), &manifest, 0).expect("views");
+        assert_eq!(
+            serde_json::to_value(&views[0]).expect("json")["name"],
+            "Fetched"
+        );
+        assert!(serde_json::to_value(&views[1])
+            .expect("json")
+            .get("name")
+            .is_none());
+    }
+
+    #[test]
+    fn a_measured_model_shows_its_time_and_beats_the_ram_guess() {
+        let root = tempfile::tempdir().expect("temp dir");
+        let manifest = small_manifest();
+        let views = list_models_at(root.path(), &manifest, 0).expect("views");
+        assert!(views[1].recommended, "RAM rule: lite");
+        assert_eq!(views[0].measured_ms, None);
+        wispr_core::compare::record(
+            root.path(),
+            &[wispr_core::compare::Measurement {
+                id: "small-standard".into(),
+                load_ms: 700,
+                transcribe_ms: 900,
+                peak_bytes: Some(1),
+                audio_ms: 3000,
+                date: 1,
+            }],
+            &[],
+        )
+        .expect("record");
+        let views = list_models_at(root.path(), &manifest, 0).expect("views");
+        assert_eq!(views[0].measured_ms, Some(900));
+        assert!(views[0].recommended && !views[1].recommended);
+        assert_eq!(
+            serde_json::to_value(&views[0]).expect("json")["measuredMs"],
+            900
+        );
+        assert!(serde_json::to_value(&views[1])
+            .expect("json")
+            .get("measuredMs")
+            .is_none());
+    }
+
+    #[test]
+    fn first_successful_download_activates_but_later_download_preserves_active() {
+        let root = tempfile::tempdir().expect("temp dir");
+        let manifest = small_manifest();
+        install_test_model(root.path(), "small-standard");
+        install_test_model(root.path(), "small-lite");
+        let store = ModelStore::new(root.path());
+        let standard = ModelId::try_from("small-standard".to_owned()).expect("valid id");
+        let lite = ModelId::try_from("small-lite".to_owned()).expect("valid id");
+        download_and_activate(&store, &manifest, &standard, |_, _| Ok(()))
+            .expect("first activation");
+        assert_eq!(
+            store.active(&manifest).map(|entry| entry.id().clone()),
+            Some(standard.clone())
+        );
+        store.activate(&manifest, &lite).expect("user selects lite");
+        download_and_activate(&store, &manifest, &standard, |_, _| Ok(()))
+            .expect("preserve current activation");
+        assert_eq!(
+            store.active(&manifest).map(|entry| entry.id().clone()),
+            Some(lite)
+        );
+    }
+
+    #[test]
+    fn failed_injected_download_does_not_activate_a_model() {
+        let root = tempfile::tempdir().expect("temp dir");
+        let manifest = small_manifest();
+        let store = ModelStore::new(root.path());
+        let id = ModelId::try_from("small-standard".to_owned()).expect("valid id");
+        let result =
+            download_and_activate(&store, &manifest, &id, |_, _| Err(CoreError::Cancelled));
+        assert!(matches!(result, Err(CoreError::Cancelled)));
+        assert!(store.active(&manifest).is_none());
+    }
+
+    #[test]
+    fn active_model_delete_clears_active_and_unknown_ids_never_form_paths() {
+        let root = tempfile::tempdir().expect("temp dir");
+        let manifest = small_manifest();
+        install_test_model(root.path(), "small-standard");
+        let id = ModelId::try_from("small-standard".to_owned()).expect("valid id");
+        let store = ModelStore::new(root.path());
+        store.activate(&manifest, &id).expect("activate");
+        store.delete(&manifest, &id).expect("delete active model");
+        assert!(store.active(&manifest).is_none());
+        assert!(store.installed(&manifest).is_empty());
+        assert_eq!(
+            known_id(&manifest, "../x").expect_err("reject path").kind,
+            ErrorKind::UnknownModel
+        );
+    }
+
+    fn list_with(revision: u32, ids: &[&str]) -> String {
+        let mut value: serde_json::Value =
+            serde_json::from_str(&small_manifest().to_json().expect("json")).expect("value");
+        value["revision"] = revision.into();
+        value["models"]
+            .as_array_mut()
+            .expect("models")
+            .retain(|model| ids.contains(&model["id"].as_str().expect("id")));
+        value.to_string()
+    }
+
+    #[test]
+    fn refresh_uses_a_newer_list_and_keeps_the_last_good_one_on_any_error() {
+        let root = tempfile::tempdir().expect("temp dir");
+        let catalog = Mutex::new(small_manifest());
+        let cache = root.path().join(CATALOG_FILE);
+        refresh_catalog_at(&catalog, &cache, || Ok(list_with(3, &["small-lite"])))
+            .expect("newer list");
+        let ids = |catalog: &Mutex<ModelManifest>| {
+            lock(catalog)
+                .models()
+                .iter()
+                .map(|entry| entry.id().to_string())
+                .collect::<Vec<_>>()
+        };
+        assert_eq!(ids(&catalog), ["small-lite"]);
+        let offline =
+            refresh_catalog_at(&catalog, &cache, || Err(CoreError::Http("offline".into())));
+        assert_eq!(
+            api_error(offline.expect_err("offline")).kind,
+            ErrorKind::Network
+        );
+        assert!(refresh_catalog_at(&catalog, &cache, || Ok("{".into())).is_err());
+        refresh_catalog_at(&catalog, &cache, || Ok(list_with(2, &["small-standard"])))
+            .expect("older list is no error");
+        assert_eq!(ids(&catalog), ["small-lite"], "the last good list stays");
+        assert_eq!(lock(&catalog).revision(), 3);
+    }
+
+    #[test]
+    fn a_downloaded_model_the_list_dropped_stays_listed_usable_and_deletable() {
+        let root = tempfile::tempdir().expect("temp dir");
+        let old = small_manifest();
+        install_test_model(root.path(), "small-standard");
+        std::fs::write(
+            root.path()
+                .join("models/small-standard")
+                .join(wispr_core::store::ENTRY_FILE),
+            old.models()[0].to_json().expect("entry"),
+        )
+        .expect("saved entry");
+        let new = ModelManifest::parse(&list_with(2, &["small-lite"])).expect("new list");
+        let store = ModelStore::new(root.path());
+        let id = installed_or_listed_id(&store, &new, "small-standard").expect("still known");
+        store.activate(&new, &id).expect("activate");
+        let views = list_models_at(root.path(), &new, 0).expect("views");
+        let dropped = views
+            .iter()
+            .find(|view| view.id == "small-standard")
+            .expect("still shown");
+        assert_eq!(
+            (dropped.state.clone(), dropped.in_catalog),
+            (ModelState::Active, false)
+        );
+        assert!(views
+            .iter()
+            .any(|view| view.id == "small-lite" && view.in_catalog));
+        store.delete(&new, &id).expect("delete");
+        assert!(list_models_at(root.path(), &new, 0)
+            .expect("views")
+            .iter()
+            .all(|view| view.id != "small-standard"));
+        assert_eq!(
+            installed_or_listed_id(&store, &new, "small-standard")
+                .expect_err("gone")
+                .kind,
+            ErrorKind::UnknownModel
+        );
+    }
+
+    #[test]
+    fn busy_slot_guard_is_released_during_unwind() {
+        let slot = Arc::new(DownloadSlot {
+            cancellation: Mutex::new(None),
+        });
+        let _ = std::panic::catch_unwind(std::panic::AssertUnwindSafe({
+            let slot = slot.clone();
+            move || {
+                let _lease = DownloadLease::acquire(slot).expect("lease");
+                panic!("simulated worker panic");
+            }
+        }));
+        assert!(DownloadLease::acquire(slot).is_ok());
+    }
+}

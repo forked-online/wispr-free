@@ -1,0 +1,820 @@
+use std::num::NonZeroU8;
+use std::path::Path;
+use std::sync::{Arc, Mutex};
+use thiserror::Error;
+use wispr_core::audio::AudioBuffer;
+use wispr_core::insertion as core_insertion;
+use wispr_core::manifest::{ModelEntry, ModelId, ModelManifest, Status};
+use wispr_core::profiles::{AiSettings as CoreAiSettings, Profile as CoreProfile, ProfileStore};
+use wispr_core::rewrite as core_rewrite;
+use wispr_core::store::ModelStore;
+use wispr_core::transcribe::Session;
+use wispr_core::CoreError;
+
+/// No `Debug`: it would print the text in the user's field.
+#[derive(Clone, uniffi::Record)]
+pub struct FieldSnapshot {
+    pub text: String,
+    pub sel_start: i32,
+    pub sel_end: i32,
+    pub showing_hint: bool,
+}
+impl From<FieldSnapshot> for core_insertion::FieldSnapshot {
+    fn from(value: FieldSnapshot) -> Self {
+        Self {
+            text: value.text,
+            sel_start: value.sel_start,
+            sel_end: value.sel_end,
+            showing_hint: value.showing_hint,
+        }
+    }
+}
+#[derive(Clone, Copy, Debug, uniffi::Record)]
+pub struct Caps {
+    pub has_input_connection: bool,
+}
+impl From<Caps> for core_insertion::Caps {
+    fn from(value: Caps) -> Self {
+        Self {
+            has_input_connection: value.has_input_connection,
+        }
+    }
+}
+#[derive(Clone, Debug, uniffi::Enum)]
+pub enum FallbackReason {
+    Changed,
+    InvalidSelection,
+    NoField,
+    TextTooLong,
+    EmptyTranscript,
+}
+impl From<core_insertion::FallbackReason> for FallbackReason {
+    fn from(value: core_insertion::FallbackReason) -> Self {
+        match value {
+            core_insertion::FallbackReason::Changed => Self::Changed,
+            core_insertion::FallbackReason::InvalidSelection => Self::InvalidSelection,
+            core_insertion::FallbackReason::NoField => Self::NoField,
+            core_insertion::FallbackReason::TextTooLong => Self::TextTooLong,
+            core_insertion::FallbackReason::EmptyTranscript => Self::EmptyTranscript,
+        }
+    }
+}
+impl From<FallbackReason> for core_insertion::FallbackReason {
+    fn from(value: FallbackReason) -> Self {
+        match value {
+            FallbackReason::Changed => Self::Changed,
+            FallbackReason::InvalidSelection => Self::InvalidSelection,
+            FallbackReason::NoField => Self::NoField,
+            FallbackReason::TextTooLong => Self::TextTooLong,
+            FallbackReason::EmptyTranscript => Self::EmptyTranscript,
+        }
+    }
+}
+
+/// No `Debug`: it would print what the user said.
+#[derive(Clone, uniffi::Enum)]
+pub enum Decision {
+    CommitText {
+        text: String,
+    },
+    SetText {
+        full: String,
+        cursor_utf16: u32,
+    },
+    Fallback {
+        reason: FallbackReason,
+        transcript: String,
+    },
+}
+impl From<core_insertion::Decision> for Decision {
+    fn from(value: core_insertion::Decision) -> Self {
+        match value {
+            core_insertion::Decision::CommitText { text } => Self::CommitText { text },
+            core_insertion::Decision::SetText { full, cursor_utf16 } => {
+                Self::SetText { full, cursor_utf16 }
+            }
+            core_insertion::Decision::Fallback { reason, transcript } => Self::Fallback {
+                reason: reason.into(),
+                transcript,
+            },
+        }
+    }
+}
+impl From<Decision> for core_insertion::Decision {
+    fn from(value: Decision) -> Self {
+        match value {
+            Decision::CommitText { text } => Self::CommitText { text },
+            Decision::SetText { full, cursor_utf16 } => Self::SetText { full, cursor_utf16 },
+            Decision::Fallback { reason, transcript } => Self::Fallback {
+                reason: reason.into(),
+                transcript,
+            },
+        }
+    }
+}
+
+#[derive(Clone, Copy, Debug, Eq, PartialEq, uniffi::Enum)]
+pub enum AiProvider {
+    OpenRouter,
+    OpenCodeGo,
+}
+impl From<core_rewrite::Provider> for AiProvider {
+    fn from(value: core_rewrite::Provider) -> Self {
+        match value {
+            core_rewrite::Provider::OpenRouter => Self::OpenRouter,
+            core_rewrite::Provider::OpenCodeGo => Self::OpenCodeGo,
+        }
+    }
+}
+impl From<AiProvider> for core_rewrite::Provider {
+    fn from(value: AiProvider) -> Self {
+        match value {
+            AiProvider::OpenRouter => Self::OpenRouter,
+            AiProvider::OpenCodeGo => Self::OpenCodeGo,
+        }
+    }
+}
+
+#[derive(Clone, Copy, Debug, Eq, PartialEq, uniffi::Enum)]
+pub enum RewriteMode {
+    Generate,
+    Polish,
+}
+impl From<RewriteMode> for core_rewrite::Mode {
+    fn from(value: RewriteMode) -> Self {
+        match value {
+            RewriteMode::Generate => Self::Generate,
+            RewriteMode::Polish => Self::Polish,
+        }
+    }
+}
+
+#[derive(Clone, Debug, Eq, PartialEq, uniffi::Record)]
+pub struct AiProfile {
+    pub id: String,
+    pub name: String,
+    pub guardrails: String,
+    pub model: Option<String>,
+    /// The display colour: the saved one, or the palette entry for this position.
+    pub color: String,
+}
+impl AiProfile {
+    fn new(index: usize, value: CoreProfile) -> Self {
+        Self {
+            color: value.display_color(index).to_owned(),
+            id: value.id,
+            name: value.name,
+            guardrails: value.guardrails,
+            model: value.model,
+        }
+    }
+}
+
+#[derive(Clone, Debug, Eq, PartialEq, uniffi::Record)]
+pub struct AiSettings {
+    pub enabled: bool,
+    pub provider: AiProvider,
+    pub active: String,
+    pub profiles: Vec<AiProfile>,
+}
+impl From<CoreAiSettings> for AiSettings {
+    fn from(value: CoreAiSettings) -> Self {
+        Self {
+            enabled: value.enabled,
+            provider: value.provider.into(),
+            active: value.active,
+            profiles: value
+                .profiles
+                .into_iter()
+                .enumerate()
+                .map(|(index, profile)| AiProfile::new(index, profile))
+                .collect(),
+        }
+    }
+}
+
+#[derive(Debug, Error, uniffi::Error)]
+pub enum BindError {
+    #[error("no active model")]
+    NoActiveModel,
+    #[error("model is not installed")]
+    ModelNotInstalled,
+    #[error("no speech detected")]
+    NoSpeech,
+    #[error("invalid audio")]
+    InvalidAudio,
+    // Not named `message`: that clashes with `Throwable.message` in Kotlin.
+    #[error("{detail}")]
+    Failed { detail: String },
+    #[error("AI writing is off")]
+    Disabled,
+    #[error("no API key")]
+    NoKey,
+    #[error("the API key was rejected")]
+    BadKey,
+    #[error("offline")]
+    Offline,
+    #[error("timed out")]
+    Timeout,
+    #[error("provider returned status {status}")]
+    Provider { status: i32 },
+    #[error("empty answer")]
+    Empty,
+    #[error("response is too large")]
+    TooLarge,
+}
+
+fn map_rewrite_error(error: core_rewrite::RewriteError) -> BindError {
+    match error {
+        core_rewrite::RewriteError::Disabled => BindError::Disabled,
+        core_rewrite::RewriteError::NoKey => BindError::NoKey,
+        core_rewrite::RewriteError::BadKey => BindError::BadKey,
+        core_rewrite::RewriteError::Offline => BindError::Offline,
+        core_rewrite::RewriteError::Timeout => BindError::Timeout,
+        core_rewrite::RewriteError::Provider(status) => BindError::Provider {
+            status: i32::from(status),
+        },
+        core_rewrite::RewriteError::Empty => BindError::Empty,
+        core_rewrite::RewriteError::TooLarge { .. } => BindError::TooLarge,
+    }
+}
+
+fn map_error(error: CoreError) -> BindError {
+    match error {
+        CoreError::NoSpeech => BindError::NoSpeech,
+        CoreError::InvalidAudio => BindError::InvalidAudio,
+        CoreError::ModelNotInstalled(_) => BindError::ModelNotInstalled,
+        // Listed one by one so that a new core error has to be mapped here.
+        CoreError::InvalidManifest(_)
+        | CoreError::Io(_)
+        | CoreError::ChecksumMismatch
+        | CoreError::Transcription(_)
+        | CoreError::TooLarge { .. }
+        | CoreError::Cancelled
+        | CoreError::Http(_)
+        | CoreError::Truncated { .. }
+        | CoreError::UnknownModel(_)
+        | CoreError::InvalidProfiles(_) => BindError::Failed {
+            detail: error.to_string(),
+        },
+    }
+}
+
+#[uniffi::export]
+pub fn decide(
+    at_start: FieldSnapshot,
+    now: Option<FieldSnapshot>,
+    transcript: String,
+    caps: Caps,
+) -> Decision {
+    core_insertion::decide(
+        &at_start.into(),
+        now.map(Into::into).as_ref(),
+        &transcript,
+        caps.into(),
+    )
+    .into()
+}
+
+#[uniffi::export]
+pub fn verify(expected: Decision, before: FieldSnapshot, after: FieldSnapshot) -> bool {
+    core_insertion::verify(&expected.into(), &before.into(), &after.into())
+}
+
+#[uniffi::export]
+pub fn profiles(root: String) -> AiSettings {
+    ProfileStore::new(root).load().into()
+}
+
+/// Selects a saved profile for the dictation service's profile chip.
+#[uniffi::export]
+pub fn set_active_profile(root: String, id: String) -> std::result::Result<AiSettings, BindError> {
+    ProfileStore::new(root)
+        .set_active(&id)
+        .map(Into::into)
+        .map_err(map_error)
+}
+
+#[uniffi::export]
+pub fn list_models(
+    provider: AiProvider,
+    key: String,
+) -> std::result::Result<Vec<String>, BindError> {
+    core_rewrite::list_models(provider.into(), &key).map_err(map_rewrite_error)
+}
+
+#[uniffi::export]
+pub fn rewrite(
+    root: String,
+    key: String,
+    mode: RewriteMode,
+    spoken: String,
+    context: String,
+) -> std::result::Result<String, BindError> {
+    let settings = ProfileStore::new(&root).load();
+    if !settings.enabled {
+        return Err(BindError::Disabled);
+    }
+    let profile = settings.active_profile().ok_or_else(|| BindError::Failed {
+        detail: "no active profile".into(),
+    })?;
+    let session = core_rewrite::session_id(Path::new(&root));
+    core_rewrite::rewrite(
+        settings.provider,
+        &key,
+        &session,
+        profile,
+        mode.into(),
+        &spoken,
+        &context,
+    )
+    .map_err(map_rewrite_error)
+}
+
+/// A downloaded model as the hold menu shows it.
+#[derive(Clone, Debug, Eq, PartialEq, uniffi::Record)]
+pub struct InstalledModel {
+    pub id: String,
+    /// The list's display name, or the id when it gives none.
+    pub name: String,
+    /// One of the drawings the overlay has (`bird`, `moon`, `deva`, `tamil`, `globe`).
+    pub icon: Option<String>,
+    pub testing: bool,
+    /// Transcription time from the last "Compare on your phone".
+    pub measured_ms: Option<u64>,
+    pub active: bool,
+}
+
+/// Downloaded models, those of the bundled list first, then ones it no longer has.
+#[uniffi::export]
+pub fn installed_models(root: String) -> Vec<InstalledModel> {
+    let Ok(manifest) = ModelManifest::bundled() else {
+        return Vec::new();
+    };
+    let measured = wispr_core::compare::load(Path::new(&root));
+    let store = ModelStore::new(root);
+    let active = store.active(&manifest).map(|entry| entry.id().clone());
+    store
+        .installed(&manifest)
+        .iter()
+        .filter_map(|id| store.entry(&manifest, id))
+        .map(|entry| {
+            // Older installs saved the engine and files, before entries carried presentation data.
+            let bundled = manifest
+                .models()
+                .iter()
+                .find(|model| model.id() == entry.id());
+            InstalledModel {
+                id: entry.id().to_string(),
+                name: entry
+                    .name()
+                    .or_else(|| bundled.and_then(ModelEntry::name))
+                    .unwrap_or(entry.id().as_str())
+                    .to_owned(),
+                icon: entry
+                    .icon()
+                    .or_else(|| bundled.and_then(ModelEntry::icon))
+                    .map(|icon| icon.as_str().to_owned()),
+                testing: entry.status() == Status::Testing,
+                measured_ms: measured
+                    .iter()
+                    .find(|m| m.id == entry.id().as_str())
+                    .map(|m| m.transcribe_ms),
+                active: active.as_ref() == Some(entry.id()),
+            }
+        })
+        .collect()
+}
+
+/// Makes a downloaded model the one dictation uses; it loads on the next dictation.
+#[uniffi::export]
+pub fn activate_model(root: String, id: String) -> std::result::Result<(), BindError> {
+    let manifest = ModelManifest::bundled().map_err(map_error)?;
+    let id = ModelId::try_from(id).map_err(|_| BindError::ModelNotInstalled)?;
+    ModelStore::new(root)
+        .activate(&manifest, &id)
+        .map_err(map_error)
+}
+
+#[uniffi::export]
+pub fn active_model(root: String) -> Option<String> {
+    let manifest = ModelManifest::bundled().ok()?;
+    ModelStore::new(root)
+        .active(&manifest)
+        .map(|entry| entry.id().to_string())
+}
+
+/// One loaded model. Loading takes seconds, so keep it for many dictations.
+/// `transcribe_pcm16` blocks; call it from a worker thread.
+#[derive(uniffi::Object)]
+pub struct Engine {
+    model_id: String,
+    session: Mutex<Session<wispr_core::sherpa::SherpaTranscriber>>,
+}
+
+#[uniffi::export]
+impl Engine {
+    #[uniffi::constructor]
+    pub fn load(root: String) -> std::result::Result<Arc<Self>, BindError> {
+        let manifest = ModelManifest::bundled().map_err(map_error)?;
+        let store = ModelStore::new(root);
+        let entry = store.active(&manifest).ok_or(BindError::NoActiveModel)?;
+        Self::open(&store, &entry)
+    }
+
+    /// Any installed model, active or not: "Compare on your phone" loads each in turn.
+    #[uniffi::constructor]
+    pub fn load_model(root: String, model_id: String) -> std::result::Result<Arc<Self>, BindError> {
+        let manifest = ModelManifest::bundled().map_err(map_error)?;
+        let store = ModelStore::new(root);
+        let id = ModelId::try_from(model_id).map_err(|_| BindError::ModelNotInstalled)?;
+        let entry = store
+            .entry(&manifest, &id)
+            .ok_or(BindError::ModelNotInstalled)?;
+        Self::open(&store, &entry)
+    }
+
+    pub fn model_id(&self) -> String {
+        self.model_id.clone()
+    }
+
+    /// Accepts little-endian 16 kHz mono PCM16; audio past 120 seconds is truncated.
+    pub fn transcribe_pcm16(&self, pcm: Vec<u8>) -> std::result::Result<String, BindError> {
+        let mut buffer = AudioBuffer::new();
+        buffer.push_le_bytes(&pcm).map_err(map_error)?;
+        let session = self.session.lock().map_err(|_| BindError::Failed {
+            detail: "recognizer unavailable".into(),
+        })?;
+        session.finish(buffer).map_err(map_error)
+    }
+}
+
+impl Engine {
+    fn open(store: &ModelStore, entry: &ModelEntry) -> std::result::Result<Arc<Self>, BindError> {
+        let threads = std::thread::available_parallelism().map_or(1, |count| count.get().min(4));
+        let threads = NonZeroU8::new(u8::try_from(threads).unwrap_or(1)).unwrap_or(NonZeroU8::MIN);
+        let transcriber = wispr_core::sherpa::SherpaTranscriber::load(store, entry, threads)
+            .map_err(map_error)?;
+        Ok(Arc::new(Self {
+            model_id: entry.id().to_string(),
+            session: Mutex::new(Session::new(transcriber)),
+        }))
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use serde::Deserialize;
+
+    #[derive(Deserialize)]
+    struct Fixture {
+        name: String,
+        start: Field,
+        now: Option<Field>,
+        transcript: String,
+        input_connection: bool,
+        expect: Expect,
+    }
+    #[derive(Deserialize)]
+    struct Field {
+        text: String,
+        selection: (i32, i32),
+        #[serde(default)]
+        hint: bool,
+    }
+    #[derive(Deserialize)]
+    #[serde(untagged)]
+    enum Expect {
+        Commit { commit: String },
+        Set { set: String, cursor_utf16: u32 },
+        Fallback { fallback: String },
+    }
+    impl Field {
+        fn snapshot(&self) -> FieldSnapshot {
+            FieldSnapshot {
+                text: self.text.clone(),
+                sel_start: self.selection.0,
+                sel_end: self.selection.1,
+                showing_hint: self.hint,
+            }
+        }
+    }
+    fn format_decision(value: Decision) -> String {
+        match value {
+            Decision::CommitText { text } => format!("commit {text:?}"),
+            Decision::SetText { full, cursor_utf16 } => format!("set {full:?} at {cursor_utf16}"),
+            Decision::Fallback { reason, .. } => format!("fallback {reason:?}"),
+        }
+    }
+
+    #[test]
+    fn insertion_fixtures_round_trip_through_exported_decide() {
+        let fixtures: Vec<Fixture> = serde_json::from_str(include_str!(
+            "../../wispr-core/tests/fixtures/insertion.json"
+        ))
+        .unwrap();
+        let mut failures = Vec::new();
+        for fixture in fixtures {
+            let start = fixture.start.snapshot();
+            let now = fixture.now.unwrap_or(fixture.start).snapshot();
+            let got = format_decision(decide(
+                start,
+                Some(now),
+                fixture.transcript,
+                Caps {
+                    has_input_connection: fixture.input_connection,
+                },
+            ));
+            let expected = match fixture.expect {
+                Expect::Commit { commit } => format!("commit {commit:?}"),
+                Expect::Set { set, cursor_utf16 } => format!("set {set:?} at {cursor_utf16}"),
+                Expect::Fallback { fallback } => format!("fallback {fallback}"),
+            };
+            if got != expected {
+                failures.push(format!("{}: expected {expected}, got {got}", fixture.name));
+            }
+        }
+        assert!(failures.is_empty(), "{}", failures.join("\n"));
+    }
+
+    #[test]
+    fn failures_keep_their_cause() {
+        let error = map_error(CoreError::Transcription("engine unavailable".into()));
+        assert_eq!(
+            error.to_string(),
+            "transcription failed: engine unavailable"
+        );
+    }
+
+    #[test]
+    fn engine_load_empty_root_reports_no_active_model() {
+        let root = tempfile::tempdir().unwrap();
+        assert!(matches!(
+            Engine::load(root.path().to_string_lossy().into_owned()),
+            Err(BindError::NoActiveModel)
+        ));
+    }
+
+    #[test]
+    fn engine_load_model_needs_an_installed_model_and_a_safe_id() {
+        let root = tempfile::tempdir().unwrap();
+        let path = root.path().to_string_lossy().into_owned();
+        for id in ["moonshine-tiny-en-v2", "../x", ""] {
+            assert!(matches!(
+                Engine::load_model(path.clone(), id.into()),
+                Err(BindError::ModelNotInstalled)
+            ));
+        }
+    }
+
+    /// Installs `id` with a one-file saved entry, so no real model has to be on disk.
+    fn install(root: &Path, id: &str, extra: serde_json::Value) {
+        let dir = root.join("models").join(id);
+        std::fs::create_dir_all(&dir).unwrap();
+        std::fs::write(dir.join("model.bin"), b"data").unwrap();
+        let mut entry = serde_json::json!({
+            "id": id, "tier": "lite", "languages": ["en"], "license": "test", "attribution": "test",
+            "recommend_min_ram_bytes": null,
+            "engine": {"type":"nemo-ctc", "model":"model.bin", "tokens":"model.bin"},
+            "files": [{"name":"model.bin", "url":"https://huggingface.co/example/model/resolve/0123456789abcdef0123456789abcdef01234567/model.bin", "sha256":"0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef", "size_bytes":4}]
+        });
+        if let (Some(entry), Some(extra)) = (entry.as_object_mut(), extra.as_object()) {
+            entry.extend(extra.clone());
+        }
+        std::fs::write(dir.join(wispr_core::store::ENTRY_FILE), entry.to_string()).unwrap();
+    }
+
+    #[test]
+    fn installed_models_lists_downloaded_ones_with_name_icon_time_and_active() {
+        let root = tempfile::tempdir().unwrap();
+        let path = root.path().to_string_lossy().into_owned();
+        assert!(installed_models(path.clone()).is_empty());
+        install(root.path(), "moonshine-tiny-en-v2", serde_json::json!({}));
+        install(
+            root.path(),
+            "dropped-model",
+            serde_json::json!({"status": "testing"}),
+        );
+        wispr_core::compare::record(
+            root.path(),
+            &[wispr_core::compare::Measurement {
+                id: "moonshine-tiny-en-v2".into(),
+                load_ms: 100,
+                transcribe_ms: 900,
+                peak_bytes: None,
+                audio_ms: 3000,
+                date: 0,
+            }],
+            &[],
+        )
+        .unwrap();
+        activate_model(path.clone(), "dropped-model".into()).unwrap();
+        assert_eq!(active_model(path.clone()).as_deref(), Some("dropped-model"));
+        activate_model(path.clone(), "moonshine-tiny-en-v2".into()).unwrap();
+        assert_eq!(
+            active_model(path.clone()).as_deref(),
+            Some("moonshine-tiny-en-v2")
+        );
+        assert_eq!(
+            installed_models(path),
+            [
+                InstalledModel {
+                    id: "moonshine-tiny-en-v2".into(),
+                    name: "Light".into(),
+                    icon: Some("moon".into()),
+                    testing: false,
+                    measured_ms: Some(900),
+                    active: true,
+                },
+                InstalledModel {
+                    id: "dropped-model".into(),
+                    name: "dropped-model".into(),
+                    icon: None,
+                    testing: true,
+                    measured_ms: None,
+                    active: false,
+                },
+            ]
+        );
+    }
+
+    #[test]
+    fn activate_model_refuses_unknown_missing_and_unsafe_ids() {
+        let root = tempfile::tempdir().unwrap();
+        let path = root.path().to_string_lossy().into_owned();
+        for id in [
+            "moonshine-tiny-en-v2",
+            "no-such-model",
+            "../x",
+            "",
+            "a/../b",
+        ] {
+            assert!(activate_model(path.clone(), id.into()).is_err(), "{id}");
+        }
+        assert!(!root.path().join("active-model.json").exists());
+    }
+
+    #[test]
+    fn active_model_ignores_an_active_entry_missing_from_disk() {
+        let root = tempfile::tempdir().unwrap();
+        std::fs::write(
+            root.path().join("active-model.json"),
+            r#"{"version":1,"id":"moonshine-tiny-en-v2"}"#,
+        )
+        .unwrap();
+        assert_eq!(
+            active_model(root.path().to_string_lossy().into_owned()),
+            None
+        );
+    }
+
+    #[test]
+    fn profiles_export_returns_defaults_and_saved_changes() {
+        let root = tempfile::tempdir().unwrap();
+        let path = root.path().to_string_lossy().into_owned();
+        let defaults = profiles(path.clone());
+        assert!(!defaults.enabled);
+        assert_eq!(defaults.provider, AiProvider::OpenRouter);
+        assert_eq!(defaults.active, "office");
+        assert_eq!(defaults.profiles.len(), 3);
+        assert_eq!(defaults.profiles[2].name, "Vibe coding");
+        assert_eq!(defaults.profiles[0].name, "Office");
+        assert_eq!(defaults.profiles[1].guardrails, "Casual, warm, short");
+
+        let store = ProfileStore::new(root.path());
+        store
+            .save_profile(None, "Friends", "Warm", Some("model/a"), None)
+            .unwrap();
+        store.set_enabled(true).unwrap();
+        store
+            .set_provider(core_rewrite::Provider::OpenCodeGo)
+            .unwrap();
+        let saved = profiles(path);
+        assert!(saved.enabled);
+        assert_eq!(saved.provider, AiProvider::OpenCodeGo);
+        assert_eq!(saved.profiles.len(), 4);
+        assert_eq!(saved.profiles[3].id, "profile-4");
+        assert_eq!(saved.profiles[3].model.as_deref(), Some("model/a"));
+        assert_eq!(saved.profiles[3].color, "#ff5f6d");
+    }
+
+    #[test]
+    fn profiles_export_always_carries_a_display_colour() {
+        let root = tempfile::tempdir().unwrap();
+        let path = root.path().to_string_lossy().into_owned();
+        std::fs::write(
+            ProfileStore::new(root.path()).path(),
+            r#"{"version":2,"enabled":true,"provider":"openrouter","active":"a","profiles":[{"id":"a","name":"A","guardrails":"","model":null},{"id":"b","name":"B","guardrails":"","model":null}]}"#,
+        )
+        .unwrap();
+        let colours: Vec<String> = profiles(path)
+            .profiles
+            .into_iter()
+            .map(|profile| profile.color)
+            .collect();
+        assert_eq!(colours, vec!["#6a48ff", "#53e0a4"]);
+    }
+
+    #[test]
+    fn active_profile_export_selects_an_existing_profile() {
+        let root = tempfile::tempdir().unwrap();
+        let path = root.path().to_string_lossy().into_owned();
+        let selected = set_active_profile(path.clone(), "friendly".into()).unwrap();
+        assert_eq!(selected.active, "friendly");
+        assert_eq!(profiles(path).active, "friendly");
+    }
+
+    #[test]
+    fn rewrite_checks_off_key_and_empty_speech_before_any_network() {
+        let root = tempfile::tempdir().unwrap();
+        let path = root.path().to_string_lossy().into_owned();
+        let error = rewrite(
+            path.clone(),
+            "sk-test-key".into(),
+            RewriteMode::Generate,
+            "hello".into(),
+            String::new(),
+        )
+        .expect_err("AI is off by default");
+        assert!(matches!(&error, BindError::Disabled));
+        assert!(!error.to_string().contains("sk-test-key"));
+
+        ProfileStore::new(root.path()).set_enabled(true).unwrap();
+        let error = rewrite(
+            path.clone(),
+            "   ".into(),
+            RewriteMode::Generate,
+            "hello".into(),
+            String::new(),
+        )
+        .expect_err("no key");
+        assert!(matches!(&error, BindError::NoKey));
+
+        let error = rewrite(
+            path,
+            "sk-test-key".into(),
+            RewriteMode::Polish,
+            "  ".into(),
+            "field text".into(),
+        )
+        .expect_err("empty speech");
+        assert!(matches!(&error, BindError::Empty));
+        assert!(!error.to_string().contains("sk-test-key"));
+    }
+
+    #[test]
+    fn rewrite_errors_map_to_plain_bind_kinds() {
+        assert!(matches!(
+            map_rewrite_error(core_rewrite::RewriteError::Disabled),
+            BindError::Disabled
+        ));
+        assert!(matches!(
+            map_rewrite_error(core_rewrite::RewriteError::NoKey),
+            BindError::NoKey
+        ));
+        assert!(matches!(
+            map_rewrite_error(core_rewrite::RewriteError::BadKey),
+            BindError::BadKey
+        ));
+        assert!(matches!(
+            map_rewrite_error(core_rewrite::RewriteError::Offline),
+            BindError::Offline
+        ));
+        assert!(matches!(
+            map_rewrite_error(core_rewrite::RewriteError::Timeout),
+            BindError::Timeout
+        ));
+        assert!(matches!(
+            map_rewrite_error(core_rewrite::RewriteError::Provider(429)),
+            BindError::Provider { status } if status == 429
+        ));
+        assert!(matches!(
+            map_rewrite_error(core_rewrite::RewriteError::Empty),
+            BindError::Empty
+        ));
+        assert!(matches!(
+            map_rewrite_error(core_rewrite::RewriteError::TooLarge { limit: 64 }),
+            BindError::TooLarge
+        ));
+    }
+
+    #[test]
+    fn provider_and_mode_wrappers_convert_both_ways() {
+        for (provider, core) in [
+            (AiProvider::OpenRouter, core_rewrite::Provider::OpenRouter),
+            (AiProvider::OpenCodeGo, core_rewrite::Provider::OpenCodeGo),
+        ] {
+            assert_eq!(core_rewrite::Provider::from(provider), core);
+            assert_eq!(AiProvider::from(core), provider);
+        }
+        for (mode, core) in [
+            (RewriteMode::Generate, core_rewrite::Mode::Generate),
+            (RewriteMode::Polish, core_rewrite::Mode::Polish),
+        ] {
+            assert_eq!(core_rewrite::Mode::from(mode), core);
+        }
+    }
+}
+
+uniffi::setup_scaffolding!();
