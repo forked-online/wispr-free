@@ -7,6 +7,7 @@ import android.net.Uri
 import android.os.Build
 import android.os.PowerManager
 import android.provider.Settings
+import android.util.Log
 import android.view.WindowManager
 import app.tauri.PermissionState
 import app.tauri.annotation.Command
@@ -19,11 +20,20 @@ import app.tauri.plugin.JSObject
 import app.tauri.plugin.Plugin
 import app.tauri.plugin.PluginManager
 import java.util.concurrent.Executors
+import org.json.JSONObject
 import online.forked.wisprfree.core.listModels
+import online.forked.wisprfree.dictation.capture.AndroidPcmSource
+import online.forked.wisprfree.dictation.capture.Recording
+import online.forked.wisprfree.dictation.compare.CompareOutcome
+import online.forked.wisprfree.dictation.compare.CompareRun
+import online.forked.wisprfree.dictation.compare.ServiceModelRunner
 import online.forked.wisprfree.dictation.secrets.KeyVault
 import online.forked.wisprfree.dictation.service.DictationAccessibilityService
 
 private const val MICROPHONE = "microphone"
+private const val COMPARE_TAG = "WisprCompare"
+private const val COMPARE_MAX_SECONDS = 15
+private const val COMPARE_BYTES_PER_MS = 32 // 16 kHz mono PCM16
 
 /**
  * The Android side of app/src-tauri/src/system.rs. Tauri finds the commands by method name, calls
@@ -36,6 +46,13 @@ class SystemPlugin(private val firstActivity: Activity) : Plugin(firstActivity) 
   // Keystore I/O and provider checks run off the main thread, serialized on one worker.
   private val keyWorker = Executors.newSingleThreadExecutor { runnable ->
     Thread(runnable, "wispr-ai-key").apply { isDaemon = true }
+  }
+
+  // Compare on your phone (#93). Touched on the main thread; the run itself on compareWorker.
+  private var compareRecording: Recording? = null
+  @Volatile private var compareRun: CompareRun? = null
+  private val compareWorker = Executors.newSingleThreadExecutor { runnable ->
+    Thread(runnable, "wispr-compare-run").apply { isDaemon = true }
   }
 
   // Android may recreate the activity; the plugin lives as long as the process.
@@ -150,6 +167,89 @@ class SystemPlugin(private val firstActivity: Activity) : Plugin(firstActivity) 
       }
       invoke.resolve(response)
     }
+  }
+
+  /** Starts recording one sentence, at most 15 s, kept in memory. */
+  @Command
+  fun compareRecord(invoke: Invoke) {
+    if (getPermissionState(MICROPHONE) != PermissionState.GRANTED) {
+      invoke.reject("the microphone is not allowed")
+      return
+    }
+    if (compareRun != null) {
+      invoke.reject("a comparison is running")
+      return
+    }
+    compareRecording?.stop(keepAudio = false)
+    compareRecording = Recording(
+      sessionId = 0,
+      sourceFactory = ::AndroidPcmSource,
+      listener = object : Recording.Listener {
+        override fun onLevel(sessionId: Long, level: Float) = Unit
+        override fun onCapReached(sessionId: Long) = Unit // the audio stays until compareRun
+        override fun onFailed(sessionId: Long) = Unit // compareRun then finds no audio
+      },
+      log = { Log.i(COMPARE_TAG, it) },
+      maxSeconds = COMPARE_MAX_SECONDS,
+    ).also { it.start() }
+    invoke.resolve()
+  }
+
+  /** Stops the recording and runs it through each model in [ids], one helper process each. */
+  @Command
+  fun compareRun(invoke: Invoke) {
+    val recording = compareRecording
+    if (recording == null) {
+      invoke.reject("nothing was recorded")
+      return
+    }
+    compareRecording = null
+    recording.stop(keepAudio = true)
+    val ids = invoke.getArgs().getJSONArray("ids")
+    val models = (0 until ids.length()).map { ids.getString(it) }
+    val run = CompareRun(ServiceModelRunner(activity.applicationContext), log = { Log.i(COMPARE_TAG, it) })
+    compareRun = run
+    compareWorker.execute {
+      try {
+        val audio = recording.awaitAudio(2_000)
+        if (audio == null) {
+          invoke.reject("nothing was recorded")
+          return@execute
+        }
+        val audioMs = audio.size / COMPARE_BYTES_PER_MS
+        val rows = JSArray()
+        for (row in run.run(audio, models)) rows.put(compareRow(row.modelId, row.outcome))
+        invoke.resolve(JSObject().put("audioMs", audioMs).put("rows", rows))
+      } catch (error: Exception) {
+        Log.w(COMPARE_TAG, "compare error=${error.javaClass.simpleName}")
+        invoke.reject("the comparison failed")
+      } finally {
+        compareRun = null
+      }
+    }
+  }
+
+  /** Drops an unfinished recording, or stops a running comparison before its next model. */
+  @Command
+  fun compareCancel(invoke: Invoke) {
+    compareRecording?.stop(keepAudio = false)
+    compareRecording = null
+    compareRun?.cancel()
+    invoke.resolve()
+  }
+
+  private fun compareRow(id: String, outcome: CompareOutcome): JSObject {
+    val row = JSObject().put("id", id)
+    when (outcome) {
+      is CompareOutcome.Measured -> row.put("outcome", "measured")
+        .put("text", outcome.text)
+        .put("loadMs", outcome.loadMs)
+        .put("transcribeMs", outcome.transcribeMs)
+        .put("peakBytes", outcome.peakBytes ?: JSONObject.NULL)
+      CompareOutcome.Failed -> row.put("outcome", "failed")
+      CompareOutcome.Skipped -> row.put("outcome", "skipped")
+    }
+    return row
   }
 
   private fun resolveStatus(invoke: Invoke) {

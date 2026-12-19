@@ -1,4 +1,4 @@
-import { fireEvent, render, screen, waitFor, within } from "@testing-library/react";
+import { act, fireEvent, render, screen, waitFor, within } from "@testing-library/react";
 import { describe, expect, it, vi } from "vitest";
 import * as api from "./api";
 import type { ApiError, ModelState, SystemStatus } from "./api";
@@ -266,5 +266,97 @@ describe("the model tabs", () => {
     expect(await screen.findByText(/Couldn’t refresh/)).toBeTruthy();
     expect(api.refreshCatalog).toHaveBeenCalledTimes(2);
     expect(headings()).toHaveLength(6);
+  });
+});
+
+describe("compare on your phone", () => {
+  const run = {
+    audioMs: 3200,
+    rows: [
+      { outcome: "measured", id: STANDARD, text: "hello there", loadMs: 900, transcribeMs: 1240, peakBytes: 312e6 },
+      { outcome: "failed", id: LITE },
+    ],
+  } satisfies api.CompareRun;
+
+  async function openCompare(states: Record<string, ModelState> = { [LITE]: "active", [STANDARD]: "ready" }) {
+    const phone = await openModels(states);
+    vi.mocked(api.compareRecord).mockResolvedValue();
+    vi.mocked(api.compareCancel).mockResolvedValue();
+    fireEvent.click(screen.getByRole("tab", { name: "Compare" }));
+    return phone;
+  }
+
+  it("records one sentence, runs every downloaded model and shows the results", async () => {
+    const phone = await openCompare();
+    vi.mocked(api.compareRun).mockResolvedValue(run);
+    fireEvent.click(screen.getByRole("button", { name: "Record a sentence" }));
+    await waitFor(() => expect(api.compareRecord).toHaveBeenCalledOnce());
+    fireEvent.click(await screen.findByRole("button", { name: "Stop and compare" }));
+    await waitFor(() => expect(api.compareRun).toHaveBeenCalledWith([STANDARD, LITE]));
+    const row = within(await screen.findByRole("article", { name: "Balanced" }));
+    for (const text of ["hello there", "1.2 s", "312 MB"]) expect(row.getByText(text)).toBeTruthy();
+    expect(within(screen.getByRole("article", { name: "Light" })).getByText("This model failed.")).toBeTruthy();
+    vi.mocked(api.activateModel).mockImplementation(async (id) => phone.setState(id, "active"));
+    fireEvent.click(row.getByRole("button", { name: "Use this one" }));
+    await waitFor(() => expect(api.activateModel).toHaveBeenCalledWith(STANDARD));
+    expect(screen.getByRole("button", { name: "Record again" })).toBeTruthy();
+  });
+
+  it("stops by itself after 15 seconds", async () => {
+    vi.useFakeTimers({ shouldAdvanceTime: true });
+    try {
+      await openCompare();
+      vi.mocked(api.compareRun).mockResolvedValue(run);
+      fireEvent.click(screen.getByRole("button", { name: "Record a sentence" }));
+      await waitFor(() => expect(api.compareRecord).toHaveBeenCalledOnce());
+      expect(api.compareRun).not.toHaveBeenCalled();
+      await act(async () => { vi.advanceTimersByTime(15_000); });
+      await waitFor(() => expect(api.compareRun).toHaveBeenCalledOnce());
+    } finally {
+      vi.useRealTimers();
+    }
+  });
+
+  it("cancels a recording or a running comparison", async () => {
+    await openCompare();
+    fireEvent.click(screen.getByRole("button", { name: "Record a sentence" }));
+    fireEvent.click(await screen.findByRole("button", { name: "Cancel" }));
+    await waitFor(() => expect(api.compareCancel).toHaveBeenCalledOnce());
+    expect(api.compareRun).not.toHaveBeenCalled();
+    expect(screen.getByRole("button", { name: "Record a sentence" })).toBeTruthy();
+
+    let finish: (value: api.CompareRun) => void = () => undefined;
+    vi.mocked(api.compareRun).mockImplementation(() => new Promise((resolve) => { finish = resolve; }));
+    fireEvent.click(screen.getByRole("button", { name: "Record a sentence" }));
+    fireEvent.click(await screen.findByRole("button", { name: "Stop and compare" }));
+    fireEvent.click(await screen.findByRole("button", { name: "Cancel" }));
+    await waitFor(() => expect(api.compareCancel).toHaveBeenCalledTimes(2));
+    await act(async () => finish({ audioMs: 3200, rows: [{ outcome: "skipped", id: STANDARD }, { outcome: "skipped", id: LITE }] }));
+    expect(within(screen.getByRole("article", { name: "Balanced" })).getByText("Cancelled.")).toBeTruthy();
+  });
+
+  it("needs a downloaded model and the microphone", async () => {
+    const phone = await openCompare({ [LITE]: "active" });
+    phone.setState(LITE, "notDownloaded");
+    fireEvent.click(screen.getByRole("tab", { name: "Catalog" }));
+    await waitFor(() => expect(card("Light").queryByText("In use")).toBeNull());
+    fireEvent.click(screen.getByRole("tab", { name: "Compare" }));
+    expect((screen.getByRole("button", { name: "Record a sentence" }) as HTMLButtonElement).disabled).toBe(true);
+
+    const other = await openCompare({ [LITE]: "active" });
+    expect((screen.getByRole("button", { name: "Record a sentence" }) as HTMLButtonElement).disabled).toBe(false);
+    other.status.microphone = "denied";
+    await other.comeBack();
+    await waitFor(() => expect(screen.getByText(/Allow the microphone/)).toBeTruthy());
+    expect((screen.getByRole("button", { name: "Record a sentence" }) as HTMLButtonElement).disabled).toBe(true);
+  });
+
+  it("shows a measured time on the model card", async () => {
+    const phone = fakePhone(undefined, { [LITE]: "active" });
+    phone.models = phone.models.map((model) => (model.id === LITE ? { ...model, measuredMs: 940 } : model));
+    render(<App />);
+    fireEvent.click(await screen.findByRole("button", { name: "See all models" }));
+    expect(await card("Light").findByText("0.9 s on your phone")).toBeTruthy();
+    expect(card("Balanced").queryByText(/on your phone$/)).toBeNull();
   });
 });

@@ -1,6 +1,9 @@
 import { useEffect, useRef, useState } from "react";
 import { useAction, type Download } from "./actions";
-import { activateModel, deleteModel, refreshCatalog, type ModelView } from "./api";
+import {
+  activateModel, compareCancel, compareRecord, compareRun, deleteModel, keepScreenOn, refreshCatalog,
+  type CompareRow, type CompareRun, type ModelView,
+} from "./api";
 import { formatBytes, languageName, languageNames, modelInfo } from "./copy";
 import type { Setup } from "./setup";
 import { BackButton, DownloadProgress, DownloadResult, Notice, Title } from "./ui";
@@ -11,8 +14,9 @@ interface Props {
   refresh: () => Promise<void>;
 }
 
-// Compare (#93) becomes a third tab here.
-const TABS = [["mine", "My models"], ["catalog", "Catalog"]] as const;
+const TABS = [["mine", "My models"], ["catalog", "Catalog"], ["compare", "Compare"]] as const;
+/** The same limit as COMPARE_MAX_SECONDS in SystemPlugin.kt. */
+const COMPARE_MAX_MS = 15_000;
 type Tab = (typeof TABS)[number][0];
 
 export function Models({ setup, download, refresh, onBack }: Props & { onBack: () => void }) {
@@ -78,11 +82,13 @@ export function Models({ setup, download, refresh, onBack }: Props & { onBack: (
         </>
       )}
       {tab === "mine" && mine.length === 0 && <p>No models on your phone yet. Get one from the Catalog.</p>}
-      <div className="cards">
-        {shown.map((model) => (
-          <ModelCard key={model.id} model={model} setup={setup} download={download} refresh={refresh} />
-        ))}
-      </div>
+      {tab === "compare" ? <Compare setup={setup} models={mine} refresh={refresh} /> : (
+        <div className="cards">
+          {shown.map((model) => (
+            <ModelCard key={model.id} model={model} setup={setup} download={download} refresh={refresh} />
+          ))}
+        </div>
+      )}
     </main>
   );
 }
@@ -123,6 +129,7 @@ function ModelCard({ model, setup, download, refresh }: Props & { model: ModelVi
         <div><dt>Language</dt><dd>{languageNames(model)}</dd></div>
         <div><dt>License</dt><dd>{model.license}</dd></div>
       </dl>
+      {model.measuredMs !== undefined && <p className="fine">{seconds(model.measuredMs)} on your phone</p>}
 
       {running && <DownloadProgress running={running} name={name} onCancel={() => void download.cancel()} />}
       <DownloadResult download={download} setup={setup} model={model} />
@@ -156,6 +163,131 @@ function ModelCard({ model, setup, download, refresh }: Props & { model: ModelVi
             <button type="button" className="btn" onClick={fromButton(() => setConfirming(false))}>Keep it</button>
           </div>
         </div>
+      )}
+    </article>
+  );
+}
+
+const seconds = (ms: number) => `${(ms / 1000).toFixed(1)} s`;
+
+type Phase = "idle" | "recording" | "running";
+
+/** Records one sentence and runs it through every downloaded model, one helper process each. */
+function Compare({ setup, models, refresh }: { setup: Setup; models: ModelView[]; refresh: () => Promise<void> }) {
+  const [phase, setPhase] = useState<Phase>("idle");
+  const [result, setResult] = useState<CompareRun | null>(null);
+  const [problem, setProblem] = useState(false);
+  const action = useAction(refresh);
+  const timer = useRef<number | undefined>(undefined);
+  const recording = useRef(false);
+  const microphone = setup.status.microphone === "granted";
+
+  // Leaving the tab mid-recording drops the recording.
+  useEffect(() => () => {
+    window.clearTimeout(timer.current);
+    if (recording.current) void compareCancel().catch(console.error);
+  }, []);
+
+  async function record() {
+    setProblem(false);
+    setResult(null);
+    try {
+      await compareRecord();
+    } catch (reason: unknown) {
+      console.error(reason);
+      setProblem(true);
+      return;
+    }
+    recording.current = true;
+    setPhase("recording");
+    timer.current = window.setTimeout(() => void run(), COMPARE_MAX_MS);
+  }
+
+  async function run() {
+    window.clearTimeout(timer.current);
+    recording.current = false;
+    setPhase("running");
+    // Models take a while each; Android may freeze the app once the screen goes off.
+    await keepScreenOn(true).catch(console.error);
+    try {
+      setResult(await compareRun(models.map((model) => model.id)));
+      await refresh();
+    } catch (reason: unknown) {
+      console.error(reason);
+      setProblem(true);
+    }
+    await keepScreenOn(false).catch(console.error);
+    setPhase("idle");
+  }
+
+  async function cancel() {
+    window.clearTimeout(timer.current);
+    const wasRecording = recording.current;
+    recording.current = false;
+    try {
+      await compareCancel();
+    } catch (reason: unknown) {
+      console.error(reason);
+    }
+    // A running comparison answers with the models it skipped.
+    if (wasRecording) setPhase("idle");
+  }
+
+  return (
+    <section aria-label="Compare on your phone">
+      <p>Say one sentence. Every model on your phone transcribes the same recording, one after another. The recording is deleted afterwards.</p>
+      {!microphone && <p className="fine">Allow the microphone first, in the app’s setup.</p>}
+      {problem && <p role="status" className="fine">The comparison didn’t finish. Try again.</p>}
+      {phase === "idle" && (
+        <button type="button" className="btn go" disabled={models.length === 0 || !microphone}
+          onClick={() => void record()}>{result === null ? "Record a sentence" : "Record again"}</button>
+      )}
+      {phase === "recording" && (
+        <div className="pair">
+          <button type="button" className="btn go" onClick={() => void run()}>Stop and compare</button>
+          <button type="button" className="btn" onClick={() => void cancel()}>Cancel</button>
+        </div>
+      )}
+      {phase === "running" && (
+        <>
+          <p role="status">Comparing {models.length} model{models.length === 1 ? "" : "s"}, one at a time…</p>
+          <button type="button" className="btn" onClick={() => void cancel()}>Cancel</button>
+        </>
+      )}
+      <Notice>{action.problem}</Notice>
+      {result !== null && (
+        <div className="cards">
+          {result.rows.map((row) => (
+            <CompareResult key={row.id} row={row} model={setup.models.find((model) => model.id === row.id)}
+              busy={action.busy} onUse={() => void action.run(() => activateModel(row.id))} />
+          ))}
+        </div>
+      )}
+    </section>
+  );
+}
+
+function CompareResult({ row, model, busy, onUse }: {
+  row: CompareRow; model: ModelView | undefined; busy: boolean; onUse: () => void;
+}) {
+  const name = model ? modelInfo(model).name : row.id;
+  const titleId = `compare-${row.id}`;
+  return (
+    <article className="card" aria-labelledby={titleId}>
+      <h2 id={titleId}>{name}</h2>
+      {row.outcome === "failed" && <p>This model failed.</p>}
+      {row.outcome === "skipped" && <p>Cancelled.</p>}
+      {row.outcome === "measured" && (
+        <>
+          <p>{row.text === "" ? "Heard nothing." : row.text}</p>
+          <dl className="facts">
+            <div><dt>Time</dt><dd>{seconds(row.transcribeMs)}</dd></div>
+            {row.peakBytes !== null && <div><dt>Memory</dt><dd>{formatBytes(row.peakBytes)}</dd></div>}
+          </dl>
+          {model?.state === "active"
+            ? <p className="badges"><span className="badge on">In use</span></p>
+            : <button type="button" className="btn go" aria-describedby={titleId} disabled={busy} onClick={onUse}>Use this one</button>}
+        </>
       )}
     </article>
   );

@@ -18,6 +18,19 @@ export interface ModelView {
   recommended: boolean;
   /** False for a downloaded model that the current list no longer offers. */
   inCatalog: boolean;
+  /** Transcription time from the last "Compare on your phone"; absent until measured. */
+  measuredMs?: number;
+}
+
+/** One model's result in "Compare on your phone". The text is shown, never saved. */
+export type CompareRow =
+  | { outcome: "measured"; id: string; text: string; loadMs: number; transcribeMs: number; peakBytes: number | null }
+  | { outcome: "failed"; id: string }
+  | { outcome: "skipped"; id: string };
+
+export interface CompareRun {
+  audioMs: number;
+  rows: CompareRow[];
 }
 
 export interface ApiError {
@@ -104,7 +117,7 @@ export function toApiError(error: unknown): ApiError {
   return { kind: "internal", message };
 }
 
-async function call<T>(command: string, args?: Record<string, string | boolean | null | undefined>): Promise<T> {
+async function call<T>(command: string, args?: Record<string, string | string[] | boolean | null | undefined>): Promise<T> {
   try {
     return await invoke<T>(command, args);
   } catch (error: unknown) {
@@ -120,6 +133,12 @@ export const deleteModel = (id: string): Promise<void> => call("delete_model", {
 /** Asks GitHub for a newer model list. Only when the user opens the catalog or taps Refresh. */
 export const refreshCatalog = (): Promise<void> => call("refresh_catalog");
 export const storageUsed = (): Promise<number> => call("storage_used");
+/** Starts recording one sentence, at most 15 s, kept in memory on the phone. */
+export const compareRecord = (): Promise<void> => call("compare_record");
+/** Stops the recording and runs it through each model, one at a time. */
+export const compareRun = (ids: string[]): Promise<CompareRun> => call("compare_run", { ids });
+/** Drops the recording, or stops the comparison before the next model. */
+export const compareCancel = (): Promise<void> => call("compare_cancel");
 
 export const systemStatus = (): Promise<SystemStatus> => call("system_status");
 export const requestMicrophone = (): Promise<Microphone> => call("request_microphone");

@@ -121,7 +121,7 @@ pub async fn test_ai_key(app: AppHandle, provider: Provider) -> ApiResult<AiKeyT
 pub use platform::init;
 
 #[cfg(target_os = "android")]
-mod platform {
+pub(crate) mod platform {
     use serde::de::DeserializeOwned;
     use serde::Deserialize;
     use serde_json::{json, Value};
@@ -130,6 +130,7 @@ mod platform {
     use wispr_core::rewrite::Provider;
 
     use super::{AiKeyTestResult, Microphone, SettingsTarget, SystemStatus};
+    use crate::compare::CompareRun;
     use crate::error::{ApiError, ApiResult, ErrorKind};
 
     #[derive(Deserialize)]
@@ -202,14 +203,27 @@ mod platform {
     pub async fn test_ai_key(app: &AppHandle, provider: Provider) -> ApiResult<AiKeyTestResult> {
         call(app, "testKey", json!({ "provider": provider })).await
     }
+
+    pub async fn compare_record(app: &AppHandle) -> ApiResult<()> {
+        call(app, "compareRecord", json!({})).await
+    }
+
+    pub async fn compare_run(app: &AppHandle, ids: &[String]) -> ApiResult<CompareRun> {
+        call(app, "compareRun", json!({ "ids": ids })).await
+    }
+
+    pub async fn compare_cancel(app: &AppHandle) -> ApiResult<()> {
+        call(app, "compareCancel", json!({})).await
+    }
 }
 
 #[cfg(not(target_os = "android"))]
-mod platform {
+pub(crate) mod platform {
     use tauri::AppHandle;
     use wispr_core::rewrite::Provider;
 
     use super::{AiKeyTestResult, Microphone, Platform, SettingsTarget, SystemStatus};
+    use crate::compare::CompareRun;
     use crate::error::{ApiError, ApiResult, ErrorKind};
 
     pub fn desktop_status() -> SystemStatus {
@@ -265,6 +279,18 @@ mod platform {
     }
 
     pub async fn test_ai_key(_app: &AppHandle, _provider: Provider) -> ApiResult<AiKeyTestResult> {
+        Err(unsupported())
+    }
+
+    pub async fn compare_record(_app: &AppHandle) -> ApiResult<()> {
+        Err(unsupported())
+    }
+
+    pub async fn compare_run(_app: &AppHandle, _ids: &[String]) -> ApiResult<CompareRun> {
+        Err(unsupported())
+    }
+
+    pub async fn compare_cancel(_app: &AppHandle) -> ApiResult<()> {
         Err(unsupported())
     }
 }
