@@ -786,6 +786,34 @@ details[open] > summary::after {
   color: var(--ink);
 }
 
+.badge.testing {
+  border-style: dashed;
+}
+
+.chips {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 0.4rem;
+  margin-bottom: 1rem;
+}
+
+.chip {
+  padding: 0.3rem 0.8rem;
+  border: 2px solid var(--line);
+  border-radius: 1rem;
+  background: none;
+  color: inherit;
+  font: inherit;
+  font-size: 0.85rem;
+  font-weight: 700;
+}
+
+.chip[aria-pressed="true"] {
+  border-color: var(--violet);
+  background: var(--violet);
+  color: #fff;
+}
+
 .choice .badge {
   margin-top: 0.4rem;
 }

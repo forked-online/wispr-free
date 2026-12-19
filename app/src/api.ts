@@ -3,10 +3,13 @@ import { listen, type UnlistenFn } from "@tauri-apps/api/event";
 
 export type Tier = "high" | "standard" | "lite";
 export type ModelState = "notDownloaded" | "ready" | "active";
+/** "testing": offered, never recommended, still being judged on a phone. */
+export type ModelStatus = "stable" | "testing";
 
 export interface ModelView {
   id: string;
   tier: Tier;
+  status: ModelStatus;
   languages: string[];
   license: string;
   attribution: string;

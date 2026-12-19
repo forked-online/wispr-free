@@ -62,10 +62,21 @@ const POM_WITHOUT_LICENSE = {
 // alloc-stdlib has no license file. Its sibling from the same repository has the repository's.
 const LICENSE_FILES_FROM = { "alloc-stdlib": "alloc-no-stdlib" };
 
+// Licenses whose terms are a public page; every other model license is shipped as text, per model.
 const MODEL_LICENSES = {
   "CC-BY-4.0": { licenseUrl: "https://creativecommons.org/licenses/by/4.0/" },
+};
+
+// Each model's own license text, so one model's copyright holder never stands in for another's.
+const MODEL_TEXTS = {
   // Section 1 of the LICENSE file next to the model files.
-  "MIT": { textFile: "moonshine.txt" },
+  "moonshine-tiny-en-v2": ["moonshine.txt"],
+  // LICENSE in daxpatel235/sherpa-onnx-indicconformer-hi-ctc-int8@a8ffc13: MIT, Copyright (c) AI4Bharat.
+  // The Tamil conversion's LICENSE only names the same AI4Bharat MIT license.
+  "indicconformer-hi-ctc-int8": ["indicconformer.txt"],
+  "indicconformer-ta-ctc-int8": ["indicconformer.txt"],
+  // LICENSE in csukuangfj/sherpa-onnx-omnilingual-asr-1600-languages-300M-ctc-int8-2025-11-12@6abf1ec.
+  "omnilingual-asr-300m-ctc-int8": ["omnilingual.txt", "Apache-2.0.txt"],
 };
 
 const squeeze = (text) => text.replace(/\s+/g, " ").trim();
@@ -300,12 +311,12 @@ function nativeLibraries(android) {
 
 function models(store) {
   return JSON.parse(fromRoot("crates/wispr-core/assets/models.json")).models.map((model) => {
-    const terms = MODEL_LICENSES[model.license];
+    const terms = MODEL_LICENSES[model.license] ?? (MODEL_TEXTS[model.id] && { textFiles: MODEL_TEXTS[model.id] });
     if (!terms) throw new Error(`${model.id}: no terms for the model license ${model.license}`);
     return {
       id: model.id, license: model.license, attribution: model.attribution,
       source: model.files[0].url.replace("/resolve/", "/tree/").replace(/\/[^/]*$/, ""),
-      ...(terms.licenseUrl ? { licenseUrl: terms.licenseUrl } : { texts: [store.add(ownText(terms.textFile))] }),
+      ...(terms.licenseUrl ? { licenseUrl: terms.licenseUrl } : { texts: terms.textFiles.map((file) => store.add(ownText(file))) }),
     };
   });
 }

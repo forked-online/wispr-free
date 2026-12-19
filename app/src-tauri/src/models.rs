@@ -6,7 +6,7 @@ use std::sync::{Arc, Mutex, MutexGuard};
 use std::time::{Duration, Instant};
 use tauri::{AppHandle, Emitter, State};
 use wispr_core::download;
-use wispr_core::manifest::{ModelEntry, ModelId, ModelManifest, Tier};
+use wispr_core::manifest::{ModelEntry, ModelId, ModelManifest, Status, Tier};
 use wispr_core::store::ModelStore;
 use wispr_core::{CoreError, Result as CoreResult};
 
@@ -19,6 +19,7 @@ const PROGRESS_INTERVAL: Duration = Duration::from_millis(100);
 pub struct ModelView {
     id: String,
     tier: Tier,
+    status: Status,
     languages: Vec<String>,
     license: String,
     attribution: String,
@@ -186,6 +187,7 @@ fn list_models_at(
             Ok(ModelView {
                 id: entry.id().to_string(),
                 tier: entry.tier(),
+                status: entry.status(),
                 languages: entry.languages().to_vec(),
                 license: entry.license().to_owned(),
                 attribution: entry.attribution().to_owned(),

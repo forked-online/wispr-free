@@ -79,9 +79,10 @@ fn build_config(
     config.model_config.tokens = Some(model_path(
         dir,
         match engine {
-            Engine::NemoTransducer { tokens, .. } | Engine::MoonshineV2 { tokens, .. } => {
-                tokens.as_str()
-            }
+            Engine::NemoTransducer { tokens, .. }
+            | Engine::MoonshineV2 { tokens, .. }
+            | Engine::NemoCtc { tokens, .. }
+            | Engine::OmnilingualCtc { tokens, .. } => tokens.as_str(),
         },
     )?);
     config.model_config.num_threads = i32::from(threads.get());
@@ -109,6 +110,12 @@ fn build_config(
                 merged_decoder: Some(model_path(dir, merged_decoder.as_str())?),
                 ..OfflineMoonshineModelConfig::default()
             };
+        }
+        Engine::NemoCtc { model, .. } => {
+            config.model_config.nemo_ctc.model = Some(model_path(dir, model.as_str())?);
+        }
+        Engine::OmnilingualCtc { model, .. } => {
+            config.model_config.omnilingual.model = Some(model_path(dir, model.as_str())?);
         }
     }
     Ok(config)
@@ -187,6 +194,55 @@ mod tests {
             Some("/models/moonshine/tokens.txt")
         );
         assert_eq!(config.model_config.num_threads, 2);
+        assert_eq!(config.model_config.provider.as_deref(), Some("cpu"));
+        assert!(!config.model_config.debug);
+    }
+
+    #[test]
+    fn nemo_ctc_config_maps_model_tokens_and_shared_options() {
+        let engine = Engine::NemoCtc {
+            model: file_name("model.int8.onnx"),
+            tokens: file_name("tokens.txt"),
+        };
+        let config =
+            build_config(Path::new("/models/hi"), &engine, NonZeroU8::new(4).unwrap()).unwrap();
+        assert_eq!(
+            config.model_config.nemo_ctc.model.as_deref(),
+            Some("/models/hi/model.int8.onnx")
+        );
+        assert_eq!(
+            config.model_config.tokens.as_deref(),
+            Some("/models/hi/tokens.txt")
+        );
+        assert_eq!(config.model_config.omnilingual.model, None);
+        assert_eq!(config.model_config.transducer.encoder, None);
+        assert_eq!(config.model_config.num_threads, 4);
+        assert_eq!(config.model_config.provider.as_deref(), Some("cpu"));
+        assert!(!config.model_config.debug);
+    }
+
+    #[test]
+    fn omnilingual_config_maps_model_tokens_and_shared_options() {
+        let engine = Engine::OmnilingualCtc {
+            model: file_name("model.int8.onnx"),
+            tokens: file_name("tokens.txt"),
+        };
+        let config = build_config(
+            Path::new("/models/omni"),
+            &engine,
+            NonZeroU8::new(1).unwrap(),
+        )
+        .unwrap();
+        assert_eq!(
+            config.model_config.omnilingual.model.as_deref(),
+            Some("/models/omni/model.int8.onnx")
+        );
+        assert_eq!(
+            config.model_config.tokens.as_deref(),
+            Some("/models/omni/tokens.txt")
+        );
+        assert_eq!(config.model_config.nemo_ctc.model, None);
+        assert_eq!(config.model_config.num_threads, 1);
         assert_eq!(config.model_config.provider.as_deref(), Some("cpu"));
         assert!(!config.model_config.debug);
     }

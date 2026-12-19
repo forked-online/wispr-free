@@ -1,7 +1,7 @@
 import { useRef, useState } from "react";
 import { useAction, type Download } from "./actions";
 import { activateModel, deleteModel, type ModelView } from "./api";
-import { formatBytes, languageNames, modelInfo } from "./copy";
+import { formatBytes, languageName, languageNames, modelInfo } from "./copy";
 import type { Setup } from "./setup";
 import { BackButton, DownloadProgress, DownloadResult, Notice, Title } from "./ui";
 
@@ -13,6 +13,9 @@ interface Props {
 
 export function Models({ setup, download, refresh, onBack }: Props & { onBack: () => void }) {
   const { freeBytes } = setup.status;
+  const [language, setLanguage] = useState<string | null>(null);
+  const codes = [...new Set(setup.models.flatMap((model) => model.languages))];
+  const shown = language === null ? setup.models : setup.models.filter((model) => model.languages.includes(language));
   return (
     <main className="page">
       <header className="top"><BackButton onClick={onBack} /></header>
@@ -22,8 +25,16 @@ export function Models({ setup, download, refresh, onBack }: Props & { onBack: (
         <b>{formatBytes(setup.storageBytes)} used</b>
         {freeBytes !== null && <span>{formatBytes(freeBytes)} free on your phone</span>}
       </p>
+      {codes.length > 1 && (
+        <div className="chips" role="group" aria-label="Language">
+          {[null, ...codes].map((code) => (
+            <button key={code ?? ""} type="button" className="chip" aria-pressed={language === code}
+              onClick={() => setLanguage(code)}>{code === null ? "All languages" : languageName(code)}</button>
+          ))}
+        </div>
+      )}
       <div className="cards">
-        {setup.models.map((model) => (
+        {shown.map((model) => (
           <ModelCard key={model.id} model={model} setup={setup} download={download} refresh={refresh} />
         ))}
       </div>
@@ -57,6 +68,7 @@ function ModelCard({ model, setup, download, refresh }: Props & { model: ModelVi
         {model.state === "active" && <span className="badge on">In use</span>}
         {model.state === "ready" && <span className="badge">On your phone</span>}
         {model.recommended && <span className="badge best">Best for your phone</span>}
+        {model.status === "testing" && <span className="badge testing">Testing</span>}
       </p>
       <h2 id={titleId} ref={heading} tabIndex={-1}>{name}</h2>
       <p className="exact">{exactName}</p>

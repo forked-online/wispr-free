@@ -1,4 +1,4 @@
-use wispr_core::manifest::{Engine, ModelManifest, Tier};
+use wispr_core::manifest::{Engine, ModelManifest, Status, Tier};
 
 fn file(name: &str, url: &str, size_bytes: u64) -> serde_json::Value {
     serde_json::json!({
@@ -202,7 +202,14 @@ fn accepts_and_round_trips_realistic_manifest() {
 #[test]
 fn bundled_manifest_contains_each_english_tier_once() {
     let manifest = ModelManifest::bundled().expect("bundled manifest is valid");
-    assert_eq!(manifest.models().len(), 3);
+    assert_eq!(
+        manifest
+            .models()
+            .iter()
+            .filter(|model| model.status() == Status::Stable)
+            .count(),
+        3
+    );
     assert_eq!(
         manifest.recommendation_evidence(),
         Some("research/bench-laptop-i5-1135g7.md (2026-12-16)")
@@ -211,6 +218,7 @@ fn bundled_manifest_contains_each_english_tier_once() {
     let tiers = manifest
         .models()
         .iter()
+        .filter(|model| model.status() == Status::Stable)
         .map(|model| model.tier())
         .collect::<std::collections::HashSet<_>>();
     assert_eq!(tiers, [Tier::High, Tier::Standard, Tier::Lite].into());
@@ -273,4 +281,128 @@ fn threshold_null_is_never_chosen_and_thresholds_must_be_present_and_distinct() 
         .expect("object")
         .remove("recommend_min_ram_bytes");
     assert!(ModelManifest::parse(&manifest_with(missing_field)).is_err());
+}
+
+fn ctc_entry(id: &str, engine_type: &str) -> serde_json::Value {
+    entry(
+        id,
+        serde_json::json!({"type": engine_type, "model": "model.int8.onnx", "tokens": "tokens.txt"}),
+        ["model.int8.onnx", "tokens.txt"]
+            .into_iter()
+            .map(|name| file(name, &format!("https://huggingface.co/example/model/resolve/0123456789abcdef0123456789abcdef01234567/{name}"), 1024))
+            .collect(),
+    )
+}
+
+#[test]
+fn parses_nemo_ctc_and_omnilingual_ctc_engines() {
+    for (engine_type, id) in [("nemo-ctc", "hindi"), ("omnilingual-ctc", "omni")] {
+        let parsed = ModelManifest::parse(&manifest_with(ctc_entry(id, engine_type)))
+            .unwrap_or_else(|error| panic!("{engine_type}: {error}"));
+        let engine = parsed.models()[0].engine();
+        let (model, tokens) = match engine {
+            Engine::NemoCtc { model, tokens } if engine_type == "nemo-ctc" => (model, tokens),
+            Engine::OmnilingualCtc { model, tokens } if engine_type == "omnilingual-ctc" => {
+                (model, tokens)
+            }
+            other => panic!("{engine_type} parsed as {other:?}"),
+        };
+        assert_eq!(model.as_str(), "model.int8.onnx");
+        assert_eq!(tokens.as_str(), "tokens.txt");
+        let reparsed =
+            ModelManifest::parse(&parsed.to_json().expect("serialize")).expect("round trip");
+        assert_eq!(reparsed, parsed);
+
+        let mut missing_file = ctc_entry(id, engine_type);
+        missing_file["engine"]["model"] = serde_json::json!("other.onnx");
+        let error =
+            ModelManifest::parse(&manifest_with(missing_file)).expect_err("role without file");
+        assert!(error.to_string().contains("engine"), "{error}");
+
+        let mut unsafe_name = ctc_entry(id, engine_type);
+        unsafe_name["engine"]["tokens"] = serde_json::json!("../tokens.txt");
+        assert!(ModelManifest::parse(&manifest_with(unsafe_name)).is_err());
+    }
+}
+
+#[test]
+fn status_defaults_to_stable_and_accepts_testing_only() {
+    let parsed = ModelManifest::parse(&manifest_with(valid_entry())).expect("no status");
+    assert_eq!(parsed.models()[0].status(), Status::Stable);
+
+    let mut testing = valid_entry();
+    testing["id"] = serde_json::json!("testing");
+    testing["status"] = serde_json::json!("testing");
+    let parsed = ModelManifest::parse(
+        &serde_json::json!({"version":1,"models":[valid_entry(),testing]}).to_string(),
+    )
+    .expect("testing status");
+    assert_eq!(parsed.models()[1].status(), Status::Testing);
+    let reparsed = ModelManifest::parse(&parsed.to_json().expect("serialize")).expect("round trip");
+    assert_eq!(reparsed, parsed);
+
+    for bad in ["beta", "Testing", ""] {
+        let mut value = valid_entry();
+        value["status"] = serde_json::json!(bad);
+        let error = ModelManifest::parse(&manifest_with(value)).expect_err("bad status");
+        assert!(error.to_string().contains("status"), "{bad}: {error}");
+    }
+    let mut value = valid_entry();
+    value["status"] = serde_json::json!(1);
+    assert!(ModelManifest::parse(&manifest_with(value)).is_err());
+}
+
+#[test]
+fn recommend_never_picks_a_testing_model() {
+    let mut lite = valid_entry();
+    lite["id"] = serde_json::json!("lite");
+    lite["recommend_min_ram_bytes"] = serde_json::json!(0u64);
+    let mut testing = valid_entry();
+    testing["id"] = serde_json::json!("testing");
+    testing["status"] = serde_json::json!("testing");
+    testing["recommend_min_ram_bytes"] = serde_json::json!(1_000u64);
+    let manifest = ModelManifest::parse(
+        &serde_json::json!({"version":1,"models":[lite.clone(),testing.clone()]}).to_string(),
+    )
+    .expect("valid manifest");
+    assert_eq!(
+        manifest
+            .recommend(u64::MAX)
+            .map(|model| model.id().as_str()),
+        Some("lite")
+    );
+
+    let only_testing = serde_json::json!({"version":1,"models":[testing]}).to_string();
+    assert!(
+        ModelManifest::parse(&only_testing).is_err(),
+        "a stable model must have a threshold"
+    );
+}
+
+#[test]
+fn bundled_testing_models_are_the_indian_language_ones() {
+    let manifest = ModelManifest::bundled().expect("bundled manifest is valid");
+    let testing: Vec<(&str, &[String])> = manifest
+        .models()
+        .iter()
+        .filter(|model| model.status() == Status::Testing)
+        .map(|model| (model.id().as_str(), model.languages()))
+        .collect();
+    assert_eq!(
+        testing.iter().map(|(id, _)| *id).collect::<Vec<_>>(),
+        [
+            "indicconformer-hi-ctc-int8",
+            "indicconformer-ta-ctc-int8",
+            "omnilingual-asr-300m-ctc-int8"
+        ]
+    );
+    assert_eq!(testing[0].1, ["hi"]);
+    assert_eq!(testing[1].1, ["ta"]);
+    for model in manifest
+        .models()
+        .iter()
+        .filter(|m| m.status() == Status::Testing)
+    {
+        assert_eq!(model.recommend_min_ram_bytes(), None, "{}", model.id());
+    }
 }
