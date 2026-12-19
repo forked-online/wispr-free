@@ -137,3 +137,40 @@ fun slotAt(x: Float, y: Float, slots: List<MenuSlot>, hitRadius: Float): Int? =
         .filter { it.second < hitRadius }
         .minByOrNull { it.second }
         ?.first
+
+/** One profile pill in the hold menu: centre and width, in screen pixels (38 dp high). */
+data class Pill(val x: Float, val y: Float, val width: Float)
+
+/**
+ * A column of pills 46 dp apart, 170 dp from the icon toward the screen's middle and centred on
+ * the Profile option's height ([profileY]), moved to stay 48 dp inside the top and bottom. A pill
+ * keeps 6 dp from the sides; one wider than the screen is centred.
+ */
+fun pillColumn(
+    bubbleCenterX: Float,
+    profileY: Float,
+    screenWidth: Int,
+    screenHeight: Int,
+    density: Float,
+    pillWidths: List<Float>,
+): List<Pill> {
+    val gap = 46 * density
+    val span = gap * (pillWidths.size - 1).coerceAtLeast(0)
+    val edge = 48 * density + 19 * density
+    val lowestTop = edge
+    val highestTop = maxOf(screenHeight - edge - span, lowestTop)
+    val top = (profileY - span / 2).coerceIn(lowestTop, highestTop)
+    val towardMiddle = if (bubbleCenterX < screenWidth / 2f) 1f else -1f
+    val x = bubbleCenterX + towardMiddle * 170 * density
+    val margin = 6 * density
+    return pillWidths.mapIndexed { index, width ->
+        val lowest = width / 2 + margin
+        val highest = screenWidth - width / 2 - margin
+        Pill(if (lowest > highest) screenWidth / 2f else x.coerceIn(lowest, highest), top + index * gap, width)
+    }
+}
+
+/** The pill under (x, y), with 6 dp of slack at the sides and 4 dp above and below. */
+fun pillAt(x: Float, y: Float, pills: List<Pill>, density: Float): Int? =
+    pills.indexOfLast { abs(x - it.x) <= it.width / 2 + 6 * density && abs(y - it.y) <= 23 * density }
+        .takeIf { it >= 0 }

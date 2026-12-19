@@ -4,7 +4,11 @@ import android.animation.ValueAnimator
 import android.accessibilityservice.AccessibilityService
 import android.annotation.SuppressLint
 import android.content.Context
+import android.graphics.Color
 import android.graphics.PixelFormat
+import android.graphics.drawable.Drawable
+import android.graphics.drawable.GradientDrawable
+import android.graphics.drawable.InsetDrawable
 import android.os.SystemClock
 import android.os.Handler
 import android.os.Looper
@@ -26,6 +30,7 @@ import android.widget.TextView
 import kotlin.math.abs
 import online.forked.wisprfree.dictation.R
 import online.forked.wisprfree.dictation.insertion.message
+import online.forked.wisprfree.dictation.session.AiProfiles
 import online.forked.wisprfree.dictation.session.GestureAction
 import online.forked.wisprfree.dictation.session.RewriteMode
 import online.forked.wisprfree.dictation.session.classifyGesture
@@ -42,6 +47,11 @@ class OverlayWindow(service: AccessibilityService, private val actions: Actions)
         fun hold()
         fun chooseMode(mode: RewriteMode)
         fun closeMenu()
+
+        /** The profiles with their colours, or null while AI writing is off. */
+        fun profiles(): AiProfiles?
+        fun chooseProfile(id: String)
+        fun moreProfiles()
         fun confirm()
         fun cancel()
         fun copyAgain(text: String)
@@ -106,10 +116,14 @@ class OverlayWindow(service: AccessibilityService, private val actions: Actions)
         timer.stop()
         transcript.text = ""
         val aiResult = overlay as? Overlay.AiCard
+        // ponytail: read when the bubble is drawn, so a profile or colour changed in the app shows on
+        // the next render; upgrade path: the app notifies the service when profiles.json changes.
+        val profiles = if (overlay is Overlay.Bubble || overlay == Overlay.Menu) actions.profiles() else null
         val visible: View = when (overlay) {
             Overlay.Hidden -> return remove()
             is Overlay.Bubble -> bubble.apply {
                 setBackgroundResource(if (overlay.inserted) R.drawable.bubble_inserted else R.drawable.bubble)
+                foreground = profiles?.current?.let { profileRing(Color.parseColor(it.color), density) }
                 contentDescription =
                     context.getString(if (overlay.inserted) R.string.overlay_inserted else R.string.overlay_start)
             }
@@ -127,6 +141,7 @@ class OverlayWindow(service: AccessibilityService, private val actions: Actions)
             // The bubble stays as it is; the menu opens in its own window around it.
             Overlay.Menu -> bubble.apply {
                 setBackgroundResource(R.drawable.bubble)
+                foreground = profiles?.current?.let { profileRing(Color.parseColor(it.color), density) }
                 contentDescription = context.getString(R.string.overlay_start)
             }
             is Overlay.Card -> card.also {
@@ -154,7 +169,9 @@ class OverlayWindow(service: AccessibilityService, private val actions: Actions)
         if (overlay == Overlay.Menu) {
             val location = IntArray(2)
             bubble.getLocationOnScreen(location)
-            menu.show(location[0] + bubble.width / 2f, location[1] + bubble.height / 2f)
+            // AI writing was turned off since the hold: nothing to offer, so leave the menu state.
+            if (profiles == null) actions.closeMenu()
+            else menu.show(location[0] + bubble.width / 2f, location[1] + bubble.height / 2f, profiles)
         } else {
             menu.dismiss()
         }
@@ -336,3 +353,15 @@ class OverlayWindow(service: AccessibilityService, private val actions: Actions)
         const val SIDE = "side"
     }
 }
+
+/**
+ * The 3 dp ring in the active profile's colour, just outside bubble.xml's 48 dp circle (which is
+ * inset 4 dp in a 56 dp view). Shown only while AI writing is on.
+ */
+internal fun profileRing(color: Int, density: Float): Drawable = InsetDrawable(
+    GradientDrawable().apply {
+        shape = GradientDrawable.OVAL
+        setStroke((3 * density).toInt(), color)
+    },
+    density.toInt().coerceAtLeast(1),
+)

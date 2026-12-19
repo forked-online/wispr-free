@@ -1,6 +1,7 @@
 package online.forked.wisprfree.dictation.session
 
 import android.content.Context
+import android.util.Log
 import java.io.File
 import online.forked.wisprfree.core.BindException
 import online.forked.wisprfree.core.RewriteMode as CoreRewriteMode
@@ -11,8 +12,20 @@ import online.forked.wisprfree.dictation.secrets.KeyVault
 
 data class RewriteProfile(val id: String, val name: String)
 
+/** A profile as the hold menu shows it; [color] is `#rrggbb` from the shared palette. */
+data class AiProfileChoice(val id: String, val name: String, val color: String)
+
+data class AiProfiles(val active: String, val profiles: List<AiProfileChoice>) {
+    val current: AiProfileChoice? get() = profiles.firstOrNull { it.id == active }
+}
+
 /** The controller calls rewrite only from its dedicated worker thread. */
 interface AiRewriter : RewriteCall {
+    /** The profiles with their colours, or null while AI writing is off. */
+    fun profiles(): AiProfiles?
+
+    /** Makes [id] the active profile; null when it no longer exists. */
+    fun setActive(id: String): AiProfileChoice?
     fun activeProfileName(): String
     fun cycleProfile(): String
     override fun rewrite(input: RewriteInput): String
@@ -21,6 +34,22 @@ interface AiRewriter : RewriteCall {
 class AndroidAiRewriter(context: Context) : AiRewriter {
     private val root = File(context.dataDir, "speech").path
     private val vault = KeyVault(context)
+
+    override fun profiles(): AiProfiles? {
+        val settings = loadAiProfiles(root)
+        if (!settings.enabled) return null
+        return AiProfiles(settings.active, settings.profiles.map { AiProfileChoice(it.id, it.name, it.color) })
+    }
+
+    override fun setActive(id: String): AiProfileChoice? {
+        val settings = try {
+            setActiveProfile(root, id)
+        } catch (error: BindException) {
+            Log.w("WisprFree", "AI profile select error=${error.javaClass.simpleName}")
+            return null
+        }
+        return settings.profiles.firstOrNull { it.id == id }?.let { AiProfileChoice(it.id, it.name, it.color) }
+    }
 
     override fun activeProfileName(): String {
         val settings = loadAiProfiles(root)

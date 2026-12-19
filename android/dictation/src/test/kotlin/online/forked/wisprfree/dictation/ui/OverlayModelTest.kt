@@ -135,4 +135,46 @@ class OverlayModelTest {
         val corner = menuLayout(990f, 150 * density, width, height, density, four)
         assertEquals(104 * density, kotlin.math.hypot(corner[0].x - 990f, corner[0].y - 150 * density), 0.5f)
     }
+
+    private fun assertPillsOnScreen(pills: List<Pill>, widths: List<Float>) {
+        assertEquals(widths.size, pills.size)
+        pills.forEachIndexed { i, pill ->
+            assertEquals(widths[i], pill.width, 0f)
+            assertTrue("pill $i left", pill.x - pill.width / 2 >= 0f)
+            assertTrue("pill $i right", pill.x + pill.width / 2 <= width)
+            assertTrue("pill $i top", pill.y - 19 * density >= 0f)
+            assertTrue("pill $i bottom", pill.y + 19 * density <= height)
+        }
+        pills.zipWithNext().forEach { (a, b) -> assertEquals(46 * density, b.y - a.y, 0.5f) }
+    }
+
+    @Test fun pillColumnSitsTowardTheMiddleLevelWithTheProfileOption() {
+        val two = listOf(260f, 300f)
+        val pills = pillColumn(990f, 1100f, width, height, density, two)
+        assertPillsOnScreen(pills, two)
+        pills.forEach { assertEquals(990f - 170 * density, it.x, 0.5f) }
+        assertEquals(1100f, (pills[0].y + pills[1].y) / 2, 0.5f)
+        val left = pillColumn(90f, 1100f, width, height, density, two)
+        left.forEach { assertEquals(90f + 170 * density, it.x, 0.5f) }
+    }
+
+    @Test fun pillColumnStaysOnScreenNearTheTopAndBottomForTwoAndSixPills() {
+        val six = listOf(260f, 300f, 200f, 420f, 380f, 240f)
+        for (widths in listOf(listOf(260f, 300f), six)) {
+            assertPillsOnScreen(pillColumn(990f, 20f, width, height, density, widths), widths)
+            assertPillsOnScreen(pillColumn(90f, height - 20f, width, height, density, widths), widths)
+            assertPillsOnScreen(pillColumn(990f, 1100f, width, height, density, widths), widths)
+        }
+        val wide = listOf(width + 100f)
+        val clamped = pillColumn(990f, 1100f, width, height, density, wide).single()
+        assertEquals(width / 2f, clamped.x, 0.5f)
+    }
+
+    @Test fun pillAtHitsAPillAndItsMargin() {
+        val pills = listOf(Pill(500f, 1000f, 300f), Pill(500f, 1000f + 46 * density, 300f))
+        assertEquals(0, pillAt(500f + 150f + 5 * density, 1000f, pills, density))
+        assertEquals(1, pillAt(400f, 1000f + 46 * density + 20 * density, pills, density))
+        assertEquals(null, pillAt(500f + 150f + 8 * density, 1000f, pills, density))
+        assertEquals(null, pillAt(500f, 1000f - 24 * density, pills, density))
+    }
 }

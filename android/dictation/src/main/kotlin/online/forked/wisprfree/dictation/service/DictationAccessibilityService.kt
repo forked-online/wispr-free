@@ -24,6 +24,7 @@ import online.forked.wisprfree.dictation.insertion.copyTranscript
 import online.forked.wisprfree.dictation.session.DictationController
 import online.forked.wisprfree.dictation.session.Event
 import online.forked.wisprfree.dictation.session.NoticeKind
+import online.forked.wisprfree.dictation.session.AiProfileChoice
 import online.forked.wisprfree.dictation.session.AndroidAiRewriter
 import online.forked.wisprfree.dictation.session.RewriteMode
 import online.forked.wisprfree.dictation.session.Phase
@@ -41,6 +42,7 @@ class DictationAccessibilityService : AccessibilityService() {
     private var nextFieldId = 0L
     private var controller: DictationController? = null
     private var overlay: OverlayWindow? = null
+    private val ai by lazy { AndroidAiRewriter(this) }
 
     private val screenOff = object : BroadcastReceiver() {
         override fun onReceive(context: Context, intent: Intent) {
@@ -57,7 +59,7 @@ class DictationAccessibilityService : AccessibilityService() {
             callbacks = { handler.post(it) },
             log = ::log,
         )
-        controller = DictationController(AndroidPlatform(), engine, AndroidAiRewriter(this))
+        controller = DictationController(AndroidPlatform(), engine, ai)
         overlay = OverlayWindow(this, OverlayActions())
         registerReceiver(screenOff, IntentFilter(Intent.ACTION_SCREEN_OFF), RECEIVER_NOT_EXPORTED)
         log("service connected")
@@ -166,6 +168,10 @@ class DictationAccessibilityService : AccessibilityService() {
             Toast.makeText(service, text, Toast.LENGTH_LONG).show()
         }
 
+        override fun profileChosen(choice: AiProfileChoice) {
+            Toast.makeText(service, getString(R.string.notice_profile, choice.name), Toast.LENGTH_SHORT).show()
+        }
+
         override fun render(state: SessionState) {
             log("phase=${state.phase.javaClass.simpleName}")
             overlay?.render(overlayFor(state))
@@ -177,6 +183,9 @@ class DictationAccessibilityService : AccessibilityService() {
         override fun hold() { controller?.onHold() }
         override fun chooseMode(mode: RewriteMode) { controller?.chooseMode(mode) }
         override fun closeMenu() { controller?.closeMenu() }
+        override fun profiles() = ai.profiles()
+        override fun chooseProfile(id: String) { controller?.chooseProfile(id) }
+        override fun moreProfiles() { controller?.moreProfiles() }
         override fun confirm() { controller?.dispatch(Event.Confirm) }
         override fun cancel() { controller?.dispatch(Event.Cancel) }
         override fun close() { controller?.dispatch(Event.DismissFallback) }
