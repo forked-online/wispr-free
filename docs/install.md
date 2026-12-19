@@ -2,7 +2,7 @@
 
 > **There is no release yet.** You can't download the app today. So far only the maintainer has tried it on a phone. This guide is ready for the first release.
 
-**You need:** a phone with Android 13 or newer and a 64-bit ARM processor. Most phones from the last few years have one. Wispr Free understands English only for now.
+You need a phone with Android 13 or newer and a 64-bit ARM processor. The catalog includes English models and experimental Hindi, Tamil, and multilingual models marked **Testing**.
 
 ## 1. Download
 
@@ -53,7 +53,7 @@ Open Wispr Free. It takes you through these steps:
 | Balanced | Parakeet TDT 110M | 136 MB |
 | Light | Moonshine Tiny v2 | 44 MB |
 
-The app marks one as "Best for your phone". You can switch later.
+The app marks one as "Best for your phone". To switch between downloaded models while using another app, hold the floating button and choose **Model**. Your selection takes effect on the next dictation.
 
 ### The switch is greyed out?
 

@@ -1,6 +1,8 @@
 Free dictation for Android. Your voice becomes text on your phone.
 
-**Needs:** Android 13 or newer, on a 64-bit ARM phone. English only.
+**Requirements**
+
+Android 13 or newer on a 64-bit ARM phone. The catalog also offers experimental Hindi, Tamil, and multilingual models marked **Testing**.
 
 **[How to install it](https://github.com/forked-online/wispr-free/blob/main/docs/install.md)**
 
