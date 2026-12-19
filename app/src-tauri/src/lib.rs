@@ -26,6 +26,7 @@ pub fn run() {
             models::activate_model,
             models::delete_model,
             models::storage_used,
+            models::refresh_catalog,
             system::system_status,
             system::request_microphone,
             system::open_settings,

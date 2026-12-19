@@ -2,7 +2,7 @@
 
 **Speak instead of typing. Keep your Android keyboard.**
 
-Wispr Free is a free dictation app for Android. Tap a text box, tap the floating button, speak, then tap ✓. Your words go into the box. A speech model on your phone does the work, so your voice is never uploaded. After one model download, it is designed to work offline. Optional Generate and Polish actions (off by default, with your own key) send text to the provider you choose, while speech to text stays on your phone.
+Wispr Free is a free dictation app for Android. Tap a text box, tap the floating button, speak, then tap ✓. Your words go into the box. A speech model on your phone does the work, so your voice is never uploaded. After one model download, it is designed to work offline. Opening the model catalog in the app contacts GitHub to check for a newer list of models; nothing else is sent, but GitHub sees your IP address. Optional Generate and Polish actions (off by default, with your own key) send text to the provider you choose, while speech to text stays on your phone.
 
 ## Status
 

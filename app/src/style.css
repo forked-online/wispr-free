@@ -808,7 +808,8 @@ details[open] > summary::after {
   font-weight: 700;
 }
 
-.chip[aria-pressed="true"] {
+.chip[aria-pressed="true"],
+.chip[aria-selected="true"] {
   border-color: var(--violet);
   background: var(--violet);
   color: #fff;

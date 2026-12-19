@@ -59,8 +59,8 @@ fn activation_requires_installed_manifest_model_and_delete_allows_active() {
         .activate(&manifest, &model_id("first"))
         .expect("activate");
     assert_eq!(
-        store.active(&manifest).map(|entry| entry.id()),
-        Some(&model_id("first"))
+        store.active(&manifest).map(|entry| entry.id().clone()),
+        Some(model_id("first"))
     );
     store
         .delete(&manifest, &model_id("first"))
@@ -99,8 +99,8 @@ fn delete_active_model_leaves_the_other_installed_without_switching() {
         .activate(&manifest, &model_id("second"))
         .expect("activate remaining model");
     assert_eq!(
-        store.active(&manifest).map(|entry| entry.id()),
-        Some(&model_id("second"))
+        store.active(&manifest).map(|entry| entry.id().clone()),
+        Some(model_id("second"))
     );
 }
 
@@ -211,8 +211,8 @@ fn delete_removes_only_the_requested_model() {
         .expect("delete inactive model");
     assert_eq!(store.installed(&manifest), vec![model_id("first")]);
     assert_eq!(
-        store.active(&manifest).map(|entry| entry.id()),
-        Some(&model_id("first"))
+        store.active(&manifest).map(|entry| entry.id().clone()),
+        Some(model_id("first"))
     );
     assert_eq!(store.bytes_used().expect("storage"), 4);
 }
@@ -253,6 +253,7 @@ fn active_file_atomically_switches_between_models_for_concurrent_readers() -> Re
             assert!(matches!(
                 reader_store
                     .active(&reader_manifest)
+                    .as_ref()
                     .map(|entry| entry.id().as_str()),
                 Some("first" | "second")
             ));
@@ -270,4 +271,64 @@ fn active_file_atomically_switches_between_models_for_concurrent_readers() -> Re
     writer_done.store(true, Ordering::Release);
     reader.join().expect("reader");
     Ok(())
+}
+
+#[test]
+fn a_model_removed_from_the_list_stays_installed_and_usable() {
+    let root = tempfile::tempdir().expect("root");
+    let old_list = manifest(&["kept", "removed"]);
+    let removed = old_list.models()[1].clone();
+    install_model(root.path(), "removed");
+    fs::write(
+        root.path()
+            .join("models/removed")
+            .join(wispr_core::store::ENTRY_FILE),
+        removed.to_json().expect("entry json"),
+    )
+    .expect("saved entry");
+    let new_list = manifest(&["kept"]);
+    let store = wispr_core::store::ModelStore::new(root.path());
+    assert_eq!(store.installed(&new_list), vec![model_id("removed")]);
+    assert_eq!(
+        store.entry(&new_list, &model_id("removed")),
+        Some(removed.clone())
+    );
+    store
+        .activate(&new_list, &model_id("removed"))
+        .expect("activate removed model");
+    assert_eq!(store.active(&new_list), Some(removed));
+    store
+        .delete(&new_list, &model_id("removed"))
+        .expect("delete removed model");
+    assert!(store.installed(&new_list).is_empty());
+    assert!(store.active(&new_list).is_none());
+}
+
+#[test]
+fn a_saved_entry_for_another_id_or_a_corrupt_one_is_not_trusted() {
+    let root = tempfile::tempdir().expect("root");
+    let list = manifest(&["first"]);
+    install_model(root.path(), "first");
+    install_model(root.path(), "other");
+    let saved = |id: &str, bytes: &[u8]| {
+        fs::write(
+            root.path()
+                .join("models")
+                .join(id)
+                .join(wispr_core::store::ENTRY_FILE),
+            bytes,
+        )
+        .expect("saved entry")
+    };
+    saved(
+        "other",
+        list.models()[0].to_json().expect("json").as_bytes(),
+    );
+    saved("first", b"{");
+    let store = wispr_core::store::ModelStore::new(root.path());
+    assert_eq!(
+        store.installed(&list),
+        vec![model_id("first")],
+        "falls back to the list for a corrupt saved entry"
+    );
 }

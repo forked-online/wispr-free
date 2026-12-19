@@ -16,6 +16,8 @@ export interface ModelView {
   sizeBytes: number;
   state: ModelState;
   recommended: boolean;
+  /** False for a downloaded model that the current list no longer offers. */
+  inCatalog: boolean;
 }
 
 export interface ApiError {
@@ -115,6 +117,8 @@ export const downloadModel = (id: string): Promise<void> => call("download_model
 export const cancelDownload = (): Promise<void> => call("cancel_download");
 export const activateModel = (id: string): Promise<void> => call("activate_model", { id });
 export const deleteModel = (id: string): Promise<void> => call("delete_model", { id });
+/** Asks GitHub for a newer model list. Only when the user opens the catalog or taps Refresh. */
+export const refreshCatalog = (): Promise<void> => call("refresh_catalog");
 export const storageUsed = (): Promise<number> => call("storage_used");
 
 export const systemStatus = (): Promise<SystemStatus> => call("system_status");
