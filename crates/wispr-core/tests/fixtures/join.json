@@ -41,5 +41,12 @@
   {"name":"curly apostrophe I retained","before":"and ","transcript":"I’m ready","after":"","insert":"I’m ready"},
   {"name":"I before comma retained","before":"and ","transcript":"I, for one, agree","after":"","insert":"I, for one, agree"},
   {"name":"word starting with I is lowercased","before":"and ","transcript":"It works","after":"","insert":"it works"},
-  {"name":"known limitation proper noun lowercased","before":"and ","transcript":"Maya said hello","after":"","insert":"maya said hello","known_limitation":true,"note":"The first proper noun is lowercased mid-sentence by the MVP capitalization heuristic."}
+  {"name":"known limitation proper noun lowercased","before":"and ","transcript":"Maya said hello","after":"","insert":"maya said hello","known_limitation":true,"note":"The first proper noun is lowercased mid-sentence by the MVP capitalization heuristic."},
+  {"name":"Devanagari no space before danda","before":"मैं ","transcript":"घर जा रहा हूँ","after":"। फिर","insert":"घर जा रहा हूँ"},
+  {"name":"Devanagari no space before double danda","before":"मैं ","transcript":"घर जा रहा हूँ","after":"॥","insert":"घर जा रहा हूँ"},
+  {"name":"Devanagari transcript starting with danda","before":"नमस्ते","transcript":"। आप कैसे हैं","after":"","insert":"। आप कैसे हैं"},
+  {"name":"Devanagari after danda starts a sentence unchanged","before":"नमस्ते। ","transcript":"आप कैसे हैं।","after":"","insert":"आप कैसे हैं।"},
+  {"name":"Devanagari mid-sentence keeps script unchanged","before":"मैं ","transcript":"घर जा रहा हूँ","after":" आज","insert":"घर जा रहा हूँ"},
+  {"name":"Tamil mid-sentence keeps script unchanged","before":"நான் ","transcript":"வீட்டுக்கு போகிறேன்","after":" இன்று","insert":"வீட்டுக்கு போகிறேன்"},
+  {"name":"Tamil after word adds a space","before":"வணக்கம்","transcript":"நண்பா","after":"","insert":" நண்பா"}
 ]

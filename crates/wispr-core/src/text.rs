@@ -106,7 +106,11 @@ fn lowercase_first(text: &str) -> String {
 }
 
 fn is_punctuation(c: char) -> bool {
-    matches!(c, '.' | ',' | '!' | '?' | ';' | ':' | '،' | '؛' | '؟')
+    // `।` and `॥` are the danda and double danda that end sentences in Hindi and other Indic scripts.
+    matches!(
+        c,
+        '.' | ',' | '!' | '?' | ';' | ':' | '،' | '؛' | '؟' | '।' | '॥'
+    )
 }
 
 fn is_opener(c: char) -> bool {
