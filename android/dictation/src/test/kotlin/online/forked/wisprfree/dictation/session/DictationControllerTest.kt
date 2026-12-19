@@ -46,6 +46,16 @@ class DictationControllerTest {
         controller.shutdown()
     }
 
+    @Test fun closeMenuAfterHoldRendersThePlainBubble() {
+        controller.dispatch(Event.FieldFocused(1))
+        controller.onHold()
+        assertEquals(Phase.Choosing, controller.state.phase)
+        controller.closeMenu()
+        assertEquals(Phase.Ready, controller.state.phase)
+        assertEquals(listOf("Ready", "Choosing", "Ready"), phases)
+        assertTrue(source.calls.isEmpty())
+    }
+
     @Test fun tapSpeakConfirmInserts() {
         startRecording()
         confirm()

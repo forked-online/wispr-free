@@ -6,4 +6,9 @@
     <color name="mint">#FF53E0A4</color>
     <color name="recording">#FFFF5F6D</color>
     <color name="white">#FFFFFFFF</color>
+    <color name="cream">#FFF4F0E8</color>
+    <color name="sun">#FFFFD23F</color>
+    <color name="violet">#FF6A48FF</color>
+    <!-- Ink at 25 %: the hold menu's dim over the rest of the screen. -->
+    <color name="menu_dim">#400F0E13</color>
 </resources>

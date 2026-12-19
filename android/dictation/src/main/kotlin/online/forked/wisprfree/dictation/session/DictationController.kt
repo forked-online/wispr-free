@@ -71,6 +71,10 @@ class DictationController(
         if (!stopped && (state.phase == Phase.Ready || state.phase is Phase.Inserted)) dispatch(Event.Hold)
     }
 
+    fun closeMenu() {
+        if (!stopped && state.phase == Phase.Choosing) dispatch(Event.CloseMenu)
+    }
+
     fun chooseMode(mode: RewriteMode) {
         if (mode == RewriteMode.Stt) {
             onTap()

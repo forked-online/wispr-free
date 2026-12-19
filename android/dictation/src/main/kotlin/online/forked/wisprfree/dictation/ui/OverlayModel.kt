@@ -1,6 +1,11 @@
 package online.forked.wisprfree.dictation.ui
 
+import kotlin.math.abs
+import kotlin.math.cos
+import kotlin.math.hypot
 import kotlin.math.roundToInt
+import kotlin.math.sign
+import kotlin.math.sin
 import online.forked.wisprfree.dictation.session.InsertProblem
 import online.forked.wisprfree.dictation.session.Phase
 import online.forked.wisprfree.dictation.session.SessionState
@@ -75,3 +80,56 @@ fun fractionFor(top: Int, screenHeight: Int, viewHeight: Int): Float {
     val free = screenHeight - viewHeight
     return if (free <= 0) 0f else (top.toFloat() / free).coerceIn(0f, 1f)
 }
+
+/** One hold-menu option: its centre and its label's centre, in screen pixels. */
+data class MenuSlot(val x: Float, val y: Float, val labelX: Float, val labelY: Float)
+
+/**
+ * Places Generate, Polish and Speech to text on a quarter arc around the icon, toward the screen's
+ * horizontal middle; it opens downward near the top and upward near the bottom. Each label sits
+ * further out along the same direction and is kept 6 dp inside the screen. Sizes follow
+ * `prototypes/hold-menu.html`, layout A.
+ */
+fun menuLayout(
+    bubbleCenterX: Float,
+    bubbleCenterY: Float,
+    screenWidth: Int,
+    screenHeight: Int,
+    density: Float,
+    labelWidths: List<Float>,
+): List<MenuSlot> {
+    val towardMiddle = if (bubbleCenterX < screenWidth / 2f) 1f else -1f
+    val vertical = when {
+        bubbleCenterY < 200 * density -> 1
+        bubbleCenterY > screenHeight - 200 * density -> -1
+        else -> 0
+    }
+    val radius = (if (vertical == 0) 86 else 96) * density
+    val spread = if (vertical == 0) 50.0 else 45.0
+    val labelRadius = radius + 32 * density
+    val margin = 6 * density
+    return labelWidths.mapIndexed { index, labelWidth ->
+        val angle = Math.toRadians(vertical * 45.0 + (index - 1) * spread)
+        val cos = cos(angle).toFloat()
+        val sin = sin(angle).toFloat()
+        val anchor = towardMiddle * cos
+        val labelX = bubbleCenterX + towardMiddle * cos * labelRadius + anchor * labelWidth / 2
+        val labelY = bubbleCenterY + sin * labelRadius + sin * 8 * density
+        val lowest = labelWidth / 2 + margin
+        val highest = maxOf(screenWidth - labelWidth / 2 - margin, lowest)
+        MenuSlot(
+            x = bubbleCenterX + towardMiddle * cos * radius,
+            y = bubbleCenterY + sin * radius,
+            labelX = labelX.coerceIn(lowest, highest),
+            labelY = labelY + sign(labelY - bubbleCenterY) * maxOf(0f, 1 - abs(anchor)) * 6 * density,
+        )
+    }
+}
+
+/** The index of the slot nearest to (x, y) within [hitRadius], or null. */
+fun slotAt(x: Float, y: Float, slots: List<MenuSlot>, hitRadius: Float): Int? =
+    slots.indices
+        .map { it to hypot(x - slots[it].x, y - slots[it].y) }
+        .filter { it.second < hitRadius }
+        .minByOrNull { it.second }
+        ?.first

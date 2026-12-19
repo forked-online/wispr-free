@@ -176,6 +176,7 @@ class DictationAccessibilityService : AccessibilityService() {
         override fun start() { controller?.onTap() }
         override fun hold() { controller?.onHold() }
         override fun chooseMode(mode: RewriteMode) { controller?.chooseMode(mode) }
+        override fun closeMenu() { controller?.closeMenu() }
         override fun confirm() { controller?.dispatch(Event.Confirm) }
         override fun cancel() { controller?.dispatch(Event.Cancel) }
         override fun close() { controller?.dispatch(Event.DismissFallback) }

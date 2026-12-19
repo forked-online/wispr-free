@@ -11,6 +11,7 @@ import android.os.Looper
 import android.text.method.ScrollingMovementMethod
 import android.util.Log
 import android.view.Gravity
+import android.view.HapticFeedbackConstants
 import android.view.LayoutInflater
 import android.view.MotionEvent
 import android.view.View
@@ -40,6 +41,7 @@ class OverlayWindow(service: AccessibilityService, private val actions: Actions)
         fun start()
         fun hold()
         fun chooseMode(mode: RewriteMode)
+        fun closeMenu()
         fun confirm()
         fun cancel()
         fun copyAgain(text: String)
@@ -59,7 +61,6 @@ class OverlayWindow(service: AccessibilityService, private val actions: Actions)
     private val recording: View = root.findViewById(R.id.recording)
     private val busy: View = root.findViewById(R.id.busy)
     private val card: View = root.findViewById(R.id.card)
-    private val aiMenu: View = root.findViewById(R.id.ai_menu)
     private val timer: Chronometer = root.findViewById(R.id.timer)
     private val level: LevelView = root.findViewById(R.id.level)
     private val transcript: TextView = root.findViewById(R.id.transcript)
@@ -68,6 +69,7 @@ class OverlayWindow(service: AccessibilityService, private val actions: Actions)
             ?: OverlaySide.RIGHT,
         preferences.getFloat(POSITION, 0.45f),
     )
+    private val menu = MenuWindow(service, windows, actions)
     private var snapAnimator: ValueAnimator? = null
     private var attached = false
 
@@ -85,9 +87,6 @@ class OverlayWindow(service: AccessibilityService, private val actions: Actions)
     init {
         bubble.setOnClickListener { actions.start() }
         bubble.setOnTouchListener(DragListener(ViewConfiguration.get(service).scaledTouchSlop))
-        root.findViewById<View>(R.id.generate).setOnClickListener { actions.chooseMode(RewriteMode.Generate) }
-        root.findViewById<View>(R.id.polish).setOnClickListener { actions.chooseMode(RewriteMode.Polish) }
-        root.findViewById<View>(R.id.stt).setOnClickListener { actions.chooseMode(RewriteMode.Stt) }
         root.findViewById<View>(R.id.cancel).setOnClickListener { actions.cancel() }
         root.findViewById<View>(R.id.confirm).setOnClickListener { actions.confirm() }
         root.findViewById<View>(R.id.copy).setOnClickListener { actions.copyAgain(transcript.text.toString()) }
@@ -125,7 +124,11 @@ class OverlayWindow(service: AccessibilityService, private val actions: Actions)
                     if (overlay.mode == RewriteMode.Generate) R.string.overlay_writing else R.string.overlay_polishing,
                 )
             }
-            Overlay.Menu -> aiMenu
+            // The bubble stays as it is; the menu opens in its own window around it.
+            Overlay.Menu -> bubble.apply {
+                setBackgroundResource(R.drawable.bubble)
+                contentDescription = context.getString(R.string.overlay_start)
+            }
             is Overlay.Card -> card.also {
                 root.findViewById<TextView>(R.id.reason).setText(overlay.reason.message())
                 transcript.text = overlay.transcript
@@ -144,17 +147,24 @@ class OverlayWindow(service: AccessibilityService, private val actions: Actions)
         root.findViewById<View>(R.id.ai_actions).visibility = if (aiResult == null) View.GONE else View.VISIBLE
         root.findViewById<View>(R.id.copy).visibility = if (aiResult == null) View.VISIBLE else View.GONE
         root.findViewById<View>(R.id.close).visibility = if (aiResult == null) View.VISIBLE else View.GONE
-        for (view in listOf(bubble, recording, busy, card, aiMenu)) {
+        for (view in listOf(bubble, recording, busy, card)) {
             view.visibility = if (view === visible) View.VISIBLE else View.GONE
         }
         place()
+        if (overlay == Overlay.Menu) {
+            val location = IntArray(2)
+            bubble.getLocationOnScreen(location)
+            menu.show(location[0] + bubble.width / 2f, location[1] + bubble.height / 2f)
+        } else {
+            menu.dismiss()
+        }
     }
 
     fun showLevel(value: Float) = level.add(value)
 
     /** Adds or moves the window. Also call it when the screen size changes. */
     fun place() {
-        if (!attached && listOf(bubble, recording, busy, card, aiMenu).none { it.visibility == View.VISIBLE }) return
+        if (!attached && listOf(bubble, recording, busy, card).none { it.visibility == View.VISIBLE }) return
         val wide = bubble.visibility != View.VISIBLE
         val width = if (wide) minOf(screenWidth() - dp(20), dp(360)) else dp(56)
         root.measure(
@@ -169,7 +179,8 @@ class OverlayWindow(service: AccessibilityService, private val actions: Actions)
     }
 
     fun remove() {
-        for (view in listOf(bubble, recording, busy, card, aiMenu)) view.visibility = View.GONE
+        menu.dismiss()
+        for (view in listOf(bubble, recording, busy, card)) view.visibility = View.GONE
         timer.stop()
         transcript.text = ""
         if (!attached) return
@@ -246,7 +257,11 @@ class OverlayWindow(service: AccessibilityService, private val actions: Actions)
                 MotionEvent.ACTION_MOVE -> {
                     val movedX = event.rawX - downX
                     val moved = event.rawY - downY
-                    if (!holdFired && (abs(movedX) > slop || abs(moved) > slop)) {
+                    if (holdFired) {
+                        if (menu.hover(event.rawX, event.rawY)) view.performHapticFeedback(HapticFeedbackConstants.CLOCK_TICK)
+                        return true
+                    }
+                    if (abs(movedX) > slop || abs(moved) > slop) {
                         dragging = true
                         handler.removeCallbacks(hold)
                     }
@@ -269,15 +284,20 @@ class OverlayWindow(service: AccessibilityService, private val actions: Actions)
                 MotionEvent.ACTION_UP -> {
                     handler.removeCallbacks(hold)
                     if (dragging) snapToSide()
-                    else if (!holdFired) when (classifyGesture(SystemClock.uptimeMillis() - downAt, false)) {
+                    else if (holdFired) menu.release(event.rawX, event.rawY)
+                    else when (classifyGesture(SystemClock.uptimeMillis() - downAt, false)) {
                         GestureAction.TAP -> view.performClick()
-                        GestureAction.HOLD_MENU -> actions.hold()
+                        GestureAction.HOLD_MENU -> {
+                            actions.hold()
+                            menu.release(event.rawX, event.rawY)
+                        }
                         GestureAction.DRAG -> Unit
                     }
                 }
                 MotionEvent.ACTION_CANCEL -> {
                     handler.removeCallbacks(hold)
                     if (dragging) snapToSide()
+                    else if (holdFired) actions.closeMenu()
                 }
             }
             return true
