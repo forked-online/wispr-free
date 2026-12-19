@@ -117,6 +117,98 @@
           "size_bytes": 549350
         }
       ]
+    },
+    {
+      "id": "indicconformer-hi-ctc-int8",
+      "tier": "standard",
+      "status": "testing",
+      "recommend_min_ram_bytes": null,
+      "languages": [
+        "hi"
+      ],
+      "license": "MIT",
+      "attribution": "IndicConformer Hindi by AI4Bharat, MIT, Copyright (c) AI4Bharat. NeMo CTC converted to sherpa-onnx int8 by daxpatel235 (https://huggingface.co/daxpatel235/sherpa-onnx-indicconformer-hi-ctc-int8).",
+      "engine": {
+        "type": "nemo-ctc",
+        "model": "model.int8.onnx",
+        "tokens": "tokens.txt"
+      },
+      "files": [
+        {
+          "name": "model.int8.onnx",
+          "url": "https://huggingface.co/daxpatel235/sherpa-onnx-indicconformer-hi-ctc-int8/resolve/a8ffc1367991f55519533c4f83f5bc383a7a35a4/model.int8.onnx",
+          "sha256": "00da0b531b40ca5e85047d228be4737d3d2b2a7c3b02cb47b43c74a512a7db3e",
+          "size_bytes": 137507239
+        },
+        {
+          "name": "tokens.txt",
+          "url": "https://huggingface.co/daxpatel235/sherpa-onnx-indicconformer-hi-ctc-int8/resolve/a8ffc1367991f55519533c4f83f5bc383a7a35a4/tokens.txt",
+          "sha256": "152e58dc9469feb8f74fb006245616ad7cd91b3f7a5ace72ec53f970db10c981",
+          "size_bytes": 2700
+        }
+      ]
+    },
+    {
+      "id": "indicconformer-ta-ctc-int8",
+      "tier": "standard",
+      "status": "testing",
+      "recommend_min_ram_bytes": null,
+      "languages": [
+        "ta"
+      ],
+      "license": "MIT",
+      "attribution": "IndicConformer Tamil by AI4Bharat, MIT (https://huggingface.co/ai4bharat/indicconformer_stt_ta_hybrid_ctc_rnnt_large). NeMo CTC converted to sherpa-onnx int8 by csndhanasekar (https://huggingface.co/csndhanasekar/sherpa-onnx-indicconformer-ta-int8).",
+      "engine": {
+        "type": "nemo-ctc",
+        "model": "model.int8.onnx",
+        "tokens": "tokens.txt"
+      },
+      "files": [
+        {
+          "name": "model.int8.onnx",
+          "url": "https://huggingface.co/csndhanasekar/sherpa-onnx-indicconformer-ta-int8/resolve/a41ba03ed8e489eda5e108cb49099b7c9cf83e8b/model.int8.onnx",
+          "sha256": "dfedd42ca1a143fa0f08808b6b5d8f03d1a86e904d68375b335e39417128c0de",
+          "size_bytes": 137563718
+        },
+        {
+          "name": "tokens.txt",
+          "url": "https://huggingface.co/csndhanasekar/sherpa-onnx-indicconformer-ta-int8/resolve/a41ba03ed8e489eda5e108cb49099b7c9cf83e8b/tokens.txt",
+          "sha256": "61c6ad5e1d4b28ebbd38853209cf169bdc4dcd62cc32d9ec5185f3530371636d",
+          "size_bytes": 3299
+        }
+      ]
+    },
+    {
+      "id": "omnilingual-asr-300m-ctc-int8",
+      "tier": "high",
+      "status": "testing",
+      "recommend_min_ram_bytes": null,
+      "languages": [
+        "en",
+        "de",
+        "zh"
+      ],
+      "license": "Apache-2.0",
+      "attribution": "Omnilingual ASR CTC 300M by Meta, Apache-2.0 (https://github.com/facebookresearch/omnilingual-asr), converted to ONNX and int8-quantized by k2-fsa/sherpa-onnx.",
+      "engine": {
+        "type": "omnilingual-ctc",
+        "model": "model.int8.onnx",
+        "tokens": "tokens.txt"
+      },
+      "files": [
+        {
+          "name": "model.int8.onnx",
+          "url": "https://huggingface.co/csukuangfj/sherpa-onnx-omnilingual-asr-1600-languages-300M-ctc-int8-2025-11-12/resolve/6abf1ece20cd2308bdb7d13cd78ec1c44fa4c094/model.int8.onnx",
+          "sha256": "e7c4e54ee4c4c47829cc6667d5d00ed8ea7bef1dcfeef0fce766f77752a2726c",
+          "size_bytes": 365352120
+        },
+        {
+          "name": "tokens.txt",
+          "url": "https://huggingface.co/csukuangfj/sherpa-onnx-omnilingual-asr-1600-languages-300M-ctc-int8-2025-11-12/resolve/6abf1ece20cd2308bdb7d13cd78ec1c44fa4c094/tokens.txt",
+          "sha256": "a7a044c52cb29cbe8b0dc1953e92cefd4ca16b0ed968177b6beab21f9a7d0b31",
+          "size_bytes": 86423
+        }
+      ]
     }
   ]
 }

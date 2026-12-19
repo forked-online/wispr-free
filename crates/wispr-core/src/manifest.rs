@@ -58,6 +58,23 @@ pub enum Engine {
         merged_decoder: SafeFileName,
         tokens: SafeFileName,
     },
+    NemoCtc {
+        model: SafeFileName,
+        tokens: SafeFileName,
+    },
+    OmnilingualCtc {
+        model: SafeFileName,
+        tokens: SafeFileName,
+    },
+}
+
+/// `Testing` models are offered but never recommended; the maintainer still judges them on a phone.
+#[derive(Clone, Copy, Debug, Default, Eq, Hash, PartialEq, Serialize)]
+#[serde(rename_all = "lowercase")]
+pub enum Status {
+    #[default]
+    Stable,
+    Testing,
 }
 
 #[derive(Clone, Debug, Deserialize, Eq, Hash, PartialEq, Serialize)]
@@ -166,6 +183,7 @@ impl ModelFile {
 pub struct ModelEntry {
     id: ModelId,
     tier: Tier,
+    status: Status,
     languages: Vec<String>,
     license: String,
     attribution: String,
@@ -174,11 +192,17 @@ pub struct ModelEntry {
     files: Vec<ModelFile>,
 }
 impl ModelEntry {
+    fn is_recommendable(&self) -> bool {
+        self.status == Status::Stable && self.recommend_min_ram_bytes.is_some()
+    }
     pub fn id(&self) -> &ModelId {
         &self.id
     }
     pub fn tier(&self) -> Tier {
         self.tier
+    }
+    pub fn status(&self) -> Status {
+        self.status
     }
     pub fn languages(&self) -> &[String] {
         &self.languages
@@ -237,13 +261,10 @@ impl ModelManifest {
         self.recommendation_evidence.as_deref()
     }
     /// The best model for a device with this much memory: the highest threshold that fits, or the
-    /// lowest one when none does. A validated manifest always has one, so this is `Some`.
+    /// lowest one when none does. `Testing` models are never picked. A validated manifest always
+    /// has a stable model with a threshold, so this is `Some`.
     pub fn recommend(&self, total_ram_bytes: u64) -> Option<&ModelEntry> {
-        let candidates = || {
-            self.models
-                .iter()
-                .filter(|model| model.recommend_min_ram_bytes.is_some())
-        };
+        let candidates = || self.models.iter().filter(|model| model.is_recommendable());
         candidates()
             .filter(|model| model.recommend_min_ram_bytes <= Some(total_ram_bytes))
             .max_by_key(|model| model.recommend_min_ram_bytes)
@@ -266,6 +287,8 @@ struct RawManifest {
 struct RawEntry {
     id: String,
     tier: String,
+    #[serde(default)]
+    status: Option<String>,
     languages: Vec<String>,
     license: String,
     attribution: String,
@@ -287,6 +310,14 @@ enum RawEngine {
     MoonshineV2 {
         encoder: String,
         merged_decoder: String,
+        tokens: String,
+    },
+    NemoCtc {
+        model: String,
+        tokens: String,
+    },
+    OmnilingualCtc {
+        model: String,
         tokens: String,
     },
 }
@@ -326,6 +357,11 @@ impl TryFrom<RawManifest> for ModelManifest {
                     "standard" => Tier::Standard,
                     "lite" => Tier::Lite,
                     _ => return Err(invalid("tier", "must be high, standard or lite")),
+                };
+                let status = match entry.status.as_deref() {
+                    None | Some("stable") => Status::Stable,
+                    Some("testing") => Status::Testing,
+                    Some(_) => return Err(invalid("status", "must be stable or testing")),
                 };
                 if entry.languages.is_empty()
                     || entry
@@ -397,6 +433,14 @@ impl TryFrom<RawManifest> for ModelManifest {
                         merged_decoder: SafeFileName::try_from(merged_decoder)?,
                         tokens: SafeFileName::try_from(tokens)?,
                     },
+                    RawEngine::NemoCtc { model, tokens } => Engine::NemoCtc {
+                        model: SafeFileName::try_from(model)?,
+                        tokens: SafeFileName::try_from(tokens)?,
+                    },
+                    RawEngine::OmnilingualCtc { model, tokens } => Engine::OmnilingualCtc {
+                        model: SafeFileName::try_from(model)?,
+                        tokens: SafeFileName::try_from(tokens)?,
+                    },
                 };
                 let roles: Vec<&SafeFileName> = match &engine {
                     Engine::NemoTransducer {
@@ -410,6 +454,10 @@ impl TryFrom<RawManifest> for ModelManifest {
                         merged_decoder,
                         tokens,
                     } => vec![encoder, merged_decoder, tokens],
+                    Engine::NemoCtc { model, tokens }
+                    | Engine::OmnilingualCtc { model, tokens } => {
+                        vec![model, tokens]
+                    }
                 };
                 if roles.iter().any(|role| !names.contains(role.as_str())) {
                     return Err(invalid(
@@ -420,6 +468,7 @@ impl TryFrom<RawManifest> for ModelManifest {
                 Ok(ModelEntry {
                     id,
                     tier,
+                    status,
                     languages: entry.languages,
                     license: entry.license,
                     attribution: entry.attribution,
@@ -432,6 +481,7 @@ impl TryFrom<RawManifest> for ModelManifest {
         let mut thresholds = HashSet::new();
         for threshold in models
             .iter()
+            .filter(|model| model.is_recommendable())
             .filter_map(|model| model.recommend_min_ram_bytes)
         {
             if !thresholds.insert(threshold) {
@@ -444,7 +494,7 @@ impl TryFrom<RawManifest> for ModelManifest {
         if thresholds.is_empty() {
             return Err(invalid(
                 "recommend_min_ram_bytes",
-                "at least one model must have a threshold",
+                "at least one stable model must have a threshold",
             ));
         }
         Ok(Self {
