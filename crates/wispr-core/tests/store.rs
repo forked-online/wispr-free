@@ -145,6 +145,36 @@ fn deleting_a_missing_model_clears_a_stale_active_state() {
     );
 }
 
+#[cfg(unix)]
+#[test]
+fn delete_clears_active_before_a_failed_model_removal() {
+    use std::os::unix::fs::PermissionsExt;
+    let root = tempfile::tempdir().expect("root");
+    let manifest = manifest(&["only"]);
+    install_model(root.path(), "only");
+    let store = wispr_core::store::ModelStore::new(root.path());
+    store
+        .activate(&manifest, &model_id("only"))
+        .expect("activate");
+    let models = root.path().join("models");
+    fs::set_permissions(&models, fs::Permissions::from_mode(0o555)).expect("read-only models");
+    let probe = models.join("probe");
+    if fs::write(&probe, b"x").is_ok() {
+        // Privileges ignore directory permissions here, so the failure cannot be staged.
+        fs::set_permissions(&models, fs::Permissions::from_mode(0o755)).expect("restore models");
+        return;
+    }
+    let error = store
+        .delete(&manifest, &model_id("only"))
+        .expect_err("read-only models dir blocks the rename");
+    assert!(matches!(error, CoreError::Io(_)), "unexpected error");
+    fs::set_permissions(&models, fs::Permissions::from_mode(0o755)).expect("restore models");
+    assert!(store.active(&manifest).is_none());
+    assert!(!root.path().join("active-model.json").exists());
+    assert_eq!(store.installed(&manifest), vec![model_id("only")]);
+    assert_eq!(store.bytes_used().expect("storage"), 4);
+}
+
 #[test]
 fn invalid_or_untrusted_active_state_is_treated_as_missing() {
     let root = tempfile::tempdir().expect("root");

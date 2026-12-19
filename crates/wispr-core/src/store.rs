@@ -102,6 +102,9 @@ impl ModelStore {
         let Some(entry) = manifest.models().iter().find(|entry| entry.id() == id) else {
             return Err(CoreError::UnknownModel(id.to_string()));
         };
+        // Cleared first: a failed delete leaves an installed model that is not active,
+        // never an active state pointing at a model whose files are moving or gone.
+        self.clear_active(entry.id())?;
         let source = self.model_dir(entry.id());
         let deleting = self.models_dir().join(format!("{}.deleting", id));
         remove_path_without_following_symlink(&deleting)?;
@@ -116,7 +119,7 @@ impl ModelStore {
                 sync_directory(&self.models_dir())?;
             }
         }
-        self.clear_active(entry.id())
+        Ok(())
     }
 
     fn clear_active(&self, id: &ModelId) -> Result<()> {
