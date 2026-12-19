@@ -34,11 +34,12 @@ class DictationControllerTest {
     private var copyWorks = true
     private var source = FakeSource(listOf(ShortArray(800) { 1000 }))
     private val box = TextBox()
+    private val fakeAi = FakeAi()
     @Volatile private var model: String? = "m1"
     @Volatile private var speech: () -> String = { "Hello there." }
 
     private val engine = EngineHolder({ model }, { FakeEngine() }, { main += { it.run() } }, { log += it })
-    private val controller = DictationController(FakePlatform(), engine)
+    private val controller = DictationController(FakePlatform(), engine, fakeAi)
 
     @After fun tearDown() {
         source.unblock.countDown()
@@ -53,6 +54,7 @@ class DictationControllerTest {
         assertEquals(listOf("Ready", "Recording", "Transcribing", "Inserting", "Inserted"), phases)
         assertMicReleased()
         assertTrue(copied.isEmpty() && notices.isEmpty())
+        assertTrue(fakeAi.inputs.isEmpty())
         runTimeout(900)
         assertEquals(Phase.Ready, controller.state.phase)
     }
@@ -193,6 +195,48 @@ class DictationControllerTest {
         assertFalse(log.any { "Hello" in it || "draft" in it })
     }
 
+    @Test fun generateRunsOffMainThreadRegeneratesWithTheSameSpeechAndUndoRestoresTheDraft() {
+        box.now = FieldSnapshot("draft", 5, 5, false)
+        controller.dispatch(Event.FieldFocused(1))
+        controller.onHold()
+        controller.chooseMode(RewriteMode.Generate)
+        assertTrue(source.waiting.await(2, TimeUnit.SECONDS))
+        confirm()
+        runUntil { controller.state.phase is Phase.AiResult }
+        assertEquals("draft rewritten 1", box.now!!.text)
+        assertEquals(RewriteInput(RewriteMode.Generate, "Hello there.", "draft"), fakeAi.inputs.single())
+        assertFalse(fakeAi.threads.single() == Thread.currentThread().name)
+
+        controller.regenerate()
+        runUntil { controller.state.phase is Phase.AiResult && fakeAi.inputs.size == 2 }
+        assertEquals("draft rewritten 2", box.now!!.text)
+        assertEquals(fakeAi.inputs[0], fakeAi.inputs[1])
+
+        controller.cycleProfile()
+        runUntil { controller.state.phase is Phase.AiResult && fakeAi.inputs.size == 3 }
+        assertEquals("Friendly", (controller.state.phase as Phase.AiResult).profile)
+        assertEquals(fakeAi.inputs[0], fakeAi.inputs[2])
+
+        controller.undo()
+        assertEquals("draft", box.now!!.text)
+        assertEquals(Phase.Ready, controller.state.phase)
+    }
+
+    @Test fun polishUsesNoFieldContextAndOfflineFallbackInsertsTheRawTranscript() {
+        box.now = FieldSnapshot("existing", 8, 8, false)
+        fakeAi.failure = RewriteFailure.OFFLINE
+        controller.dispatch(Event.FieldFocused(1))
+        controller.onHold()
+        controller.chooseMode(RewriteMode.Polish)
+        assertTrue(source.waiting.await(2, TimeUnit.SECONDS))
+        confirm()
+        runUntil { controller.state.phase is Phase.AiResult }
+        assertEquals(RewriteInput(RewriteMode.Polish, "Hello there.", ""), fakeAi.inputs.single())
+        assertEquals("existing hello there.", box.now!!.text)
+        assertEquals(RewriteFailure.OFFLINE, (controller.state.phase as Phase.AiResult).outcome.failure)
+        assertTrue((controller.state.phase as Phase.AiResult).outcome.explanation.contains("reach"))
+    }
+
     private fun startRecording() {
         controller.dispatch(Event.FieldFocused(1))
         controller.onTap()
@@ -273,6 +317,20 @@ class DictationControllerTest {
         override fun close() = closed.countDown()
     }
 
+    private class FakeAi : AiRewriter {
+        val inputs = CopyOnWriteArrayList<RewriteInput>()
+        val threads = CopyOnWriteArrayList<String>()
+        var failure: RewriteFailure? = null
+        override fun activeProfileName() = "Office"
+        override fun cycleProfile() = "Friendly"
+        override fun rewrite(input: RewriteInput): String {
+            inputs += input
+            threads += Thread.currentThread().name
+            failure?.let { throw RewriteException(it) }
+            return "rewritten ${inputs.size}"
+        }
+    }
+
     private class TextBox : FieldAccess {
         var now: FieldSnapshot? = FieldSnapshot("", 0, 0, false)
         override fun snapshot() = now?.copy()
@@ -282,6 +340,9 @@ class DictationControllerTest {
             now = FieldSnapshot(field.text.replaceRange(field.selStart, field.selEnd, text), caret, caret, false)
             return true
         }
-        override fun setText(full: String, cursorUtf16: Int) = error("not used")
+        override fun setText(full: String, cursorUtf16: Int): Boolean {
+            now = FieldSnapshot(full, cursorUtf16, cursorUtf16, false)
+            return true
+        }
     }
 }

@@ -12,6 +12,17 @@
     <string name="overlay_cancel">Cancel recording</string>
     <string name="overlay_confirm">Insert text</string>
     <string name="overlay_busy">Transcribing on your phone…</string>
+    <string name="overlay_writing">Writing…</string>
+    <string name="overlay_polishing">Polishing…</string>
+    <string name="overlay_generate">Generate</string>
+    <string name="overlay_polish">Polish</string>
+    <string name="overlay_speech_to_text">Speech to text</string>
+    <string name="overlay_regenerate">Regenerate</string>
+    <string name="overlay_undo">Undo</string>
+    <string name="overlay_profile">Profile</string>
+    <string name="overlay_change_profile">Switch profile and regenerate</string>
+    <string name="overlay_writing_done">Message generated</string>
+    <string name="overlay_polishing_done">Message polished</string>
     <string name="overlay_copy_again">Copy again</string>
     <string name="overlay_close">Close</string>
     <string name="notice_needs_microphone">Allow the microphone in Wispr Free first.</string>

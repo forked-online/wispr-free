@@ -11,9 +11,16 @@ sealed interface Overlay {
     data class Bubble(val inserted: Boolean) : Overlay
     data object Recording : Overlay
     data object Busy : Overlay
+    data class Rewriting(val mode: online.forked.wisprfree.dictation.session.RewriteMode) : Overlay
+    data object Menu : Overlay
     data class Card(val reason: InsertProblem, val transcript: String) : Overlay {
         override fun toString() = "Card(reason=$reason, transcriptLength=${transcript.length})"
     }
+    data class AiCard(
+        val outcome: online.forked.wisprfree.dictation.session.RewriteOutcome,
+        val profile: String,
+        val mode: online.forked.wisprfree.dictation.session.RewriteMode,
+    ) : Overlay
 }
 
 enum class OverlaySide { LEFT, RIGHT }
@@ -48,9 +55,12 @@ fun leftFor(side: OverlaySide, screenWidth: Int, viewWidth: Int, edgeInset: Int)
 
 fun overlayFor(state: SessionState): Overlay = when (val phase = state.phase) {
     Phase.Ready -> if (state.focusedField == null) Overlay.Hidden else Overlay.Bubble(inserted = false)
+    Phase.Choosing -> Overlay.Menu
     is Phase.Recording -> Overlay.Recording
     is Phase.Transcribing, is Phase.Inserting -> Overlay.Busy
+    is Phase.Rewriting -> Overlay.Rewriting(state.mode)
     is Phase.Inserted -> Overlay.Bubble(inserted = true)
+    is Phase.AiResult -> Overlay.AiCard(phase.outcome, phase.profile, phase.mode)
     is Phase.Fallback -> Overlay.Card(phase.reason, phase.transcript)
 }
 

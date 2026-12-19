@@ -8,6 +8,7 @@ import online.forked.wisprfree.dictation.engine.TranscriptionResult
 import online.forked.wisprfree.dictation.insertion.FieldAccess
 import online.forked.wisprfree.dictation.insertion.InsertResult
 import online.forked.wisprfree.dictation.insertion.Inserter
+import java.util.concurrent.Executors
 
 /** What the controller needs from Android. */
 interface Platform {
@@ -34,19 +35,27 @@ private const val STOP_MILLIS = 2_000L
  * Feeds events to [reduce] and carries out its effects. Lives on the main thread: callbacks from
  * the recording and engine threads are posted there, so nothing here needs a lock.
  */
-class DictationController(private val platform: Platform, private val engine: EngineHolder) {
+class DictationController(
+    private val platform: Platform,
+    private val engine: EngineHolder,
+    private val ai: AiRewriter? = null,
+) {
     /** What one dictation holds on to. The snapshot contains the user's text, so drop it early. */
-    private class Session(val field: FieldAccess, val atStart: FieldSnapshot) {
+    private class Session(val field: FieldAccess, val atStart: FieldSnapshot, val mode: RewriteMode, val fieldId: Long) {
         var recording: Recording? = null
+        var rewriteInput: RewriteInput? = null
+        var writtenText: String? = null
+        var activeProfile = ""
     }
 
-    var state = SessionState()
+    @Volatile var state = SessionState()
         private set
     private var session: Session? = null
     private val events = ArrayDeque<Event>()
     private var dispatching = false
     private var stopped = false
     private val inserter = Inserter(platform::schedule, platform::log)
+    private val aiWorker = Executors.newSingleThreadExecutor { task -> Thread(task, "wispr-rewrite") }
 
     private val listener = object : Recording.Listener {
         override fun onLevel(sessionId: Long, level: Float) = platform.post { platform.showLevel(level) }
@@ -55,7 +64,23 @@ class DictationController(private val platform: Platform, private val engine: En
     }
 
     fun onTap() {
-        if (stopped || (state.phase != Phase.Ready && state.phase !is Phase.Inserted)) return
+        start(RewriteMode.Stt)
+    }
+
+    fun onHold() {
+        if (!stopped && (state.phase == Phase.Ready || state.phase is Phase.Inserted)) dispatch(Event.Hold)
+    }
+
+    fun chooseMode(mode: RewriteMode) {
+        if (mode == RewriteMode.Stt) {
+            onTap()
+            return
+        }
+        start(mode, Event.ChooseMode(mode))
+    }
+
+    private fun start(mode: RewriteMode, event: Event = Event.Tap) {
+        if (stopped || (state.phase != Phase.Ready && state.phase !is Phase.Inserted && state.phase != Phase.Choosing)) return
         val missing = when {
             !platform.hasMicPermission() -> NoticeKind.NEEDS_MICROPHONE
             !engine.hasActiveModel() -> NoticeKind.NEEDS_MODEL
@@ -68,19 +93,66 @@ class DictationController(private val platform: Platform, private val engine: En
         }
         val field = platform.focusedField()
         val atStart = field?.snapshot() ?: return dispatch(Event.FieldLost)
-        session = Session(field, atStart)
-        dispatch(Event.Tap)
+        val fieldId = state.focusedField ?: return dispatch(Event.FieldLost)
+        session = Session(field, atStart, mode, fieldId)
+        dispatch(event)
+    }
+
+    fun regenerate() {
+        val target = session ?: return
+        val phase = state.phase as? Phase.AiResult ?: return
+        val current = try {
+            target.field.snapshot()
+        } catch (error: Exception) {
+            platform.log("regenerate snapshot error=${error.javaClass.simpleName}")
+            null
+        }
+        if (undoText(target.atStart.text, target.writtenText ?: phase.outcome.text, current?.text) == null) return
+        if (!target.field.setText(target.atStart.text, target.atStart.selEnd.coerceAtLeast(0))) return
+        target.writtenText = null
+        dispatch(Event.Regenerate)
+    }
+
+    fun undo() {
+        val target = session ?: return
+        val phase = state.phase as? Phase.AiResult ?: return
+        val current = try {
+            target.field.snapshot()
+        } catch (error: Exception) {
+            platform.log("undo snapshot error=${error.javaClass.simpleName}")
+            null
+        }
+        val original = undoText(target.atStart.text, target.writtenText ?: phase.outcome.text, current?.text) ?: return
+        if (target.field.setText(original, target.atStart.selEnd.coerceAtLeast(0))) dispatch(Event.Undo)
+    }
+
+    fun cycleProfile() {
+        val target = session ?: return
+        if (state.phase !is Phase.AiResult || ai == null) return
+        aiWorker.execute {
+            try {
+                target.activeProfile = ai.cycleProfile()
+                platform.post { regenerate() }
+            } catch (error: Exception) {
+                platform.post { platform.log("AI profile switch failed=${error.javaClass.simpleName}") }
+            }
+        }
+    }
+
+    fun dismissResult() {
+        if (state.phase is Phase.AiResult) dispatch(Event.DismissResult)
     }
 
     /** Frees the model unless a dictation needs it. */
     fun trimMemory() {
-        if (session == null) engine.trimMemory()
+        if (state.phase !is Phase.Recording && state.phase !is Phase.Transcribing) engine.trimMemory()
     }
 
     fun shutdown() {
         dispatch(Event.ServiceStopped)
         stopped = true
         engine.shutdown()
+        aiWorker.shutdownNow()
     }
 
     /** An effect may dispatch the next event itself; the queue keeps them one after another. */
@@ -123,9 +195,46 @@ class DictationController(private val platform: Platform, private val engine: En
                 }
             }
             is Effect.Insert -> insert(effect)
+            is Effect.Rewrite -> rewrite(effect)
             is Effect.CopyToClipboard -> if (!platform.copy(effect.transcript)) platform.notice(NoticeKind.COPY_FAILED)
             is Effect.ScheduleTimeout -> platform.schedule(effect.millis) { dispatch(Event.PhaseTimeout(effect.sessionId)) }
             is Effect.Notice -> platform.notice(effect.kind)
+        }
+    }
+
+    private fun rewrite(effect: Effect.Rewrite) {
+        val target = session ?: return
+        val client = ai
+        val currentText = if (effect.mode == RewriteMode.Generate) {
+            try {
+                target.field.snapshot()?.text ?: target.atStart.text
+            } catch (error: Exception) {
+                platform.log("rewrite context snapshot error=${error.javaClass.simpleName}")
+                target.atStart.text
+            }
+        } else {
+            ""
+        }
+        val input = target.rewriteInput ?: rewriteInput(effect.mode, effect.transcript, currentText).also {
+            target.rewriteInput = it
+        }
+        aiWorker.execute {
+            if (target.activeProfile.isBlank()) {
+                target.activeProfile = try {
+                    client?.activeProfileName().orEmpty()
+                } catch (error: Exception) {
+                    platform.log("active profile read error=${error.javaClass.simpleName}")
+                    ""
+                }
+            }
+            val rewriter = client ?: RewriteCall { throw RewriteException(RewriteFailure.DISABLED) }
+            val outcome = if (state.focusedField != target.fieldId) {
+                rewriteOutcome(input.spoken, Result.failure(RewriteException(RewriteFailure.FIELD_UNAVAILABLE)))
+            } else {
+                executeRewrite(input, rewriter)
+            }
+            val profile = target.activeProfile
+            platform.post { dispatch(Event.Rewritten(effect.sessionId, outcome, profile)) }
         }
     }
 
@@ -138,6 +247,14 @@ class DictationController(private val platform: Platform, private val engine: En
                     is InsertResult.Failed -> Event.InsertFailed(effect.sessionId, effect.transcript, result.reason)
                 },
             )
+            if (result == InsertResult.Inserted && target.mode != RewriteMode.Stt) {
+                target.writtenText = try {
+                    target.field.snapshot()?.text
+                } catch (error: Exception) {
+                    platform.log("rewrite result snapshot error=${error.javaClass.simpleName}")
+                    null
+                }
+            }
         }
     }
 
