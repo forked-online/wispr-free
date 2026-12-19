@@ -112,7 +112,10 @@ class DictationController(private val platform: Platform, private val engine: En
                     .also { it.start() }
                 engine.warmUp()
             }
-            is Effect.StopMic -> session?.recording?.stop(effect.keepAudio)
+            is Effect.StopMic -> {
+                session?.recording?.stop(effect.keepAudio)
+                if (!effect.keepAudio) engine.releaseAfterUse()
+            }
             is Effect.Transcribe -> {
                 val recording = session?.recording
                 engine.transcribe({ recording?.awaitAudio(STOP_MILLIS) }) { result ->

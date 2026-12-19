@@ -20,7 +20,8 @@ class EngineHolderTest {
     @Volatile private var onLoad: () -> Unit = {}
     @Volatile private var onTranscribe: () -> String = { "ok" }
     @Volatile private var onClose: () -> Unit = {}
-    private val holder = EngineHolder({ active }, { load() }, Executor { it.run() })
+    private val scheduler = FakeScheduler()
+    private val holder = EngineHolder({ active }, { load() }, Executor { it.run() }, delayScheduler = scheduler)
 
     @After fun tearDown() = holder.shutdown()
 
@@ -85,6 +86,52 @@ class EngineHolderTest {
         assertEquals(listOf("load m1", "close m1", "load m1"), log)
     }
 
+    @Test fun releasesTenSecondsAfterTranscription() {
+        transcribe()
+        scheduler.advanceBy(9_999)
+        assertEquals(listOf("load m1"), log)
+        scheduler.advanceBy(1)
+        transcribe()
+        assertEquals(listOf("load m1", "close m1", "load m1"), log)
+    }
+
+    @Test fun newDictationCancelsPendingRelease() {
+        transcribe()
+        scheduler.advanceBy(9_000)
+        holder.warmUp()
+        transcribe()
+        scheduler.advanceBy(1_000)
+        transcribe()
+        assertEquals(listOf("load m1"), log)
+    }
+
+    @Test fun cancellationCanScheduleReleaseWithoutTranscription() {
+        holder.warmUp()
+        transcribe()
+        holder.releaseAfterUse()
+        scheduler.awaitSchedules(2)
+        scheduler.advanceBy(10_000)
+        transcribe()
+        assertEquals(listOf("load m1", "close m1", "load m1"), log)
+    }
+
+    @Test fun modelIsKeptWhileTranscriptionIsRunning() {
+        transcribe()
+        val started = CountDownLatch(1)
+        val finish = CountDownLatch(1)
+        val completed = CountDownLatch(1)
+        onTranscribe = { started.countDown(); finish.await(); "ok" }
+        holder.transcribe({ ByteArray(2) }) { completed.countDown() }
+        assertTrue(started.await(2, TimeUnit.SECONDS))
+        scheduler.advanceBy(20_000)
+        assertEquals(listOf("load m1"), log)
+        finish.countDown()
+        assertTrue(completed.await(2, TimeUnit.SECONDS))
+        scheduler.advanceBy(10_000)
+        transcribe()
+        assertEquals(listOf("load m1", "close m1", "load m1"), log)
+    }
+
     @Test fun closeErrorDoesNotEscapeTheWorker() {
         val escaped = CopyOnWriteArrayList<Throwable>()
         val previous = Thread.getDefaultUncaughtExceptionHandler()
@@ -137,6 +184,39 @@ class EngineHolderTest {
             override val modelId = id
             override fun transcribe(pcm16: ByteArray) = onTranscribe()
             override fun close() { log += "close $id"; onClose() }
+        }
+    }
+
+    private class FakeScheduler : EngineHolder.DelayScheduler {
+        private data class Entry(val at: Long, val task: () -> Unit, @Volatile var cancelled: Boolean = false)
+        private val entries = mutableListOf<Entry>()
+        private val lock = Any()
+        private var now = 0L
+        private val scheduled = LinkedBlockingQueue<Unit>()
+
+        override fun schedule(delayMillis: Long, task: () -> Unit): EngineHolder.ScheduledTask {
+            val entry = synchronized(lock) {
+                Entry(now + delayMillis, task).also(entries::add)
+            }
+            scheduled.offer(Unit)
+            return EngineHolder.ScheduledTask { entry.cancelled = true }
+        }
+
+        fun awaitSchedules(count: Int) {
+            repeat(count) {
+                check(scheduled.poll(2, TimeUnit.SECONDS) != null) { "expected $count scheduled releases" }
+            }
+        }
+
+        fun advanceBy(millis: Long) {
+            val due = synchronized(lock) {
+                now += millis
+                entries.filter { !it.cancelled && it.at <= now }.toList()
+            }
+            due.forEach { entry ->
+                entry.cancelled = true
+                entry.task()
+            }
         }
     }
 }

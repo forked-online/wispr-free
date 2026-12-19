@@ -5,6 +5,9 @@ import java.io.File
 import java.util.concurrent.Executor
 import java.util.concurrent.Executors
 import java.util.concurrent.RejectedExecutionException
+import java.util.concurrent.ScheduledExecutorService
+import java.util.concurrent.ScheduledFuture
+import java.util.concurrent.TimeUnit
 import online.forked.wisprfree.core.BindException
 import online.forked.wisprfree.core.Engine
 import online.forked.wisprfree.core.activeModel
@@ -51,9 +54,12 @@ class EngineHolder(
     private val load: () -> SpeechEngine,
     private val callbacks: Executor,
     private val log: (String) -> Unit = {},
+    private val delayScheduler: DelayScheduler = ExecutorDelayScheduler(),
 ) {
     private val worker = Executors.newSingleThreadExecutor { Thread(it, "wispr-engine") }
     private var engine: SpeechEngine? = null
+    private var releaseTask: ScheduledTask? = null
+    private var releaseGeneration = 0L
     @Volatile private var stopped = false
 
     /** Only checks files, so the main thread can call it. */
@@ -61,15 +67,21 @@ class EngineHolder(
 
     /** Loads the model while the user is still speaking. [transcribe] reports any failure. */
     fun warmUp() = enqueue {
+        cancelScheduledRelease()
         activeModel()?.let(::engineFor)
     }
 
     /** [audio] runs on the worker thread and may wait for the recording to end. Null is a failure. */
     fun transcribe(audio: () -> ByteArray?, done: (TranscriptionResult) -> Unit) = enqueue {
+        cancelScheduledRelease()
         val result = transcribeNow(audio)
+        scheduleRelease()
         log("transcribe result=$result")
         callbacks.execute { if (!stopped) done(result) }
     }
+
+    /** Starts the idle timeout when a recording ends without transcription. */
+    fun releaseAfterUse() = enqueue(::scheduleRelease)
 
     /** Frees the model after the work in progress; the next dictation loads it again. */
     fun trimMemory() = enqueue(::closeEngine)
@@ -77,6 +89,7 @@ class EngineHolder(
     /** Drops results that were not delivered yet and frees the model. */
     fun shutdown() {
         stopped = true
+        delayScheduler.shutdown()
         enqueue(::closeEngine)
         worker.shutdown()
     }
@@ -120,6 +133,25 @@ class EngineHolder(
         old.close()
     }
 
+    private fun scheduleRelease() {
+        cancelScheduledRelease()
+        val generation = releaseGeneration
+        releaseTask = delayScheduler.schedule(RELEASE_DELAY_MILLIS) {
+            enqueue {
+                if (generation == releaseGeneration) {
+                    releaseTask = null
+                    closeEngine()
+                }
+            }
+        }
+    }
+
+    private fun cancelScheduledRelease() {
+        releaseGeneration++
+        releaseTask?.cancel()
+        releaseTask = null
+    }
+
     /** An exception that escapes the worker would crash the service, so it ends here. */
     private fun enqueue(task: () -> Unit) {
         try {
@@ -138,5 +170,31 @@ class EngineHolder(
     private fun <T> timed(what: String, action: () -> T): T {
         val start = System.nanoTime()
         return action().also { log("$what ms=${(System.nanoTime() - start) / 1_000_000}") }
+    }
+
+    fun interface ScheduledTask {
+        fun cancel()
+    }
+
+    interface DelayScheduler {
+        fun schedule(delayMillis: Long, task: () -> Unit): ScheduledTask
+        fun shutdown() = Unit
+    }
+
+    private class ExecutorDelayScheduler : DelayScheduler {
+        private val executor: ScheduledExecutorService = Executors.newSingleThreadScheduledExecutor {
+            Thread(it, "wispr-engine-release")
+        }
+
+        override fun schedule(delayMillis: Long, task: () -> Unit): ScheduledTask {
+            val future: ScheduledFuture<*> = executor.schedule(task, delayMillis, TimeUnit.MILLISECONDS)
+            return ScheduledTask { future.cancel(false) }
+        }
+
+        override fun shutdown() { executor.shutdownNow() }
+    }
+
+    private companion object {
+        const val RELEASE_DELAY_MILLIS = 10_000L
     }
 }
