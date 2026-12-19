@@ -100,6 +100,38 @@ class InserterTest {
         assertFalse(log.any { "secret" in it })
     }
 
+    /** Like Telegram: an empty box reports its hint as text, with no hint flag and no cursor. */
+    @Test fun hintReportedAsTextIsAnEmptyBox() {
+        val box = HintAsTextBox(hintAfterWrite = 1)
+        val atStart = box.snapshot()!!
+        Inserter({ delay, task -> delays += delay; tasks += delay to task }, { log += it })
+            .insert(atStart, box, "Hello.") { results += it }
+        while (tasks.isNotEmpty()) tasks.removeFirst().second()
+        assertEquals(listOf(InsertResult.Inserted), results)
+        assertEquals("Hello.", box.content)
+        assertEquals("the first check still saw the hint", listOf(50L, 100L), delays)
+    }
+
+    /** Snapshots go through the real [fieldSnapshot]; [hintAfterWrite] checks still show the hint. */
+    private class HintAsTextBox(var hintAfterWrite: Int) : FieldAccess {
+        var content = ""
+        private var written = false
+
+        override fun snapshot(): FieldSnapshot {
+            val showHint = content.isEmpty() || (written && hintAfterWrite-- > 0)
+            return if (showHint) fieldSnapshot("Message", false, -1, -1) { content.isEmpty() }
+            else fieldSnapshot(content, false, content.length, content.length) { error("cursor was reported") }
+        }
+
+        override fun commitText(text: String): Boolean {
+            content += text
+            written = true
+            return true
+        }
+
+        override fun setText(full: String, cursorUtf16: Int): Boolean = error("not used: commitText works")
+    }
+
     private fun field(text: String, selStart: Int, selEnd: Int = selStart, hint: Boolean = false) =
         FakeField(FieldSnapshot(text, selStart, selEnd, hint))
 

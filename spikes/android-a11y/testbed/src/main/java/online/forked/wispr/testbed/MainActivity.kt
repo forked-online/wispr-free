@@ -4,6 +4,7 @@ import android.os.Build
 import android.os.Bundle
 import android.view.View
 import android.view.WindowManager
+import android.view.accessibility.AccessibilityNodeInfo
 import android.webkit.WebView
 import android.widget.EditText
 import android.widget.LinearLayout
@@ -57,13 +58,17 @@ class MainActivity : ComponentActivity() {
         if (Build.VERSION.SDK_INT >= 34) sensitive.setAccessibilityDataSensitive(View.ACCESSIBILITY_DATA_SENSITIVE_YES)
         column.addView(sensitive)
         column.addView(edit("Emoji draft", null, R.id.native_emoji, 1).apply { setText("Party 🎉🎉 tonight") })
+        column.addView(HintAsTextEdit().apply { setup("Hint as text", "Message", R.id.native_hint_as_text, 1) })
         val scroll = ScrollView(this).apply { addView(column) }
         setContentView(scroll)
         scroll.clearFocus()
         column.requestFocus()
     }
 
-    private fun edit(label: String, hint: String?, id: Int, lines: Int): EditText = EditText(this).apply {
+    private fun edit(label: String, hint: String?, id: Int, lines: Int): EditText =
+        EditText(this).apply { setup(label, hint, id, lines) }
+
+    private fun EditText.setup(label: String, hint: String?, id: Int, lines: Int) {
         contentDescription = label
         this.hint = hint
         this.id = id
@@ -71,6 +76,18 @@ class MainActivity : ComponentActivity() {
         minLines = lines
         maxLines = lines
         isFocusableInTouchMode = true
+    }
+
+    /** Like Telegram's `EditTextBoldCursor`: when empty, the hint is reported as text, without the hint flag or a cursor. */
+    private inner class HintAsTextEdit : EditText(this) {
+        override fun onInitializeAccessibilityNodeInfo(info: AccessibilityNodeInfo) {
+            super.onInitializeAccessibilityNodeInfo(info)
+            if (text.isNullOrEmpty()) {
+                info.text = hint
+                info.isShowingHintText = false
+                info.setTextSelection(-1, -1)
+            }
+        }
     }
 
     private fun showWeb() {

@@ -4,4 +4,5 @@
     <item name="native_password" type="id" />
     <item name="native_sensitive" type="id" />
     <item name="native_emoji" type="id" />
+    <item name="native_hint_as_text" type="id" />
 </resources>
