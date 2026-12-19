@@ -116,7 +116,7 @@ html.launching body {
   font-size: 24px;
 }
 
-h1, h2, p, ol, ul, dl, dd, fieldset {
+h1, h2, h3, p, ol, ul, dl, dd, fieldset {
   margin: 0;
   padding: 0;
 }
@@ -809,6 +809,91 @@ details[open] > summary::after {
 .confirm-box {
   display: grid;
   gap: 0.8rem;
+}
+
+/* AI writing */
+.warn {
+  padding: 0.85rem 1rem;
+  border-left: 5px solid var(--sun);
+  border-radius: 0.4rem 1rem 1rem 0.4rem;
+  background: var(--card);
+  font-size: 0.95rem;
+}
+
+.switch-row {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 1rem;
+  cursor: pointer;
+}
+
+.switch-row > span {
+  display: grid;
+  gap: 0.2rem;
+}
+
+.switch-row input[type="checkbox"] {
+  flex: none;
+  width: 1.5rem;
+  height: 1.5rem;
+  margin: 0;
+  accent-color: var(--violet);
+}
+
+.field-group {
+  display: grid;
+  gap: 0.45rem;
+}
+
+.field-group label {
+  font-size: 0.95rem;
+  font-weight: 800;
+}
+
+.field-group input[type="text"],
+.field-group input[type="password"],
+.field-group select,
+.field-group textarea {
+  width: 100%;
+  min-height: 48px;
+  padding: 0.7rem 0.9rem;
+  border: 2px solid var(--line);
+  border-radius: 1rem;
+  background: var(--card);
+  color: var(--fg);
+  font: inherit;
+}
+
+.field-group textarea {
+  min-height: 7.5rem;
+  resize: vertical;
+}
+
+.key-actions {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 0.6rem;
+}
+
+.key-actions .btn {
+  flex: 1 1 auto;
+  padding-inline: 1rem;
+}
+
+.single-action {
+  display: grid;
+}
+
+.card h3 {
+  font-size: 1.35rem;
+  font-weight: 900;
+  line-height: 1.1;
+  letter-spacing: -0.03em;
+}
+
+.profile-preview {
+  overflow-wrap: anywhere;
 }
 
 /* Licenses */

@@ -1,5 +1,6 @@
 use serde::{Deserialize, Serialize};
 use tauri::AppHandle;
+use wispr_core::rewrite::Provider;
 
 use crate::error::ApiResult;
 
@@ -44,6 +45,34 @@ pub enum SettingsTarget {
     Battery,
 }
 
+#[derive(Clone, Copy, Debug, Eq, PartialEq, Deserialize, Serialize)]
+#[serde(rename_all = "camelCase")]
+pub enum AiKeyErrorKind {
+    NoKey,
+    BadKey,
+    Offline,
+    Timeout,
+    Provider,
+    Empty,
+    TooLarge,
+    Disabled,
+    Failed,
+}
+
+/// Answer from `SystemPlugin.testKey`: either available model ids or a plain failure kind.
+/// Never carries the API key.
+#[derive(Clone, Debug, Eq, PartialEq, Deserialize, Serialize)]
+#[serde(rename_all = "camelCase")]
+pub struct AiKeyTestResult {
+    ok: bool,
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    models: Vec<String>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    error: Option<AiKeyErrorKind>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    status: Option<u16>,
+}
+
 #[tauri::command]
 pub async fn system_status(app: AppHandle) -> ApiResult<SystemStatus> {
     platform::system_status(&app).await
@@ -66,18 +95,48 @@ pub async fn keep_screen_on(app: AppHandle, on: bool) -> ApiResult<()> {
     platform::keep_screen_on(&app, on).await
 }
 
+/// Seals the API key in Android Keystore via `KeyVault`; the key never returns to the WebView.
+#[tauri::command]
+pub async fn save_ai_key(app: AppHandle, key: String) -> ApiResult<()> {
+    platform::save_ai_key(&app, key).await
+}
+
+#[tauri::command]
+pub async fn has_ai_key(app: AppHandle) -> ApiResult<bool> {
+    platform::has_ai_key(&app).await
+}
+
+#[tauri::command]
+pub async fn clear_ai_key(app: AppHandle) -> ApiResult<()> {
+    platform::clear_ai_key(&app).await
+}
+
+/// Calls UniFFI `list_models` with the stored key and returns either models or a plain error kind.
+#[tauri::command]
+pub async fn test_ai_key(app: AppHandle, provider: Provider) -> ApiResult<AiKeyTestResult> {
+    platform::test_ai_key(&app, provider).await
+}
+
 #[cfg(target_os = "android")]
 pub use platform::init;
 
 #[cfg(target_os = "android")]
 mod platform {
     use serde::de::DeserializeOwned;
+    use serde::Deserialize;
     use serde_json::{json, Value};
     use tauri::plugin::{Builder, PluginHandle, TauriPlugin};
     use tauri::{AppHandle, Manager, Wry};
+    use wispr_core::rewrite::Provider;
 
-    use super::{Microphone, SettingsTarget, SystemStatus};
+    use super::{AiKeyTestResult, Microphone, SettingsTarget, SystemStatus};
     use crate::error::{ApiError, ApiResult, ErrorKind};
+
+    #[derive(Deserialize)]
+    struct HasKey {
+        #[serde(rename = "hasKey")]
+        has_key: bool,
+    }
 
     struct SystemPlugin(PluginHandle<Wry>);
 
@@ -126,13 +185,31 @@ mod platform {
     pub async fn keep_screen_on(app: &AppHandle, on: bool) -> ApiResult<()> {
         call(app, "keepScreenOn", json!({ "on": on })).await
     }
+
+    pub async fn save_ai_key(app: &AppHandle, key: String) -> ApiResult<()> {
+        call(app, "saveKey", json!({ "key": key })).await
+    }
+
+    pub async fn has_ai_key(app: &AppHandle) -> ApiResult<bool> {
+        let answer: HasKey = call(app, "hasKey", json!({})).await?;
+        Ok(answer.has_key)
+    }
+
+    pub async fn clear_ai_key(app: &AppHandle) -> ApiResult<()> {
+        call(app, "clearKey", json!({})).await
+    }
+
+    pub async fn test_ai_key(app: &AppHandle, provider: Provider) -> ApiResult<AiKeyTestResult> {
+        call(app, "testKey", json!({ "provider": provider })).await
+    }
 }
 
 #[cfg(not(target_os = "android"))]
 mod platform {
     use tauri::AppHandle;
+    use wispr_core::rewrite::Provider;
 
-    use super::{Microphone, Platform, SettingsTarget, SystemStatus};
+    use super::{AiKeyTestResult, Microphone, Platform, SettingsTarget, SystemStatus};
     use crate::error::{ApiError, ApiResult, ErrorKind};
 
     pub fn desktop_status() -> SystemStatus {
@@ -169,6 +246,26 @@ mod platform {
     /// Desktop downloads go on with the screen off, so there is nothing to do.
     pub async fn keep_screen_on(_app: &AppHandle, _on: bool) -> ApiResult<()> {
         Ok(())
+    }
+
+    pub fn desktop_has_key() -> bool {
+        false
+    }
+
+    pub async fn save_ai_key(_app: &AppHandle, _key: String) -> ApiResult<()> {
+        Err(unsupported())
+    }
+
+    pub async fn has_ai_key(_app: &AppHandle) -> ApiResult<bool> {
+        Ok(desktop_has_key())
+    }
+
+    pub async fn clear_ai_key(_app: &AppHandle) -> ApiResult<()> {
+        Err(unsupported())
+    }
+
+    pub async fn test_ai_key(_app: &AppHandle, _provider: Provider) -> ApiResult<AiKeyTestResult> {
+        Err(unsupported())
     }
 }
 
@@ -229,5 +326,55 @@ mod tests {
         let error = platform::unsupported();
         assert_eq!(error.kind, ErrorKind::Unsupported);
         assert_eq!(json!(error)["kind"], "unsupported");
+    }
+
+    #[test]
+    fn ai_key_test_round_trips_through_the_shared_json_fixture() {
+        let fixture: Value = serde_json::from_str(include_str!("../../fixtures/ai-key-test.json"))
+            .expect("valid fixture");
+        let results: Vec<AiKeyTestResult> =
+            serde_json::from_value(fixture.clone()).expect("the answers Kotlin sends");
+        assert_eq!(results.len(), 2);
+        assert!(results[0].ok);
+        assert_eq!(
+            results[0].models,
+            vec![
+                "openai/gpt-4o-mini".to_owned(),
+                "anthropic/claude-3.5-haiku".to_owned(),
+            ]
+        );
+        assert!(!results[1].ok);
+        assert_eq!(results[1].error, Some(AiKeyErrorKind::Provider));
+        assert_eq!(results[1].status, Some(429));
+        assert_eq!(
+            serde_json::to_value(results).expect("serialize key test results"),
+            fixture
+        );
+    }
+
+    #[test]
+    fn ai_key_error_kinds_use_the_names_kotlin_and_the_ui_know() {
+        for (kind, name) in [
+            (AiKeyErrorKind::NoKey, "noKey"),
+            (AiKeyErrorKind::BadKey, "badKey"),
+            (AiKeyErrorKind::Offline, "offline"),
+            (AiKeyErrorKind::Timeout, "timeout"),
+            (AiKeyErrorKind::Provider, "provider"),
+            (AiKeyErrorKind::Empty, "empty"),
+            (AiKeyErrorKind::TooLarge, "tooLarge"),
+            (AiKeyErrorKind::Disabled, "disabled"),
+            (AiKeyErrorKind::Failed, "failed"),
+        ] {
+            let parsed: AiKeyErrorKind =
+                serde_json::from_value(json!(name)).expect("known error kind");
+            assert_eq!(parsed, kind);
+            assert_eq!(json!(kind), name);
+        }
+        assert!(serde_json::from_value::<AiKeyErrorKind>(json!("other")).is_err());
+    }
+
+    #[test]
+    fn desktop_has_no_saved_key() {
+        assert!(!platform::desktop_has_key());
     }
 }
