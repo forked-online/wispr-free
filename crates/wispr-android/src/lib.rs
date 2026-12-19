@@ -1,9 +1,12 @@
 use std::num::NonZeroU8;
+use std::path::Path;
 use std::sync::{Arc, Mutex};
 use thiserror::Error;
 use wispr_core::audio::AudioBuffer;
 use wispr_core::insertion as core_insertion;
 use wispr_core::manifest::ModelManifest;
+use wispr_core::profiles::{AiSettings as CoreAiSettings, Profile as CoreProfile, ProfileStore};
+use wispr_core::rewrite as core_rewrite;
 use wispr_core::store::ModelStore;
 use wispr_core::transcribe::Session;
 use wispr_core::CoreError;
@@ -110,6 +113,78 @@ impl From<Decision> for core_insertion::Decision {
     }
 }
 
+#[derive(Clone, Copy, Debug, Eq, PartialEq, uniffi::Enum)]
+pub enum AiProvider {
+    OpenRouter,
+    OpenCodeGo,
+}
+impl From<core_rewrite::Provider> for AiProvider {
+    fn from(value: core_rewrite::Provider) -> Self {
+        match value {
+            core_rewrite::Provider::OpenRouter => Self::OpenRouter,
+            core_rewrite::Provider::OpenCodeGo => Self::OpenCodeGo,
+        }
+    }
+}
+impl From<AiProvider> for core_rewrite::Provider {
+    fn from(value: AiProvider) -> Self {
+        match value {
+            AiProvider::OpenRouter => Self::OpenRouter,
+            AiProvider::OpenCodeGo => Self::OpenCodeGo,
+        }
+    }
+}
+
+#[derive(Clone, Copy, Debug, Eq, PartialEq, uniffi::Enum)]
+pub enum RewriteMode {
+    Generate,
+    Polish,
+}
+impl From<RewriteMode> for core_rewrite::Mode {
+    fn from(value: RewriteMode) -> Self {
+        match value {
+            RewriteMode::Generate => Self::Generate,
+            RewriteMode::Polish => Self::Polish,
+        }
+    }
+}
+
+#[derive(Clone, Debug, Eq, PartialEq, uniffi::Record)]
+pub struct AiProfile {
+    pub id: String,
+    pub name: String,
+    pub guardrails: String,
+    pub model: Option<String>,
+}
+impl From<CoreProfile> for AiProfile {
+    fn from(value: CoreProfile) -> Self {
+        Self {
+            id: value.id,
+            name: value.name,
+            guardrails: value.guardrails,
+            model: value.model,
+        }
+    }
+}
+
+#[derive(Clone, Debug, Eq, PartialEq, uniffi::Record)]
+pub struct AiSettings {
+    pub enabled: bool,
+    pub provider: AiProvider,
+    pub active: String,
+    pub profiles: Vec<AiProfile>,
+}
+impl From<CoreAiSettings> for AiSettings {
+    fn from(value: CoreAiSettings) -> Self {
+        Self {
+            enabled: value.enabled,
+            provider: value.provider.into(),
+            active: value.active,
+            profiles: value.profiles.into_iter().map(AiProfile::from).collect(),
+        }
+    }
+}
+
 #[derive(Debug, Error, uniffi::Error)]
 pub enum BindError {
     #[error("no active model")]
@@ -123,6 +198,37 @@ pub enum BindError {
     // Not named `message`: that clashes with `Throwable.message` in Kotlin.
     #[error("{detail}")]
     Failed { detail: String },
+    #[error("AI writing is off")]
+    Disabled,
+    #[error("no API key")]
+    NoKey,
+    #[error("the API key was rejected")]
+    BadKey,
+    #[error("offline")]
+    Offline,
+    #[error("timed out")]
+    Timeout,
+    #[error("provider returned status {status}")]
+    Provider { status: i32 },
+    #[error("empty answer")]
+    Empty,
+    #[error("response is too large")]
+    TooLarge,
+}
+
+fn map_rewrite_error(error: core_rewrite::RewriteError) -> BindError {
+    match error {
+        core_rewrite::RewriteError::Disabled => BindError::Disabled,
+        core_rewrite::RewriteError::NoKey => BindError::NoKey,
+        core_rewrite::RewriteError::BadKey => BindError::BadKey,
+        core_rewrite::RewriteError::Offline => BindError::Offline,
+        core_rewrite::RewriteError::Timeout => BindError::Timeout,
+        core_rewrite::RewriteError::Provider(status) => BindError::Provider {
+            status: i32::from(status),
+        },
+        core_rewrite::RewriteError::Empty => BindError::Empty,
+        core_rewrite::RewriteError::TooLarge { .. } => BindError::TooLarge,
+    }
 }
 
 fn map_error(error: CoreError) -> BindError {
@@ -139,7 +245,8 @@ fn map_error(error: CoreError) -> BindError {
         | CoreError::Cancelled
         | CoreError::Http(_)
         | CoreError::Truncated { .. }
-        | CoreError::UnknownModel(_) => BindError::Failed {
+        | CoreError::UnknownModel(_)
+        | CoreError::InvalidProfiles(_) => BindError::Failed {
             detail: error.to_string(),
         },
     }
@@ -164,6 +271,47 @@ pub fn decide(
 #[uniffi::export]
 pub fn verify(expected: Decision, before: FieldSnapshot, after: FieldSnapshot) -> bool {
     core_insertion::verify(&expected.into(), &before.into(), &after.into())
+}
+
+#[uniffi::export]
+pub fn profiles(root: String) -> AiSettings {
+    ProfileStore::new(root).load().into()
+}
+
+#[uniffi::export]
+pub fn list_models(
+    provider: AiProvider,
+    key: String,
+) -> std::result::Result<Vec<String>, BindError> {
+    core_rewrite::list_models(provider.into(), &key).map_err(map_rewrite_error)
+}
+
+#[uniffi::export]
+pub fn rewrite(
+    root: String,
+    key: String,
+    mode: RewriteMode,
+    spoken: String,
+    context: String,
+) -> std::result::Result<String, BindError> {
+    let settings = ProfileStore::new(&root).load();
+    if !settings.enabled {
+        return Err(BindError::Disabled);
+    }
+    let profile = settings.active_profile().ok_or_else(|| BindError::Failed {
+        detail: "no active profile".into(),
+    })?;
+    let session = core_rewrite::session_id(Path::new(&root));
+    core_rewrite::rewrite(
+        settings.provider,
+        &key,
+        &session,
+        profile,
+        mode.into(),
+        &spoken,
+        &context,
+    )
+    .map_err(map_rewrite_error)
 }
 
 #[uniffi::export]
@@ -321,6 +469,125 @@ mod tests {
             active_model(root.path().to_string_lossy().into_owned()),
             None
         );
+    }
+
+    #[test]
+    fn profiles_export_returns_defaults_and_saved_changes() {
+        let root = tempfile::tempdir().unwrap();
+        let path = root.path().to_string_lossy().into_owned();
+        let defaults = profiles(path.clone());
+        assert!(!defaults.enabled);
+        assert_eq!(defaults.provider, AiProvider::OpenRouter);
+        assert_eq!(defaults.active, "office");
+        assert_eq!(defaults.profiles.len(), 2);
+        assert_eq!(defaults.profiles[0].name, "Office");
+        assert_eq!(defaults.profiles[1].guardrails, "Casual, warm, short");
+
+        let store = ProfileStore::new(root.path());
+        store
+            .save_profile(None, "Friends", "Warm", Some("model/a"))
+            .unwrap();
+        store.set_enabled(true).unwrap();
+        store
+            .set_provider(core_rewrite::Provider::OpenCodeGo)
+            .unwrap();
+        let saved = profiles(path);
+        assert!(saved.enabled);
+        assert_eq!(saved.provider, AiProvider::OpenCodeGo);
+        assert_eq!(saved.profiles.len(), 3);
+        assert_eq!(saved.profiles[2].id, "profile-3");
+        assert_eq!(saved.profiles[2].model.as_deref(), Some("model/a"));
+    }
+
+    #[test]
+    fn rewrite_checks_off_key_and_empty_speech_before_any_network() {
+        let root = tempfile::tempdir().unwrap();
+        let path = root.path().to_string_lossy().into_owned();
+        let error = rewrite(
+            path.clone(),
+            "sk-test-key".into(),
+            RewriteMode::Generate,
+            "hello".into(),
+            String::new(),
+        )
+        .expect_err("AI is off by default");
+        assert!(matches!(&error, BindError::Disabled));
+        assert!(!error.to_string().contains("sk-test-key"));
+
+        ProfileStore::new(root.path()).set_enabled(true).unwrap();
+        let error = rewrite(
+            path.clone(),
+            "   ".into(),
+            RewriteMode::Generate,
+            "hello".into(),
+            String::new(),
+        )
+        .expect_err("no key");
+        assert!(matches!(&error, BindError::NoKey));
+
+        let error = rewrite(
+            path,
+            "sk-test-key".into(),
+            RewriteMode::Polish,
+            "  ".into(),
+            "field text".into(),
+        )
+        .expect_err("empty speech");
+        assert!(matches!(&error, BindError::Empty));
+        assert!(!error.to_string().contains("sk-test-key"));
+    }
+
+    #[test]
+    fn rewrite_errors_map_to_plain_bind_kinds() {
+        assert!(matches!(
+            map_rewrite_error(core_rewrite::RewriteError::Disabled),
+            BindError::Disabled
+        ));
+        assert!(matches!(
+            map_rewrite_error(core_rewrite::RewriteError::NoKey),
+            BindError::NoKey
+        ));
+        assert!(matches!(
+            map_rewrite_error(core_rewrite::RewriteError::BadKey),
+            BindError::BadKey
+        ));
+        assert!(matches!(
+            map_rewrite_error(core_rewrite::RewriteError::Offline),
+            BindError::Offline
+        ));
+        assert!(matches!(
+            map_rewrite_error(core_rewrite::RewriteError::Timeout),
+            BindError::Timeout
+        ));
+        assert!(matches!(
+            map_rewrite_error(core_rewrite::RewriteError::Provider(429)),
+            BindError::Provider { status } if status == 429
+        ));
+        assert!(matches!(
+            map_rewrite_error(core_rewrite::RewriteError::Empty),
+            BindError::Empty
+        ));
+        assert!(matches!(
+            map_rewrite_error(core_rewrite::RewriteError::TooLarge { limit: 64 }),
+            BindError::TooLarge
+        ));
+    }
+
+    #[test]
+    fn provider_and_mode_wrappers_convert_both_ways() {
+        for (provider, core) in [
+            (AiProvider::OpenRouter, core_rewrite::Provider::OpenRouter),
+            (AiProvider::OpenCodeGo, core_rewrite::Provider::OpenCodeGo),
+        ] {
+            assert_eq!(core_rewrite::Provider::from(provider), core);
+            assert_eq!(AiProvider::from(core), provider);
+        }
+        for (mode, core) in [
+            (RewriteMode::Generate, core_rewrite::Mode::Generate),
+            (RewriteMode::Polish, core_rewrite::Mode::Polish),
+        ] {
+            assert_eq!(core_rewrite::Mode::from(mode), core);
+        }
     }
 }
 

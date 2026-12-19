@@ -133,6 +133,7 @@ fn api_error(error: CoreError) -> ApiError {
         // Listed one by one so that a new core error has to be mapped here.
         CoreError::Io(_)
         | CoreError::InvalidManifest(_)
+        | CoreError::InvalidProfiles(_)
         | CoreError::InvalidAudio
         | CoreError::NoSpeech
         | CoreError::Transcription(_) => ErrorKind::Internal,
@@ -144,7 +145,7 @@ fn api_error(error: CoreError) -> ApiError {
 }
 
 /// Runs disk and network work on its own thread, so the UI never waits for it.
-async fn blocking<T: Send + 'static>(
+pub(crate) async fn blocking<T: Send + 'static>(
     work: impl FnOnce() -> CoreResult<T> + Send + 'static,
 ) -> ApiResult<T> {
     match tauri::async_runtime::spawn_blocking(work).await {
@@ -394,6 +395,10 @@ mod tests {
             ),
             (CoreError::InvalidAudio, ErrorKind::Internal),
             (CoreError::NoSpeech, ErrorKind::Internal),
+            (
+                CoreError::InvalidProfiles("bad".into()),
+                ErrorKind::Internal,
+            ),
             (
                 CoreError::Transcription("engine".into()),
                 ErrorKind::Internal,
