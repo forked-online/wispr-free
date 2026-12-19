@@ -1,0 +1,224 @@
+//! Numbers from "Compare on your phone" (#93). Never the text: only times and memory.
+
+use serde::{Deserialize, Serialize};
+use std::fs::{self, File};
+use std::io::Read;
+use std::path::Path;
+
+use crate::manifest::{ModelEntry, ModelId, ModelManifest, Status};
+use crate::{CoreError, Result};
+
+pub const RESULTS_FILE: &str = "compare-results.json";
+
+/// One model's last measurement on this phone.
+#[derive(Clone, Debug, Eq, PartialEq, Deserialize, Serialize)]
+pub struct Measurement {
+    pub id: String,
+    pub load_ms: u64,
+    pub transcribe_ms: u64,
+    /// `VmHWM` of the helper process; `None` when the phone didn't report it.
+    pub peak_bytes: Option<u64>,
+    /// Length of the recording the model transcribed.
+    pub audio_ms: u64,
+    /// Seconds since 1970.
+    pub date: u64,
+}
+
+const MAX_RESULTS_BYTES: u64 = 64 * 1024;
+
+#[derive(Deserialize, Serialize)]
+struct ResultsFile {
+    version: u32,
+    results: Vec<Measurement>,
+}
+
+/// A missing, oversized, broken or unknown-version file counts as no measurements.
+pub fn load(root: &Path) -> Vec<Measurement> {
+    let path = root.join(RESULTS_FILE);
+    let Ok(metadata) = fs::symlink_metadata(&path) else {
+        return Vec::new();
+    };
+    if !metadata.is_file() || metadata.len() > MAX_RESULTS_BYTES {
+        return Vec::new();
+    }
+    let mut json = String::new();
+    if let Err(error) =
+        File::open(&path).and_then(|file| file.take(MAX_RESULTS_BYTES).read_to_string(&mut json))
+    {
+        eprintln!("Could not read {RESULTS_FILE}: {error}");
+        return Vec::new();
+    }
+    match serde_json::from_str::<ResultsFile>(&json) {
+        Ok(file)
+            if file.version == 1
+                && file
+                    .results
+                    .iter()
+                    .all(|m| ModelId::try_from(m.id.clone()).is_ok()) =>
+        {
+            file.results
+        }
+        _ => Vec::new(),
+    }
+}
+
+/// Keeps one measurement per model: a new one replaces the old, a failed model loses its old one.
+pub fn record(root: &Path, measured: &[Measurement], failed: &[&str]) -> Result<()> {
+    let mut results = load(root);
+    results.retain(|old| {
+        !failed.contains(&old.id.as_str()) && !measured.iter().any(|new| new.id == old.id)
+    });
+    results.extend_from_slice(measured);
+    let bytes = serde_json::to_vec(&ResultsFile {
+        version: 1,
+        results,
+    })
+    .map_err(|error| CoreError::InvalidManifest(error.to_string()))?;
+    fs::create_dir_all(root)?;
+    crate::install::atomic_write(&root.join(RESULTS_FILE), &bytes)
+}
+
+/// A measured, stable model that kept up with speech on this phone beats the RAM rule; among
+/// those, the one the list ranks highest (largest RAM threshold). Otherwise the RAM rule guesses.
+pub fn recommend<'a>(
+    manifest: &'a ModelManifest,
+    total_ram_bytes: u64,
+    measured: &[Measurement],
+) -> Option<&'a ModelEntry> {
+    manifest
+        .models()
+        .iter()
+        .filter(|entry| {
+            entry.status() == Status::Stable && entry.recommend_min_ram_bytes().is_some()
+        })
+        .filter(|entry| {
+            measured
+                .iter()
+                .any(|m| m.id == entry.id().as_str() && m.transcribe_ms <= m.audio_ms)
+        })
+        .max_by_key(|entry| entry.recommend_min_ram_bytes())
+        .or_else(|| manifest.recommend(total_ram_bytes))
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    fn measurement(id: &str, transcribe_ms: u64, audio_ms: u64) -> Measurement {
+        Measurement {
+            id: id.into(),
+            load_ms: 800,
+            transcribe_ms,
+            peak_bytes: Some(300_000_000),
+            audio_ms,
+            date: 1_766_000_000,
+        }
+    }
+
+    #[test]
+    fn nothing_saved_reads_as_no_measurements() {
+        let root = tempfile::tempdir().unwrap();
+        assert!(load(root.path()).is_empty());
+    }
+
+    #[test]
+    fn a_run_replaces_older_numbers_and_a_failure_drops_them() {
+        let root = tempfile::tempdir().unwrap();
+        record(
+            root.path(),
+            &[measurement("a", 900, 3000), measurement("b", 500, 3000)],
+            &[],
+        )
+        .unwrap();
+        record(root.path(), &[measurement("a", 700, 4000)], &["b"]).unwrap();
+        assert_eq!(load(root.path()), vec![measurement("a", 700, 4000)]);
+    }
+
+    #[test]
+    fn the_file_holds_numbers_only() {
+        let root = tempfile::tempdir().unwrap();
+        record(root.path(), &[measurement("a", 900, 3000)], &[]).unwrap();
+        let saved: serde_json::Value =
+            serde_json::from_str(&std::fs::read_to_string(root.path().join(RESULTS_FILE)).unwrap())
+                .unwrap();
+        assert_eq!(
+            saved,
+            serde_json::json!({"version": 1, "results": [{
+                "id": "a", "load_ms": 800, "transcribe_ms": 900, "peak_bytes": 300_000_000,
+                "audio_ms": 3000, "date": 1_766_000_000
+            }]})
+        );
+    }
+
+    #[test]
+    fn a_broken_oversized_or_unknown_version_file_counts_as_none() {
+        let root = tempfile::tempdir().unwrap();
+        let path = root.path().join(RESULTS_FILE);
+        for bad in [
+            "{".to_owned(),
+            r#"{"version":2,"results":[]}"#.to_owned(),
+            format!(
+                r#"{{"version":1,"results":[],"pad":"{}"}}"#,
+                "x".repeat(70_000)
+            ),
+            r#"{"version":1,"results":[{"id":"../x","load_ms":1,"transcribe_ms":1,"peak_bytes":null,"audio_ms":1,"date":1}]}"#.to_owned(),
+        ] {
+            std::fs::write(&path, bad).unwrap();
+            assert!(load(root.path()).is_empty());
+        }
+        record(root.path(), &[measurement("a", 1, 1)], &[]).unwrap();
+        assert_eq!(load(root.path()).len(), 1, "a broken file is replaced");
+    }
+
+    fn manifest() -> ModelManifest {
+        let model = |id: &str, threshold: u64, status: &str| {
+            serde_json::json!({
+                "id": id, "tier": "standard", "status": status, "languages": ["en"], "license": "MIT",
+                "attribution": "test", "recommend_min_ram_bytes": threshold,
+                "engine": {"type":"moonshine-v2", "encoder":"m.bin", "merged_decoder":"m.bin", "tokens":"m.bin"},
+                "files": [{"name":"m.bin", "url":"https://huggingface.co/t/m/resolve/0123456789abcdef0123456789abcdef01234567/m.bin",
+                    "sha256":"0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef", "size_bytes":1}]
+            })
+        };
+        ModelManifest::parse(
+            &serde_json::json!({"version": 1, "models": [
+                model("lite", 0, "stable"),
+                model("standard", 6_000_000_000, "stable"),
+                model("high", 12_000_000_000, "stable"),
+                model("trial", 0, "testing"),
+            ]})
+            .to_string(),
+        )
+        .unwrap()
+    }
+
+    fn pick(ram: u64, measured: &[Measurement]) -> Option<String> {
+        let manifest = manifest();
+        recommend(&manifest, ram, measured).map(|entry| entry.id().to_string())
+    }
+
+    #[test]
+    fn without_measurements_the_ram_rule_guesses() {
+        assert_eq!(pick(8_000_000_000, &[]).as_deref(), Some("standard"));
+    }
+
+    #[test]
+    fn a_measured_model_that_keeps_up_with_speech_wins_over_the_ram_guess() {
+        // The RAM rule says "standard"; on this phone "high" kept up and "standard" didn't run.
+        let measured = [
+            measurement("high", 2900, 3000),
+            measurement("lite", 300, 3000),
+        ];
+        assert_eq!(pick(8_000_000_000, &measured).as_deref(), Some("high"));
+    }
+
+    #[test]
+    fn slower_than_speech_testing_and_unknown_models_are_not_picked() {
+        let measured = [
+            measurement("high", 3100, 3000),
+            measurement("trial", 100, 3000),
+            measurement("gone", 100, 3000),
+        ];
+        assert_eq!(pick(8_000_000_000, &measured).as_deref(), Some("standard"));
+    }
+}
