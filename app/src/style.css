@@ -42,6 +42,80 @@ body {
   margin: 0;
 }
 
+/* Splash screen: dark in light mode too, so there is never a white flash before first paint. */
+html.launching,
+html.launching body {
+  background: var(--ink);
+}
+
+.splash {
+  position: fixed;
+  inset: 0;
+  z-index: 100;
+  overflow: hidden;
+  background: var(--ink);
+  cursor: pointer;
+  user-select: none;
+  -webkit-tap-highlight-color: transparent;
+}
+
+/* Centered at 192px so the five bars (144px wide) match Android's 288dp native splash icon. */
+.splash-logo {
+  position: absolute;
+  top: 50%;
+  left: 50%;
+  width: 192px;
+  height: 192px;
+  margin: -96px 0 0 -96px;
+  overflow: visible;
+  transform-origin: center;
+}
+
+.splash-logo rect {
+  transform-box: fill-box;
+  transform-origin: center;
+}
+
+.splash-defs {
+  position: absolute;
+  width: 0;
+  height: 0;
+}
+
+.splash-wordmark {
+  position: absolute;
+  top: calc(50% + 112px);
+  right: 0;
+  left: 0;
+  display: flex;
+  justify-content: center;
+  height: 56px;
+  color: var(--cream);
+  font: 900 31px/56px "Inter", system-ui, sans-serif;
+}
+
+.splash-slot {
+  position: relative;
+  height: 56px;
+}
+
+.splash-slot:last-child {
+  color: #9a83ff;
+}
+
+.splash-slot span {
+  position: absolute;
+  top: 0;
+  left: 50%;
+  white-space: pre;
+  transform: translateX(-50%);
+  opacity: 0;
+}
+
+.splash-slot span:lang(ta) {
+  font-size: 24px;
+}
+
 h1, h2, p, ol, ul, dl, dd, fieldset {
   margin: 0;
   padding: 0;
