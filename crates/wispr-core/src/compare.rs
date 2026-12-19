@@ -5,7 +5,7 @@ use std::fs::{self, File};
 use std::io::Read;
 use std::path::Path;
 
-use crate::manifest::{ModelEntry, ModelId, ModelManifest, Status};
+use crate::manifest::{ModelEntry, ModelId, ModelManifest, Status, Tier};
 use crate::{CoreError, Result};
 
 pub const RESULTS_FILE: &str = "compare-results.json";
@@ -88,15 +88,21 @@ pub fn recommend<'a>(
     manifest
         .models()
         .iter()
-        .filter(|entry| {
-            entry.status() == Status::Stable && entry.recommend_min_ram_bytes().is_some()
-        })
+        // A model measured on this phone needs no RAM threshold: Parakeet 0.6B has none (#93).
+        .filter(|entry| entry.status() == Status::Stable)
         .filter(|entry| {
             measured
                 .iter()
                 .any(|m| m.id == entry.id().as_str() && m.transcribe_ms <= m.audio_ms)
         })
-        .max_by_key(|entry| entry.recommend_min_ram_bytes())
+        .max_by_key(|entry| {
+            let accuracy = match entry.tier() {
+                Tier::High => 2,
+                Tier::Standard => 1,
+                Tier::Lite => 0,
+            };
+            (accuracy, entry.recommend_min_ram_bytes())
+        })
         .or_else(|| manifest.recommend(total_ram_bytes))
 }
 
@@ -171,9 +177,9 @@ mod tests {
     }
 
     fn manifest() -> ModelManifest {
-        let model = |id: &str, threshold: u64, status: &str| {
+        let model = |id: &str, tier: &str, threshold: Option<u64>, status: &str| {
             serde_json::json!({
-                "id": id, "tier": "standard", "status": status, "languages": ["en"], "license": "MIT",
+                "id": id, "tier": tier, "status": status, "languages": ["en"], "license": "MIT",
                 "attribution": "test", "recommend_min_ram_bytes": threshold,
                 "engine": {"type":"moonshine-v2", "encoder":"m.bin", "merged_decoder":"m.bin", "tokens":"m.bin"},
                 "files": [{"name":"m.bin", "url":"https://huggingface.co/t/m/resolve/0123456789abcdef0123456789abcdef01234567/m.bin",
@@ -182,10 +188,12 @@ mod tests {
         };
         ModelManifest::parse(
             &serde_json::json!({"version": 1, "models": [
-                model("lite", 0, "stable"),
-                model("standard", 6_000_000_000, "stable"),
-                model("high", 12_000_000_000, "stable"),
-                model("trial", 0, "testing"),
+                model("lite", "lite", Some(0), "stable"),
+                model("standard", "standard", Some(6_000_000_000), "stable"),
+                model("high", "high", Some(12_000_000_000), "stable"),
+                // Like Parakeet 0.6B: never guessed by the RAM rule, but can be measured.
+                model("unguessed", "high", None, "stable"),
+                model("trial", "lite", Some(0), "testing"),
             ]})
             .to_string(),
         )
@@ -220,5 +228,15 @@ mod tests {
             measurement("gone", 100, 3000),
         ];
         assert_eq!(pick(8_000_000_000, &measured).as_deref(), Some("standard"));
+    }
+
+    #[test]
+    fn a_measured_model_without_a_ram_threshold_can_be_recommended() {
+        // #93: the RAM rule never picks Parakeet 0.6B; a phone that runs it fast should.
+        let measured = [
+            measurement("unguessed", 2000, 3000),
+            measurement("lite", 300, 3000),
+        ];
+        assert_eq!(pick(4_000_000_000, &measured).as_deref(), Some("unguessed"));
     }
 }
