@@ -27,6 +27,7 @@ class DictationControllerTest {
     private val notices = mutableListOf<NoticeKind>()
     private val phases = mutableListOf<String>()
     private val copied = mutableListOf<String>()
+    private val chosen = CopyOnWriteArrayList<AiProfileChoice>()
     private val log = CopyOnWriteArrayList<String>()
     private val closed = CountDownLatch(1)
     private var appOpened = 0
@@ -44,6 +45,44 @@ class DictationControllerTest {
     @After fun tearDown() {
         source.unblock.countDown()
         controller.shutdown()
+    }
+
+    @Test fun closeMenuAfterHoldRendersThePlainBubble() {
+        controller.dispatch(Event.FieldFocused(1))
+        controller.onHold()
+        assertEquals(Phase.Choosing, controller.state.phase)
+        controller.closeMenu()
+        assertEquals(Phase.Ready, controller.state.phase)
+        assertEquals(listOf("Ready", "Choosing", "Ready"), phases)
+        assertTrue(source.calls.isEmpty())
+    }
+
+    @Test fun chooseProfileSetsItActiveAndReturnsToReadyWithoutRecording() {
+        controller.dispatch(Event.FieldFocused(1))
+        controller.onHold()
+        controller.chooseProfile("friendly")
+        assertEquals(Phase.Ready, controller.state.phase)
+        runUntil { chosen.isNotEmpty() }
+        assertEquals("friendly", fakeAi.active)
+        assertEquals(listOf(AiProfileChoice("friendly", "Friendly", "#53e0a4")), chosen.toList())
+        assertEquals("Ready", phases.last())
+        assertTrue(source.calls.isEmpty())
+    }
+
+    @Test fun moreProfilesClosesTheMenuAndOpensTheApp() {
+        controller.dispatch(Event.FieldFocused(1))
+        controller.onHold()
+        controller.moreProfiles()
+        assertEquals(Phase.Ready, controller.state.phase)
+        assertEquals(1, appOpened)
+    }
+
+    @Test fun holdOpensNothingWhileAiWritingIsOff() {
+        fakeAi.enabled = false
+        controller.dispatch(Event.FieldFocused(1))
+        controller.onHold()
+        assertEquals(Phase.Ready, controller.state.phase)
+        assertEquals(listOf("Ready"), phases)
     }
 
     @Test fun tapSpeakConfirmInserts() {
@@ -302,6 +341,7 @@ class DictationControllerTest {
         override fun notice(kind: NoticeKind) { notices += kind }
         override fun render(state: SessionState) { phases += state.phase.javaClass.simpleName }
         override fun showLevel(level: Float) = Unit
+        override fun profileChosen(choice: AiProfileChoice) { chosen += choice }
         override fun post(task: () -> Unit) { main += task }
         override fun log(line: String) { log += line }
 
@@ -321,6 +361,11 @@ class DictationControllerTest {
         val inputs = CopyOnWriteArrayList<RewriteInput>()
         val threads = CopyOnWriteArrayList<String>()
         var failure: RewriteFailure? = null
+        @Volatile var enabled = true
+        @Volatile var active = "office"
+        private val all = listOf(AiProfileChoice("office", "Office", "#6a48ff"), AiProfileChoice("friendly", "Friendly", "#53e0a4"))
+        override fun profiles() = if (enabled) AiProfiles(active, all) else null
+        override fun setActive(id: String) = all.firstOrNull { it.id == id }?.also { active = it.id }
         override fun activeProfileName() = "Office"
         override fun cycleProfile() = "Friendly"
         override fun rewrite(input: RewriteInput): String {

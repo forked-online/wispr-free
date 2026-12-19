@@ -1,4 +1,4 @@
-import type { AiKeyErrorKind, AiProvider, ApiError, ModelView } from "./api";
+import type { AiKeyErrorKind, AiProfile, AiProvider, ApiError, ModelView } from "./api";
 import type { DownloadOutcome } from "./actions";
 import { spaceNeeded } from "./setup";
 
@@ -90,6 +90,29 @@ export function downloadText(outcome: DownloadOutcome, model: ModelView, active:
 export const AI_MAX_NAME_CHARS = 40;
 export const AI_MAX_PROMPT_CHARS = 4000;
 export const AI_MAX_PROFILES = 20;
+
+/** Profile colours, same order as `PALETTE` in crates/wispr-core/src/profiles.rs. */
+export const PROFILE_COLORS: ReadonlyArray<{ value: string; name: string }> = [
+  { value: "#6a48ff", name: "Violet" },
+  { value: "#53e0a4", name: "Mint" },
+  { value: "#ffd23f", name: "Sun" },
+  { value: "#ff5f6d", name: "Coral" },
+  { value: "#4cc3ff", name: "Sky" },
+  { value: "#ff8a3d", name: "Orange" },
+  { value: "#e05bd6", name: "Pink" },
+  { value: "#b8c0cc", name: "Grey" },
+];
+
+/** The saved colour, or the palette entry for the profile's position (as the Rust side does). */
+export const profileColor = (profile: AiProfile, index: number): string =>
+  profile.color ?? PROFILE_COLORS[index % PROFILE_COLORS.length]!.value;
+
+/** The colour a new profile gets: the first one no profile shows yet. */
+export function firstUnusedColor(profiles: readonly AiProfile[]): string {
+  const used = profiles.map(profileColor);
+  return (PROFILE_COLORS.find((color) => !used.includes(color.value))
+    ?? PROFILE_COLORS[profiles.length % PROFILE_COLORS.length]!).value;
+}
 
 export const AI_PROVIDERS: ReadonlyArray<{ id: AiProvider; name: string }> = [
   { id: "openrouter", name: "OpenRouter" },

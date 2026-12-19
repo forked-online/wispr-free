@@ -193,6 +193,27 @@ class SessionMachineTest {
     }
 
     @Test
+    fun closeMenuLeavesChoosingForReady() {
+        val choosing = SessionState(focusedField = 4L, phase = Phase.Choosing)
+        assertEquals(Transition(choosing.copy(phase = Phase.Ready), emptyList()), reduce(choosing, Event.CloseMenu))
+    }
+
+    @Test
+    fun closeMenuIsIgnoredOutsideChoosing() {
+        listOf(
+            SessionState(focusedField = 4L),
+            SessionState(focusedField = 4L, phase = Phase.Recording(1L, 4L)),
+            SessionState(focusedField = 4L, phase = Phase.Transcribing(1L, 4L)),
+            SessionState(focusedField = 4L, phase = Phase.Inserting(1L)),
+            SessionState(focusedField = 4L, phase = Phase.Rewriting(1L, "words")),
+            SessionState(focusedField = 4L, phase = Phase.Inserted(1L)),
+            SessionState(focusedField = 4L, phase = Phase.Fallback(1L, "words", InsertProblem.FIELD_CHANGED)),
+        ).forEach { state ->
+            assertEquals("${state.phase}", Transition(state, emptyList()), reduce(state, Event.CloseMenu))
+        }
+    }
+
+    @Test
     fun randomEventsNeverLeakTheMicOrInsertTwice() {
         val random = Random(4217)
         // Mostly the current session, sometimes a stale one.

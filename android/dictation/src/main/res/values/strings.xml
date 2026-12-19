@@ -21,6 +21,10 @@
     <string name="overlay_undo">Undo</string>
     <string name="overlay_profile">Profile</string>
     <string name="overlay_change_profile">Switch profile and regenerate</string>
+    <string name="overlay_profile_option">Profile: %1$s. Choose another profile</string>
+    <string name="overlay_more_profiles">More…</string>
+    <string name="overlay_more_profiles_description">More profiles in Wispr Free</string>
+    <string name="notice_profile">Profile: %1$s</string>
     <string name="overlay_writing_done">Message generated</string>
     <string name="overlay_polishing_done">Message polished</string>
     <string name="overlay_copy_again">Copy again</string>

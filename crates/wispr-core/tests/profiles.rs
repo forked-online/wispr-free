@@ -1,6 +1,6 @@
 use std::fs;
 use wispr_core::profiles::{
-    AiSettings, Profile, ProfileStore, MAX_NAME_CHARS, MAX_PROFILES, MAX_PROMPT_CHARS,
+    AiSettings, Profile, ProfileStore, MAX_NAME_CHARS, MAX_PROFILES, MAX_PROMPT_CHARS, PALETTE,
 };
 use wispr_core::rewrite::Provider;
 use wispr_core::CoreError;
@@ -36,12 +36,16 @@ fn defaults_on_first_read_use_the_prototype_texts() {
         .iter()
         .map(|profile| profile.name.as_str())
         .collect();
-    assert_eq!(names, vec!["Office", "Friendly"]);
+    assert_eq!(names, vec!["Office", "Friendly", "Vibe coding"]);
     assert_eq!(
         settings.profiles[0].guardrails,
         "Professional but human. Short sentences. No emojis. Never invent facts, dates or numbers I didn't say. Keep my meaning; fix grammar and word choice. Indian English is fine."
     );
     assert_eq!(settings.profiles[1].guardrails, "Casual, warm, short");
+    assert!(settings.profiles[2]
+        .guardrails
+        .starts_with("I'm describing a software problem or task out loud for an AI coding agent."));
+    assert_eq!(settings.profiles[2].id, "vibe-coding");
     assert!(settings
         .profiles
         .iter()
@@ -66,12 +70,14 @@ fn save_round_trips_and_writes_the_json_contract() {
                 name: "Office".into(),
                 guardrails: "Clear.".into(),
                 model: Some("openai/gpt-4o-mini".into()),
+                color: None,
             },
             Profile {
                 id: "friendly".into(),
                 name: "Friendly".into(),
                 guardrails: String::new(),
                 model: None,
+                color: None,
             },
         ],
     };
@@ -84,7 +90,7 @@ fn save_round_trips_and_writes_the_json_contract() {
     assert_eq!(
         raw,
         serde_json::json!({
-            "version": 1,
+            "version": 2,
             "enabled": true,
             "provider": "opencode-go",
             "active": "friendly",
@@ -197,6 +203,7 @@ fn profiles_ids_active_and_count_are_validated() {
             name: format!("Profile {index}"),
             guardrails: String::new(),
             model: None,
+            color: None,
         })
         .collect();
     many.active = "p-0".into();
@@ -247,15 +254,15 @@ fn profile_crud_keeps_one_active_and_refuses_to_delete_the_last() {
     let store = ProfileStore::new(root.path());
 
     let created = store
-        .save_profile(None, "Friends", "Warm and brief", Some("model/a"))
+        .save_profile(None, "Friends", "Warm and brief", Some("model/a"), None)
         .expect("create");
-    assert_eq!(created.profiles.len(), 3);
-    let new_id = created.profiles[2].id.clone();
-    assert_eq!(new_id, "profile-3");
+    assert_eq!(created.profiles.len(), 4);
+    let new_id = created.profiles[3].id.clone();
+    assert_eq!(new_id, "profile-4");
     assert_eq!(created.active, "office");
 
     let updated = store
-        .save_profile(Some(&new_id), "Close friends", "Warm", None)
+        .save_profile(Some(&new_id), "Close friends", "Warm", None, None)
         .expect("update");
     let profile = updated
         .profiles
@@ -269,18 +276,21 @@ fn profile_crud_keeps_one_active_and_refuses_to_delete_the_last() {
     let activated = store.set_active(&new_id).expect("activate");
     assert_eq!(activated.active, new_id);
     let deleted = store.delete_profile(&new_id).expect("delete active");
-    assert_eq!(deleted.profiles.len(), 2);
+    assert_eq!(deleted.profiles.len(), 3);
     assert_eq!(deleted.active, "office", "another profile becomes active");
     assert!(matches!(
         store.delete_profile("missing"),
         Err(CoreError::InvalidProfiles(_))
     ));
     assert!(matches!(
-        store.save_profile(Some("missing"), "X", "", None),
+        store.save_profile(Some("missing"), "X", "", None, None),
         Err(CoreError::InvalidProfiles(_))
     ));
 
     store.delete_profile("friendly").expect("delete friendly");
+    store
+        .delete_profile("vibe-coding")
+        .expect("delete vibe coding");
     assert!(matches!(
         store.delete_profile("office"),
         Err(CoreError::InvalidProfiles(_))
@@ -294,12 +304,12 @@ fn creation_stops_at_twenty_profiles() {
     let store = ProfileStore::new(root.path());
     while store.load().profiles.len() < MAX_PROFILES {
         store
-            .save_profile(None, "Extra", "", None)
+            .save_profile(None, "Extra", "", None, None)
             .expect("create profile");
     }
     assert_eq!(store.load().profiles.len(), MAX_PROFILES);
     assert!(matches!(
-        store.save_profile(None, "Too many", "", None),
+        store.save_profile(None, "Too many", "", None, None),
         Err(CoreError::InvalidProfiles(_))
     ));
 }
@@ -346,4 +356,157 @@ fn failed_save_leaves_the_previous_file_intact() {
     ));
     assert_eq!(fs::read(store.path()).expect("file"), before);
     assert!(store.load().enabled);
+}
+
+#[test]
+fn display_colour_falls_back_to_the_palette_by_index() {
+    assert_eq!(PALETTE.len(), 8);
+    let defaults = AiSettings::default();
+    assert_eq!(defaults.profiles[0].color.as_deref(), Some("#6a48ff"));
+    assert_eq!(defaults.profiles[1].color.as_deref(), Some("#53e0a4"));
+    let plain = Profile {
+        id: "p".into(),
+        name: "P".into(),
+        guardrails: String::new(),
+        model: None,
+        color: None,
+    };
+    assert_eq!(plain.display_color(0), PALETTE[0]);
+    assert_eq!(plain.display_color(3), PALETTE[3]);
+    assert_eq!(plain.display_color(9), PALETTE[1]);
+    let coloured = Profile {
+        color: Some("#ff8a3d".into()),
+        ..plain
+    };
+    assert_eq!(coloured.display_color(0), "#ff8a3d");
+}
+
+#[test]
+fn colours_outside_the_palette_are_rejected() {
+    let root = tempfile::tempdir().expect("root");
+    let store = ProfileStore::new(root.path());
+    for bad in ["#123456", "red", "", "#6A48FF "] {
+        let mut settings = store.load();
+        settings.profiles[0].color = Some(bad.into());
+        assert!(
+            matches!(store.save(&settings), Err(CoreError::InvalidProfiles(_))),
+            "{bad:?}"
+        );
+        assert!(matches!(
+            store.save_profile(Some("office"), "Office", "", None, Some(bad)),
+            Err(CoreError::InvalidProfiles(_))
+        ));
+    }
+    let raw = r##"{"version":1,"enabled":true,"provider":"openrouter","active":"office","profiles":[{"id":"office","name":"Office","guardrails":"","model":null,"color":"#000000"}]}"##;
+    fs::write(store.path(), raw).expect("write");
+    assert_eq!(store.load(), AiSettings::default());
+}
+
+#[test]
+fn an_old_file_without_colours_still_loads() {
+    let root = tempfile::tempdir().expect("root");
+    let store = ProfileStore::new(root.path());
+    fs::write(
+        store.path(),
+        r#"{"version":1,"enabled":true,"provider":"openrouter","active":"work","profiles":[{"id":"work","name":"Work","guardrails":"Short.","model":null},{"id":"home","name":"Home","guardrails":"","model":null}]}"#,
+    )
+    .expect("old file");
+    let loaded = store.load();
+    assert!(loaded.enabled);
+    assert_eq!(loaded.active, "work");
+    assert_eq!(
+        loaded.profiles.len(),
+        3,
+        "a version-1 file gets the Vibe coding preset"
+    );
+    assert!(loaded.profiles[..2]
+        .iter()
+        .all(|profile| profile.color.is_none()));
+    assert_eq!(loaded.profiles[1].display_color(1), PALETTE[1]);
+}
+
+#[test]
+fn save_profile_keeps_picks_and_assigns_colours() {
+    let root = tempfile::tempdir().expect("root");
+    let store = ProfileStore::new(root.path());
+
+    let created = store
+        .save_profile(None, "Family", "", None, None)
+        .expect("create");
+    assert_eq!(
+        created.profiles[2].color.as_deref(),
+        Some("#ffd23f"),
+        "first colour no other profile uses"
+    );
+
+    let picked = store
+        .save_profile(Some("office"), "Office", "", None, Some("#4cc3ff"))
+        .expect("pick");
+    assert_eq!(picked.profiles[0].color.as_deref(), Some("#4cc3ff"));
+    let kept = store
+        .save_profile(Some("office"), "Work", "", None, None)
+        .expect("rename keeps colour");
+    assert_eq!(kept.profiles[0].color.as_deref(), Some("#4cc3ff"));
+    assert_eq!(store.load().profiles[0].color.as_deref(), Some("#4cc3ff"));
+
+    let shared = store
+        .save_profile(Some("friendly"), "Friendly", "", None, Some("#4cc3ff"))
+        .expect("a used colour is allowed");
+    assert_eq!(shared.profiles[1].color.as_deref(), Some("#4cc3ff"));
+
+    let raw: serde_json::Value =
+        serde_json::from_slice(&fs::read(store.path()).expect("profiles.json")).expect("json");
+    assert_eq!(raw["profiles"][0]["color"], "#4cc3ff");
+}
+
+const OLD_FILE: &str = r#"{"version":1,"enabled":true,"provider":"openrouter","active":"work","profiles":[{"id":"work","name":"Work","guardrails":"Short.","model":null},{"id":"home","name":"Home","guardrails":"","model":null}]}"#;
+
+#[test]
+fn version_one_files_get_the_vibe_coding_preset_once() {
+    let root = tempfile::tempdir().expect("root");
+    let store = ProfileStore::new(root.path());
+    fs::write(store.path(), OLD_FILE).expect("old file");
+    let loaded = store.load();
+    let ids: Vec<&str> = loaded.profiles.iter().map(|p| p.id.as_str()).collect();
+    assert_eq!(ids, vec!["work", "home", "vibe-coding"]);
+    assert_eq!(loaded.profiles[2].name, "Vibe coding");
+    assert_eq!(loaded.active, "work", "the active profile does not change");
+
+    let saved = store.save(&loaded).expect("save");
+    let raw: serde_json::Value =
+        serde_json::from_slice(&fs::read(store.path()).expect("profiles.json")).expect("json");
+    assert_eq!(raw["version"], 2);
+    assert_eq!(store.load(), saved);
+
+    let deleted = store.delete_profile("vibe-coding").expect("delete preset");
+    assert!(deleted.profiles.iter().all(|p| p.id != "vibe-coding"));
+    assert_eq!(store.load(), deleted, "a deleted preset stays deleted");
+}
+
+#[test]
+fn a_full_version_one_file_gets_no_extra_profile() {
+    let root = tempfile::tempdir().expect("root");
+    let store = ProfileStore::new(root.path());
+    let profiles: Vec<serde_json::Value> = (0..MAX_PROFILES)
+        .map(|index| serde_json::json!({"id": format!("p{index}"), "name": format!("P{index}"), "guardrails": "", "model": null}))
+        .collect();
+    let file = serde_json::json!({"version":1,"enabled":false,"provider":"openrouter","active":"p0","profiles":profiles});
+    fs::write(store.path(), file.to_string()).expect("full file");
+    let loaded = store.load();
+    assert_eq!(loaded.profiles.len(), MAX_PROFILES);
+    assert!(loaded.profiles.iter().all(|p| p.id != "vibe-coding"));
+}
+
+#[test]
+fn a_version_one_file_that_already_has_the_preset_id_keeps_its_own() {
+    let root = tempfile::tempdir().expect("root");
+    let store = ProfileStore::new(root.path());
+    fs::write(
+        store.path(),
+        r#"{"version":1,"enabled":false,"provider":"openrouter","active":"vibe-coding","profiles":[{"id":"vibe-coding","name":"Mine","guardrails":"x","model":null}]}"#,
+    )
+    .expect("file");
+    let loaded = store.load();
+    assert_eq!(loaded.profiles.len(), 1);
+    assert_eq!(loaded.profiles[0].name, "Mine");
 }

@@ -16,20 +16,6 @@
         android:visibility="gone" />
 
     <LinearLayout
-        android:id="@+id/ai_menu"
-        android:layout_width="wrap_content"
-        android:layout_height="wrap_content"
-        android:background="@drawable/panel_card"
-        android:orientation="vertical"
-        android:padding="8dp"
-        android:visibility="gone">
-
-        <TextView android:id="@+id/generate" style="@style/OverlayTextButton" android:layout_width="match_parent" android:layout_height="48dp" android:text="@string/overlay_generate" />
-        <TextView android:id="@+id/polish" style="@style/OverlayTextButton" android:layout_width="match_parent" android:layout_height="48dp" android:text="@string/overlay_polish" />
-        <TextView android:id="@+id/stt" style="@style/OverlayTextButton" android:layout_width="match_parent" android:layout_height="48dp" android:text="@string/overlay_speech_to_text" />
-    </LinearLayout>
-
-    <LinearLayout
         android:id="@+id/recording"
         android:layout_width="match_parent"
         android:layout_height="56dp"

@@ -259,7 +259,9 @@ describe("AI writing profiles", () => {
   });
 
   it("deletes a profile only after confirmation and prevents deleting the last one", async () => {
-    await openAiWriting();
+    await openAiWriting((phone) => {
+      phone.ai.profiles = phone.ai.profiles.filter((profile) => profile.id !== "vibe-coding");
+    });
     fireEvent.click(profileCard("Friendly").getByRole("button", { name: "Edit" }));
     await heading("Profile: Friendly");
 
@@ -294,5 +296,50 @@ describe("AI writing profiles", () => {
     });
     expect((screen.getByRole("button", { name: "+ New profile" }) as HTMLButtonElement).disabled).toBe(true);
     expect(screen.getByText(/up to 20 profiles/)).toBeTruthy();
+  });
+
+  it("saves the colour swatch picked in the editor", async () => {
+    await openAiWriting();
+    fireEvent.click(profileCard("Office").getByRole("button", { name: "Edit" }));
+    await heading("Profile: Office");
+    const colours = within(screen.getByRole("radiogroup", { name: "Colour" }));
+    expect(colours.getAllByRole("radio")).toHaveLength(8);
+    expect(colours.getByRole("radio", { name: "Violet" }).getAttribute("aria-checked")).toBe("true");
+
+    fireEvent.click(colours.getByRole("radio", { name: "Sky" }));
+    expect(colours.getByRole("radio", { name: "Sky" }).getAttribute("aria-checked")).toBe("true");
+    expect(colours.getByRole("radio", { name: "Violet" }).getAttribute("aria-checked")).toBe("false");
+    click("Save");
+
+    await waitFor(() =>
+      expect(api.saveProfile).toHaveBeenCalledWith(expect.objectContaining({ id: "office", color: "#4cc3ff" })),
+    );
+    await heading("AI writing");
+    fireEvent.click(profileCard("Office").getByRole("button", { name: "Edit" }));
+    await heading("Profile: Office");
+    expect(screen.getByRole("radio", { name: "Sky" }).getAttribute("aria-checked")).toBe("true");
+  });
+
+  it("dims colours another profile uses but still allows them", async () => {
+    await openAiWriting();
+    fireEvent.click(profileCard("Office").getByRole("button", { name: "Edit" }));
+    await heading("Profile: Office");
+    const mint = screen.getByRole("radio", { name: "Mint (used by Friendly)" });
+    expect(mint.getAttribute("data-used")).toBe("true");
+    expect(screen.getByRole("radio", { name: "Violet" }).getAttribute("data-used")).toBe("false");
+    expect(screen.getByRole("radio", { name: "Coral" }).getAttribute("data-used")).toBe("false");
+
+    fireEvent.click(mint);
+    click("Save");
+    await waitFor(() =>
+      expect(api.saveProfile).toHaveBeenCalledWith(expect.objectContaining({ id: "office", color: "#53e0a4" })),
+    );
+  });
+
+  it("offers the first unused colour for a new profile", async () => {
+    await openAiWriting();
+    click("+ New profile");
+    await heading("New profile");
+    expect(screen.getByRole("radio", { name: "Coral" }).getAttribute("aria-checked")).toBe("true");
   });
 });

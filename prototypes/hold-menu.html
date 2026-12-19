@@ -1,0 +1,276 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1">
+<title>Wispr Free: hold menu around the icon (prototype)</title>
+<!-- Clickable prototype, 2026-12-20. No network calls. Replaces the "fan" box from ai-rewrite.html.
+     Layout A (arc) chosen 2026-12-20; 4th option "Profile" and profile colours added the same day. -->
+<style>
+  :root{--ink:#0f0e13;--cream:#f4f0e8;--violet:#6a48ff;--mint:#53e0a4;--sun:#ffd23f;--rec:#ff5f6d;--soft:#a7a3b3;--line:#26232f;--panel:#17151d;--pc:#6a48ff}
+  *{box-sizing:border-box}
+  body{margin:0;background:#0b0a0e;color:var(--cream);font:15px/1.45 system-ui,sans-serif;display:flex;gap:40px;justify-content:center;padding:32px 20px;flex-wrap:wrap}
+  h1{font-size:22px;margin:0 0 6px} h2{font-size:16px;margin:22px 0 6px;color:var(--sun)}
+  .spec{max-width:540px} .spec p,.spec li{color:#d8d4cc} .spec code{background:var(--line);padding:1px 5px;border-radius:4px}
+  .phone{width:360px;height:740px;border-radius:36px;border:10px solid #000;background:#ece5dd;position:relative;overflow:hidden;color:#111;box-shadow:0 20px 60px #0008;user-select:none}
+  .bar{background:#075e54;color:#fff;padding:14px 16px;font-weight:600}
+  .chat{padding:12px;display:flex;flex-direction:column;gap:8px}
+  .m{max-width:78%;padding:8px 10px;border-radius:10px;background:#fff;box-shadow:0 1px 1px #0002}
+  .m.me{align-self:flex-end;background:#dcf8c6}
+  .compose{position:absolute;left:0;right:0;bottom:0;display:flex;gap:8px;padding:8px;background:#f0f0f0}
+  .field{flex:1;background:#fff;border-radius:22px;padding:10px 14px;min-height:42px;color:#555}
+  .dim{position:absolute;inset:0;background:#0000;transition:background .18s;pointer-events:none}
+  .dim.on{background:#0f0e1340}
+  /* The ring in the active profile's colour is always there while AI writing is on. */
+  .bubble{position:absolute;width:52px;height:52px;border-radius:16px;background:var(--ink);display:grid;place-items:center;cursor:grab;touch-action:none;z-index:3;
+          box-shadow:0 0 0 3px var(--pc),0 4px 14px #0006;transition:transform .15s,box-shadow .25s}
+  .bubble.off{box-shadow:0 4px 14px #0006}
+  .bubble.held{transform:scale(1.08);box-shadow:0 0 0 3px var(--pc),0 0 0 8px color-mix(in srgb,var(--pc) 35%,transparent),0 6px 18px #0008}
+  .bubble.snap{transition:left .18s ease-out,transform .15s,box-shadow .25s}
+  .opt{position:absolute;width:48px;height:48px;margin:-24px 0 0 -24px;border-radius:50%;background:var(--ink);display:grid;place-items:center;box-shadow:0 4px 14px #0006;z-index:2;
+       opacity:0;transform:translate(var(--fx),var(--fy)) scale(.3);transition:opacity .16s,transform .2s cubic-bezier(.3,1.5,.6,1),background .12s;pointer-events:none}
+  .opt.show{opacity:1;transform:none;pointer-events:auto;cursor:pointer}
+  .opt.hot{background:var(--violet);transform:scale(1.18)}
+  .opt svg{width:24px;height:24px}
+  .opt.fade{opacity:.25}
+  .pill{position:absolute;display:flex;align-items:center;gap:8px;height:38px;padding:0 14px 0 10px;border-radius:999px;background:var(--ink);color:var(--cream);font-size:13px;font-weight:600;white-space:nowrap;z-index:2;box-shadow:0 4px 14px #0006;opacity:0;transform:scale(.6);transition:opacity .15s,transform .18s cubic-bezier(.3,1.5,.6,1),background .12s;cursor:pointer}
+  .pill.show{opacity:1;transform:none}
+  .pill.hot{background:var(--violet);transform:scale(1.08)}
+  .pill.current{box-shadow:0 0 0 2px var(--cream),0 4px 14px #0006}
+  .pill i{width:16px;height:16px;border-radius:50%;display:block;border:2px solid var(--cream)}
+  .pill.buzz::after{content:"";position:absolute;inset:0;border-radius:999px;border:3px solid var(--violet);animation:buzz .35s ease-out}
+  .opt .dot{width:20px;height:20px;border-radius:50%;border:2px solid var(--cream)}
+  .opt.small{width:40px;height:40px;margin:-20px 0 0 -20px}
+  .opt.small.current::before{content:"";position:absolute;inset:-4px;border-radius:50%;border:2px solid var(--cream)}
+  .opt.buzz::after{content:"";position:absolute;inset:0;border-radius:50%;border:3px solid var(--violet);animation:buzz .35s ease-out}
+  @keyframes buzz{from{transform:scale(1);opacity:1}to{transform:scale(1.7);opacity:0}}
+  .pulse{position:absolute;left:12px;bottom:70px;font-size:12px;color:var(--ink);background:var(--sun);padding:3px 8px;border-radius:999px;opacity:0;transition:opacity .15s;z-index:4}
+  .pulse.on{opacity:1}
+  .lbl{position:absolute;font-size:12px;font-weight:600;color:var(--cream);background:var(--ink);padding:3px 8px;border-radius:999px;white-space:nowrap;z-index:2;opacity:0;transition:opacity .16s;pointer-events:none;transform:translate(-50%,-50%)}
+  .lbl.show{opacity:1}
+  .lbl.hot{background:var(--violet)}
+  .toast{position:absolute;left:50%;top:64px;transform:translateX(-50%);background:var(--ink);color:var(--cream);padding:8px 14px;border-radius:999px;font-size:13px;opacity:0;transition:opacity .2s;z-index:4;white-space:nowrap;display:flex;gap:8px;align-items:center}
+  .toast.on{opacity:1}
+  .toast i{width:12px;height:12px;border-radius:50%;display:inline-block}
+  .fine{font-size:12px;color:var(--soft)}
+  .bad{border-left:3px solid var(--rec);background:#2a1a1f;padding:10px;border-radius:8px;font-size:13px}
+  .ctrl{display:flex;gap:10px;align-items:center;flex-wrap:wrap;margin:8px 0}
+  .ctrl button{background:var(--panel);color:var(--cream);border:1px solid var(--line);border-radius:999px;padding:6px 14px;cursor:pointer}
+  /* Edit-profile mock */
+  .edit{background:var(--panel);border:1px solid var(--line);border-radius:14px;padding:14px;max-width:360px}
+  .edit label{display:block;font-size:13px;color:var(--soft);margin:10px 0 6px}
+  .edit .name{background:var(--ink);border:1px solid var(--line);border-radius:10px;padding:9px 10px}
+  .sw{display:flex;gap:10px;flex-wrap:wrap}
+  .sw b{width:30px;height:30px;border-radius:50%;cursor:pointer;display:block;outline-offset:3px}
+  .sw b.on{outline:2px solid var(--cream)}
+  .sw b.taken{opacity:.35}
+</style>
+</head>
+<body>
+<div class="phone" id="phone">
+  <div class="bar">Asha</div>
+  <div class="chat">
+    <div class="m">are you coming tonight?</div>
+    <div class="m me">checking, one sec</div>
+  </div>
+  <div class="dim" id="dim"></div>
+  <div class="toast" id="toast"></div>
+  <div class="pulse" id="pulse">bzz · haptic tick</div>
+  <div class="bubble" id="bubble" title="Tap: speech to text. Hold: menu.">
+    <svg viewBox="0 0 24 24" width="28" height="28"><g stroke-linecap="round" stroke-width="2.6">
+      <line x1="5" y1="10" x2="5" y2="14" stroke="#53e0a4"/><line x1="9.5" y1="6" x2="9.5" y2="18" stroke="#6a48ff"/>
+      <line x1="14" y1="8" x2="14" y2="16" stroke="#ffd23f"/><line x1="18.5" y1="10.5" x2="18.5" y2="13.5" stroke="#ff5f6d"/></g></svg>
+  </div>
+  <div class="compose"><div class="field">Message</div></div>
+</div>
+
+<div class="spec">
+  <h1>Hold menu around the icon</h1>
+  <p class="fine">Prototype 2026-12-20. Layout A (arc) chosen. Fourth option "Profile" and profile colours added the same day.</p>
+
+  <div class="bad"><b>Bug now:</b> holding the icon hides it and opens a 360&nbsp;dp wide box near the middle of the screen. Cause: <code>OverlayWindow.place()</code> treats every state where the icon is hidden as "wide card", and the menu hides the icon.</div>
+
+  <h2>Try it</h2>
+  <ul>
+    <li><b>Hold</b> the icon 0.4&nbsp;s, keep holding, <b>slide</b> onto an option, <b>let go</b>.</li>
+    <li><b>Profile:</b> slide onto the coloured dot. A column of profiles appears; slide on to one and let go. The ring around the icon takes that profile's colour.</li>
+    <li>Or let go first, then <b>tap</b>. Tap anywhere else to close.</li>
+    <li><b>Tap</b> the icon: speech to text. <b>Drag</b> it to any edge or corner; the menu always opens toward the middle.</li>
+  </ul>
+  <div class="ctrl">
+    <button id="aiToggle">AI writing: on</button>
+    <button id="addProf">Add a profile</button>
+    <span class="fine" id="profCount"></span>
+  </div>
+
+  <h2>Rules</h2>
+  <ul>
+    <li>The icon stays put, grows a little, and its ring glows. The screen dims slightly.</li>
+    <li>Four round options on a quarter arc toward the middle: <b>Generate</b>, <b>Polish</b>, <b>Speech to text</b>, <b>Profile</b> (a dot in the active profile's colour, label = profile name).</li>
+    <li>The option under your finger turns violet, grows and sends out a ring; one haptic tick each time focus moves to a new option or profile.</li>
+    <li><b>Profile ring:</b> while AI writing is on, the icon always has a 3&nbsp;dp ring in the active profile's colour, so you know which profile Generate and Polish will use. AI writing off: no ring, and the menu has only Speech to text… so holding does nothing new; tap as usual.</li>
+    <li>Profile sub-menu: the other three options fade and a column of pills (colour dot + name) appears toward the middle, level with the Profile option. Slide onto one and let go. Up to 6; the current one has a white outline. With more than 6, the 6th is "More…", which opens the app's AI writing screen.</li>
+    <li>Switching profile shows a short toast with the colour and name; it does not start recording.</li>
+  </ul>
+
+  <h2>Profile colour (app → AI writing → Edit profile)</h2>
+  <div class="edit">
+    <label>Name</label><div class="name" id="editName">Office</div>
+    <label>Colour</label><div class="sw" id="sw"></div>
+    <p class="fine">8 colours. A colour already used by another profile is dimmed but still allowed. New profiles get the first unused colour. Office starts violet, Friendly mint.</p>
+  </div>
+</div>
+
+<script>
+const PALETTE = ['#6a48ff','#53e0a4','#ffd23f','#ff5f6d','#4cc3ff','#ff8a3d','#e05bd6','#b8c0cc'];
+let profiles = [{name:'Office',color:PALETTE[0]},{name:'Friendly',color:PALETTE[1]}];
+let active = 0, aiOn = true;
+const ICONS = {
+  generate:'<svg viewBox="0 0 24 24" fill="#ffd23f"><path d="M12 2l2.2 6.3L20.5 10l-6.3 2.2L12 18.5l-2.2-6.3L3.5 10l6.3-1.7z"/><path d="M19 15l.9 2.1L22 18l-2.1.9L19 21l-.9-2.1L16 18l2.1-.9z"/></svg>',
+  polish:'<svg viewBox="0 0 24 24" fill="none" stroke="#53e0a4" stroke-width="2" stroke-linecap="round"><path d="M4 20L15 9"/><path d="M14 4v2M19 9h2M17.5 5.5l1.4-1.4M11 6.5L9.6 5.1M17.5 12.5l1.4 1.4"/></svg>',
+  stt:'<svg viewBox="0 0 24 24" fill="none" stroke="#f4f0e8" stroke-width="2" stroke-linecap="round"><rect x="9" y="3" width="6" height="11" rx="3"/><path d="M5 11a7 7 0 0014 0M12 18v3"/></svg>',
+  more:'<svg viewBox="0 0 24 24" fill="#f4f0e8"><circle cx="6" cy="12" r="2"/><circle cx="12" cy="12" r="2"/><circle cx="18" cy="12" r="2"/></svg>'
+};
+const phone = document.getElementById('phone'), bubble = document.getElementById('bubble'),
+      dim = document.getElementById('dim'), toast = document.getElementById('toast');
+const W = 340, H = 720, B = 52, EDGE = 4;
+let pos = {side:'right', y:380}, items = [], open = false, hot = -1, subOpen = false;
+
+function menuOptions(){
+  return [
+    {kind:'mode', icon:ICONS.generate, label:'Generate'},
+    {kind:'mode', icon:ICONS.polish, label:'Polish'},
+    {kind:'mode', icon:ICONS.stt, label:'Speech to text'},
+    {kind:'profile', icon:`<span class="dot" style="background:${profiles[active].color}"></span>`, label:profiles[active].name},
+  ];
+}
+function place(){ bubble.style.left = (pos.side==='right' ? W-B-EDGE : EDGE)+'px'; bubble.style.top = pos.y+'px'; }
+function center(){ return {x:(pos.side==='right'? W-B-EDGE : EDGE)+B/2, y:pos.y+B/2}; }
+function paintRing(){ document.documentElement.style.setProperty('--pc', profiles[active].color); bubble.classList.toggle('off', !aiOn); }
+
+// Angles in degrees, 0 = straight toward the middle; corners fan from sideways to straight up/down.
+function arc(n, r, fromDeg, toDeg, c, sx){
+  return Array.from({length:n},(_,i)=>{
+    const a = (n===1 ? (fromDeg+toDeg)/2 : fromDeg + (toDeg-fromDeg)*i/(n-1)) * Math.PI/180;
+    const x = c.x + sx*Math.cos(a)*r, y = c.y + Math.sin(a)*r, k = r + 34;
+    return {x, y, lx:c.x + sx*Math.cos(a)*k, ly:c.y + Math.sin(a)*k + Math.sin(a)*8, anchor:sx*Math.cos(a), a};
+  });
+}
+function span(c){ const sy = c.y < 200 ? 1 : c.y > H-200 ? -1 : 0; return sy===1 ? [0,90] : sy===-1 ? [0,-90] : [-60,60]; }
+
+function add(item, p, i, from){
+  const o = document.createElement('div'); o.className='opt'+(item.small?' small':'')+(item.current?' current':''); o.innerHTML = item.icon;
+  o.style.left=p.x+'px'; o.style.top=p.y+'px';
+  o.style.setProperty('--fx',(from.x-p.x)+'px'); o.style.setProperty('--fy',(from.y-p.y)+'px');
+  const l = document.createElement('div'); l.className='lbl'; l.textContent = item.label;
+  phone.append(o,l);
+  const lw = l.offsetWidth, c = center();
+  l.style.left = Math.max(lw/2+6, Math.min(W-lw/2-6, p.lx + p.anchor*lw/2))+'px';
+  l.style.top = (p.ly + Math.sign(p.ly-c.y)*Math.max(0,1-Math.abs(p.anchor))*6)+'px';
+  o.onclick = e => { e.stopPropagation(); hot = items.findIndex(x=>x.o===o); choose(); };
+  setTimeout(()=>{ o.classList.add('show'); l.classList.add('show'); }, 10+i*35);
+  return {...item, o, l, p};
+}
+function show(){
+  if (!aiOn) { say('AI writing is off: tap to dictate'); return; }
+  open = true; bubble.classList.add('held'); dim.classList.add('on');
+  const c = center(), sx = pos.side==='right' ? -1 : 1, [f,t] = span(c), r = f===0 ? 104 : 100;
+  items = arc(4, r, f, t, c, sx).map((p,i)=>add(menuOptions()[i], p, i, c));
+}
+function openProfiles(){
+  if (subOpen) return; subOpen = true;
+  const c = center(), sx = pos.side==='right' ? -1 : 1, prof = items[3];
+  const many = profiles.length > 6, shown = many ? profiles.slice(0,5) : profiles;
+  const list = shown.map((p,i)=>({kind:'pick', index:i, current:i===active, color:p.color, label:p.name}));
+  if (many) list.push({kind:'more', label:'More…'});
+  // A column of pills toward the middle, centred on the Profile option's height, kept on screen.
+  const gap = 46, n = list.length, x = c.x + sx*170;
+  let top = prof.p.y - gap*(n-1)/2;
+  top = Math.max(80, Math.min(top, H-90 - gap*(n-1)));
+  items.slice(0,3).forEach(it=>{ it.o.classList.add('fade'); it.l.classList.remove('show'); });
+  list.forEach((it,i)=>{
+    const el = document.createElement('div'); el.className = 'pill'+(it.current?' current':'');
+    el.innerHTML = (it.color ? `<i style="background:${it.color}"></i>` : '') + it.label;
+    phone.append(el);
+    const y = top + i*gap, w = el.offsetWidth;
+    el.style.left = (x - w/2)+'px'; el.style.top = (y - 19)+'px';
+    el.onclick = e => { e.stopPropagation(); hot = items.findIndex(z=>z.o===el); choose(); };
+    setTimeout(()=>el.classList.add('show'), 10+i*30);
+    items.push({...it, o:el, l:{classList:{add(){},remove(){},toggle(){}}, remove(){}}, p:{x, y, w, h:38, pill:true}});
+  });
+}
+function hide(){
+  open = subOpen = false; hot = -1; bubble.classList.remove('held'); dim.classList.remove('on');
+  items.forEach(({o,l})=>{ o.classList.remove('show'); l.remove(); setTimeout(()=>o.remove(),200); }); items = [];
+}
+function hit(p){
+  for (let i=items.length-1;i>=0;i--){ const q = items[i].p;
+    if (q.pill ? Math.abs(p.x-q.x) <= q.w/2+6 && Math.abs(p.y-q.y) <= q.h/2+4 : false) return i; }
+  let best=-1, bd=34; items.forEach(({p:q},i)=>{ if (q.pill) return; const d=Math.hypot(p.x-q.x,p.y-q.y); if(d<bd){bd=d;best=i;} });
+  return best;
+}
+function setHot(i){
+  if (i===hot) return; hot = i;
+  items.forEach(({o,l},j)=>{ o.classList.toggle('hot',j===i); l.classList.toggle('hot',j===i); });
+  if (i<0) return;
+  if (items[i].kind==='profile') openProfiles();
+  const o = items[i].o; o.classList.remove('buzz'); void o.offsetWidth; o.classList.add('buzz');
+  const pl = document.getElementById('pulse'); pl.classList.add('on'); clearTimeout(setHot.t); setHot.t = setTimeout(()=>pl.classList.remove('on'),300);
+  if (navigator.vibrate) navigator.vibrate(8); // real buzz only on Android Chrome; the yellow tag stands in on a laptop
+}
+function choose(){
+  const it = items[hot]; if (!it) return;
+  if (it.kind==='profile') { openProfiles(); return; }       // letting go on Profile keeps the menu open with profiles shown
+  hide();
+  if (it.kind==='mode') say(it.label==='Speech to text' ? 'Listening…' : it.label+' with '+profiles[active].name+': listening…', profiles[active].color);
+  if (it.kind==='pick') { active = it.index; paintRing(); say('Profile: '+profiles[active].name, profiles[active].color); renderSwatches(); }
+  if (it.kind==='more') say('Opens Wispr Free → AI writing');
+}
+function say(t, color){ toast.innerHTML = (color?`<i style="background:${color}"></i>`:'')+t; toast.classList.add('on'); clearTimeout(say.t); say.t=setTimeout(()=>toast.classList.remove('on'),1700); }
+
+function local(e){ const r = phone.getBoundingClientRect(); return {x:e.clientX-r.left-10, y:e.clientY-r.top-10}; }
+let down = null, timer = 0, dragging = false, held = false;
+bubble.addEventListener('pointerdown', e=>{
+  if (open) { hide(); return; }
+  bubble.setPointerCapture(e.pointerId); bubble.classList.remove('snap');
+  down = {...local(e), left:bubble.offsetLeft, top:bubble.offsetTop}; dragging = held = false;
+  timer = setTimeout(()=>{ held = true; show(); }, 400);
+});
+bubble.addEventListener('pointermove', e=>{
+  if (!down) return; const p = local(e), dx = p.x-down.x, dy = p.y-down.y;
+  if (held) { setHot(hit(p)); return; }
+  if (!dragging && Math.hypot(dx,dy) > 8) { dragging = true; clearTimeout(timer); }
+  if (dragging) { bubble.style.left = Math.max(0,Math.min(W-B,down.left+dx))+'px'; bubble.style.top = Math.max(60,Math.min(H-B-60,down.top+dy))+'px'; }
+});
+bubble.addEventListener('pointerup', ()=>{
+  clearTimeout(timer); if (!down) return; down = null;
+  if (held) { if (hot>=0) choose(); return; }        // let go on an option = pick; elsewhere = menu stays for a tap
+  if (dragging) { pos.side = bubble.offsetLeft + B/2 < W/2 ? 'left' : 'right'; pos.y = bubble.offsetTop; bubble.classList.add('snap'); place(); return; }
+  say('Speech to text: listening…');
+});
+phone.addEventListener('pointerdown', e=>{ if (open && !e.target.closest('.opt,.pill,.bubble')) hide(); });
+
+// Spec controls
+const sw = document.getElementById('sw');
+function renderSwatches(){
+  document.getElementById('editName').textContent = profiles[active].name;
+  sw.innerHTML = '';
+  PALETTE.forEach(c=>{
+    const b = document.createElement('b'); b.style.background = c;
+    b.className = (profiles[active].color===c ? 'on' : '') + (profiles.some((p,i)=>i!==active && p.color===c) ? ' taken' : '');
+    b.onclick = ()=>{ profiles[active].color = c; paintRing(); renderSwatches(); };
+    sw.append(b);
+  });
+  document.getElementById('profCount').textContent = profiles.length+' profiles';
+}
+document.getElementById('aiToggle').onclick = e=>{ aiOn = !aiOn; e.target.textContent = 'AI writing: '+(aiOn?'on':'off'); hide(); paintRing(); };
+const NAMES = ['Family','Client','Short','Formal','Hinglish','Tanglish','Notes'];
+document.getElementById('addProf').onclick = ()=>{
+  if (profiles.length >= 20) return;
+  const color = PALETTE.find(c=>!profiles.some(p=>p.color===c)) || PALETTE[profiles.length % PALETTE.length];
+  profiles.push({name:NAMES[(profiles.length-2) % NAMES.length], color}); renderSwatches(); hide();
+};
+place(); paintRing(); renderSwatches();
+</script>
+</body>
+</html>

@@ -4,7 +4,8 @@ import {
   setAiProvider, testAiKey, toApiError, type AiProfile, type AiProvider, type AiSettings, type SaveProfileInput,
 } from "./api";
 import {
-  AI_MAX_NAME_CHARS, AI_MAX_PROFILES, AI_MAX_PROMPT_CHARS, AI_PROVIDERS, aiKeyErrorText, errorText, providerName,
+  AI_MAX_NAME_CHARS, AI_MAX_PROFILES, AI_MAX_PROMPT_CHARS, AI_PROVIDERS, aiKeyErrorText, errorText, firstUnusedColor,
+  PROFILE_COLORS, profileColor, providerName,
 } from "./copy";
 import { BackButton, Notice, Title } from "./ui";
 
@@ -14,6 +15,7 @@ interface ProfileDraft {
   name: string;
   guardrails: string;
   model: string;
+  color: string;
 }
 
 function modelCountText(count: number): string {
@@ -170,12 +172,16 @@ export function AiWriting({ onBack }: { onBack: () => void }) {
   }
 
   function openEditor(profile: AiProfile | null) {
+    if (!settings) return;
     setProblem(null);
     setModelsProblem(null);
     setEditing(
       profile
-        ? { id: profile.id, title: profile.name, name: profile.name, guardrails: profile.guardrails, model: profile.model ?? "" }
-        : { id: null, title: "", name: "", guardrails: "", model: "" },
+        ? {
+          id: profile.id, title: profile.name, name: profile.name, guardrails: profile.guardrails,
+          model: profile.model ?? "", color: profileColor(profile, settings.profiles.indexOf(profile)),
+        }
+        : { id: null, title: "", name: "", guardrails: "", model: "", color: firstUnusedColor(settings.profiles) },
     );
   }
 
@@ -222,6 +228,9 @@ export function AiWriting({ onBack }: { onBack: () => void }) {
         loadingModels={loadingModels}
         modelsProblem={modelsProblem}
         canDelete={settings.profiles.length > 1}
+        others={settings.profiles
+          .map((profile, index) => ({ id: profile.id, name: profile.name, color: profileColor(profile, index) }))
+          .filter((profile) => profile.id !== editing.id)}
         onRefreshModels={() => fetchProviderModels(settings.provider, true)}
         onSave={onSaveProfile}
         onDelete={onDeleteProfile}
@@ -375,6 +384,8 @@ interface EditorProps {
   loadingModels: boolean;
   modelsProblem: string | null;
   canDelete: boolean;
+  /** The other profiles and their colours, to dim the swatches they use. */
+  others: ReadonlyArray<{ id: string; name: string; color: string }>;
   onRefreshModels: () => Promise<void>;
   onSave: (input: SaveProfileInput) => Promise<void>;
   onDelete: (id: string) => Promise<void>;
@@ -382,11 +393,13 @@ interface EditorProps {
 }
 
 function ProfileEditor({
-  draft, provider, keySaved, models, loadingModels, modelsProblem, canDelete, onRefreshModels, onSave, onDelete, onBack,
+  draft, provider, keySaved, models, loadingModels, modelsProblem, canDelete, others, onRefreshModels, onSave, onDelete,
+  onBack,
 }: EditorProps) {
   const [name, setName] = useState(draft.name);
   const [guardrails, setGuardrails] = useState(draft.guardrails);
   const [model, setModel] = useState(draft.model);
+  const [color, setColor] = useState(draft.color);
   const [saving, setSaving] = useState(false);
   const [confirming, setConfirming] = useState(false);
   const [problem, setProblem] = useState<string | null>(null);
@@ -425,6 +438,7 @@ function ProfileEditor({
         name: trimmed,
         guardrails,
         model: model || null,
+        ...(color !== draft.color ? { color } : {}),
       });
     } catch (reason: unknown) {
       setProblem(errorText(toApiError(reason)));
@@ -472,6 +486,29 @@ function ProfileEditor({
           disabled={saving}
           onChange={(event) => setGuardrails(event.currentTarget.value)}
         />
+      </div>
+
+      <div className="field-group">
+        <span id="profile-colour">Colour</span>
+        <div className="swatches" role="radiogroup" aria-labelledby="profile-colour">
+          {PROFILE_COLORS.map((swatch) => {
+            const user = others.find((profile) => profile.color === swatch.value);
+            return (
+              <button
+                key={swatch.value}
+                type="button"
+                role="radio"
+                className="swatch"
+                aria-checked={color === swatch.value}
+                aria-label={user ? `${swatch.name} (used by ${user.name})` : swatch.name}
+                data-used={user !== undefined}
+                disabled={saving}
+                style={{ background: swatch.value }}
+                onClick={() => setColor(swatch.value)}
+              />
+            );
+          })}
+        </div>
       </div>
 
       <div className="field-group">

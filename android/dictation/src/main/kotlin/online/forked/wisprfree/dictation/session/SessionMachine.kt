@@ -5,6 +5,9 @@ package online.forked.wisprfree.dictation.session
  *
  * ```
  * Ready        Tap (with a focused field)                  → Recording     StartMic
+ *              Hold                                        → Choosing
+ * Choosing     ChooseMode, Tap                             → Recording     StartMic
+ *              CloseMenu, FieldLost                        → Ready
  * Recording    Confirm, CapReached                         → Transcribing  StopMic(keep), Transcribe
  *              Cancel, focus lost or moved, ScreenOff      → Ready         StopMic(discard)
  *              MicFailed                                   → Ready         StopMic(discard), Notice
@@ -53,6 +56,7 @@ sealed interface Event {
     data object Tap : Event
     data object Hold : Event
     data class ChooseMode(val mode: RewriteMode) : Event
+    data object CloseMenu : Event
     data object Confirm : Event
     data object Cancel : Event
     data class CapReached(val sessionId: Long) : Event
@@ -150,6 +154,7 @@ fun reduce(state: SessionState, event: Event): Transition {
             Event.FieldLost -> go(Phase.Ready)
             Event.Tap -> startRecording().let { it.copy(state = it.state.copy(mode = RewriteMode.Stt)) }
             is Event.ChooseMode -> startRecording().let { it.copy(state = it.state.copy(mode = event.mode)) }
+            Event.CloseMenu -> go(Phase.Ready)
             else -> ignored()
         }
 

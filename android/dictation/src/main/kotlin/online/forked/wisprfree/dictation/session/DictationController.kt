@@ -22,6 +22,9 @@ interface Platform {
     fun render(state: SessionState)
     fun showLevel(level: Float)
 
+    /** A short note that [choice] is now the active profile. */
+    fun profileChosen(choice: AiProfileChoice)
+
     /** Runs the task on the main thread; callable from any thread. */
     fun post(task: () -> Unit)
     fun schedule(delayMillis: Long, task: () -> Unit)
@@ -67,8 +70,36 @@ class DictationController(
         start(RewriteMode.Stt)
     }
 
+    /** The menu only offers AI writing, so a hold does nothing while it is off. */
     fun onHold() {
-        if (!stopped && (state.phase == Phase.Ready || state.phase is Phase.Inserted)) dispatch(Event.Hold)
+        if (stopped || (state.phase != Phase.Ready && state.phase !is Phase.Inserted)) return
+        if (ai?.profiles() == null) return
+        dispatch(Event.Hold)
+    }
+
+    fun closeMenu() {
+        if (!stopped && state.phase == Phase.Choosing) dispatch(Event.CloseMenu)
+    }
+
+    /** Closes the menu at once; the profile is saved off the main thread, then the bubble is redrawn. */
+    fun chooseProfile(id: String) {
+        if (stopped || state.phase != Phase.Choosing || ai == null) return
+        dispatch(Event.CloseMenu)
+        aiWorker.execute {
+            val choice = ai.setActive(id)
+            platform.post {
+                if (choice == null) return@post platform.log("AI profile select failed")
+                platform.profileChosen(choice)
+                platform.render(state)
+            }
+        }
+    }
+
+    /** "More…" in the profile column: the full list lives in the app. */
+    fun moreProfiles() {
+        if (stopped || state.phase != Phase.Choosing) return
+        dispatch(Event.CloseMenu)
+        platform.openApp()
     }
 
     fun chooseMode(mode: RewriteMode) {

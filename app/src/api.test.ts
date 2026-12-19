@@ -61,12 +61,21 @@ const defaultAi = {
       name: "Office",
       guardrails: "Professional but human. Short sentences. No emojis. Never invent facts, dates or numbers I didn't say. Keep my meaning; fix grammar and word choice. Indian English is fine.",
       model: null,
+      color: "#6a48ff",
     },
     {
       id: "friendly",
       name: "Friendly",
       guardrails: "Casual, warm, short",
       model: null,
+      color: "#53e0a4",
+    },
+    {
+      id: "vibe-coding",
+      name: "Vibe coding",
+      guardrails: "I'm describing a software problem or task out loud for an AI coding agent. Rewrite it as a clear prompt for that agent. Use the correct technical terms for what I describe, but never add facts I didn't say: no invented file names, error messages, versions, numbers or causes. Keep every detail I gave, and keep code names, commands and paths exactly as I said them. Structure: Goal (one line), What happens now, What should happen, Context and constraints, then Open questions for anything I left vague. Plain sentences, no greeting, no filler.",
+      model: null,
+      color: "#ffd23f",
     },
   ],
 } satisfies AiSettings;
@@ -155,6 +164,16 @@ describe("typed system API", () => {
 
 describe("typed AI writing API", () => {
   beforeEach(() => vi.clearAllMocks());
+
+  it("sends a picked profile colour and leaves it out otherwise", async () => {
+    vi.mocked(invoke).mockResolvedValue(undefined);
+    await saveProfile({ id: "office", name: "Office", guardrails: "", color: "#4cc3ff" });
+    await saveProfile({ id: "office", name: "Office", guardrails: "" });
+    expect(vi.mocked(invoke).mock.calls).toEqual([
+      ["save_profile", { id: "office", name: "Office", guardrails: "", model: null, color: "#4cc3ff" }],
+      ["save_profile", { id: "office", name: "Office", guardrails: "", model: null }],
+    ]);
+  });
 
   it("uses the Tauri command names and arguments for profiles and keys", async () => {
     vi.mocked(invoke).mockResolvedValue(undefined);

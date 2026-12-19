@@ -4,13 +4,18 @@ import android.animation.ValueAnimator
 import android.accessibilityservice.AccessibilityService
 import android.annotation.SuppressLint
 import android.content.Context
+import android.graphics.Color
 import android.graphics.PixelFormat
+import android.graphics.drawable.Drawable
+import android.graphics.drawable.GradientDrawable
+import android.graphics.drawable.InsetDrawable
 import android.os.SystemClock
 import android.os.Handler
 import android.os.Looper
 import android.text.method.ScrollingMovementMethod
 import android.util.Log
 import android.view.Gravity
+import android.view.HapticFeedbackConstants
 import android.view.LayoutInflater
 import android.view.MotionEvent
 import android.view.View
@@ -25,6 +30,7 @@ import android.widget.TextView
 import kotlin.math.abs
 import online.forked.wisprfree.dictation.R
 import online.forked.wisprfree.dictation.insertion.message
+import online.forked.wisprfree.dictation.session.AiProfiles
 import online.forked.wisprfree.dictation.session.GestureAction
 import online.forked.wisprfree.dictation.session.RewriteMode
 import online.forked.wisprfree.dictation.session.classifyGesture
@@ -40,6 +46,12 @@ class OverlayWindow(service: AccessibilityService, private val actions: Actions)
         fun start()
         fun hold()
         fun chooseMode(mode: RewriteMode)
+        fun closeMenu()
+
+        /** The profiles with their colours, or null while AI writing is off. */
+        fun profiles(): AiProfiles?
+        fun chooseProfile(id: String)
+        fun moreProfiles()
         fun confirm()
         fun cancel()
         fun copyAgain(text: String)
@@ -59,7 +71,6 @@ class OverlayWindow(service: AccessibilityService, private val actions: Actions)
     private val recording: View = root.findViewById(R.id.recording)
     private val busy: View = root.findViewById(R.id.busy)
     private val card: View = root.findViewById(R.id.card)
-    private val aiMenu: View = root.findViewById(R.id.ai_menu)
     private val timer: Chronometer = root.findViewById(R.id.timer)
     private val level: LevelView = root.findViewById(R.id.level)
     private val transcript: TextView = root.findViewById(R.id.transcript)
@@ -68,6 +79,7 @@ class OverlayWindow(service: AccessibilityService, private val actions: Actions)
             ?: OverlaySide.RIGHT,
         preferences.getFloat(POSITION, 0.45f),
     )
+    private val menu = MenuWindow(service, windows, actions)
     private var snapAnimator: ValueAnimator? = null
     private var attached = false
 
@@ -85,9 +97,6 @@ class OverlayWindow(service: AccessibilityService, private val actions: Actions)
     init {
         bubble.setOnClickListener { actions.start() }
         bubble.setOnTouchListener(DragListener(ViewConfiguration.get(service).scaledTouchSlop))
-        root.findViewById<View>(R.id.generate).setOnClickListener { actions.chooseMode(RewriteMode.Generate) }
-        root.findViewById<View>(R.id.polish).setOnClickListener { actions.chooseMode(RewriteMode.Polish) }
-        root.findViewById<View>(R.id.stt).setOnClickListener { actions.chooseMode(RewriteMode.Stt) }
         root.findViewById<View>(R.id.cancel).setOnClickListener { actions.cancel() }
         root.findViewById<View>(R.id.confirm).setOnClickListener { actions.confirm() }
         root.findViewById<View>(R.id.copy).setOnClickListener { actions.copyAgain(transcript.text.toString()) }
@@ -107,10 +116,14 @@ class OverlayWindow(service: AccessibilityService, private val actions: Actions)
         timer.stop()
         transcript.text = ""
         val aiResult = overlay as? Overlay.AiCard
+        // ponytail: read when the bubble is drawn, so a profile or colour changed in the app shows on
+        // the next render; upgrade path: the app notifies the service when profiles.json changes.
+        val profiles = if (overlay is Overlay.Bubble || overlay == Overlay.Menu) actions.profiles() else null
         val visible: View = when (overlay) {
             Overlay.Hidden -> return remove()
             is Overlay.Bubble -> bubble.apply {
                 setBackgroundResource(if (overlay.inserted) R.drawable.bubble_inserted else R.drawable.bubble)
+                foreground = profiles?.current?.let { profileRing(Color.parseColor(it.color), density) }
                 contentDescription =
                     context.getString(if (overlay.inserted) R.string.overlay_inserted else R.string.overlay_start)
             }
@@ -125,7 +138,12 @@ class OverlayWindow(service: AccessibilityService, private val actions: Actions)
                     if (overlay.mode == RewriteMode.Generate) R.string.overlay_writing else R.string.overlay_polishing,
                 )
             }
-            Overlay.Menu -> aiMenu
+            // The bubble stays as it is; the menu opens in its own window around it.
+            Overlay.Menu -> bubble.apply {
+                setBackgroundResource(R.drawable.bubble)
+                foreground = profiles?.current?.let { profileRing(Color.parseColor(it.color), density) }
+                contentDescription = context.getString(R.string.overlay_start)
+            }
             is Overlay.Card -> card.also {
                 root.findViewById<TextView>(R.id.reason).setText(overlay.reason.message())
                 transcript.text = overlay.transcript
@@ -144,17 +162,26 @@ class OverlayWindow(service: AccessibilityService, private val actions: Actions)
         root.findViewById<View>(R.id.ai_actions).visibility = if (aiResult == null) View.GONE else View.VISIBLE
         root.findViewById<View>(R.id.copy).visibility = if (aiResult == null) View.VISIBLE else View.GONE
         root.findViewById<View>(R.id.close).visibility = if (aiResult == null) View.VISIBLE else View.GONE
-        for (view in listOf(bubble, recording, busy, card, aiMenu)) {
+        for (view in listOf(bubble, recording, busy, card)) {
             view.visibility = if (view === visible) View.VISIBLE else View.GONE
         }
         place()
+        if (overlay == Overlay.Menu) {
+            val location = IntArray(2)
+            bubble.getLocationOnScreen(location)
+            // AI writing was turned off since the hold: nothing to offer, so leave the menu state.
+            if (profiles == null) actions.closeMenu()
+            else menu.show(location[0] + bubble.width / 2f, location[1] + bubble.height / 2f, profiles)
+        } else {
+            menu.dismiss()
+        }
     }
 
     fun showLevel(value: Float) = level.add(value)
 
     /** Adds or moves the window. Also call it when the screen size changes. */
     fun place() {
-        if (!attached && listOf(bubble, recording, busy, card, aiMenu).none { it.visibility == View.VISIBLE }) return
+        if (!attached && listOf(bubble, recording, busy, card).none { it.visibility == View.VISIBLE }) return
         val wide = bubble.visibility != View.VISIBLE
         val width = if (wide) minOf(screenWidth() - dp(20), dp(360)) else dp(56)
         root.measure(
@@ -169,7 +196,8 @@ class OverlayWindow(service: AccessibilityService, private val actions: Actions)
     }
 
     fun remove() {
-        for (view in listOf(bubble, recording, busy, card, aiMenu)) view.visibility = View.GONE
+        menu.dismiss()
+        for (view in listOf(bubble, recording, busy, card)) view.visibility = View.GONE
         timer.stop()
         transcript.text = ""
         if (!attached) return
@@ -246,7 +274,11 @@ class OverlayWindow(service: AccessibilityService, private val actions: Actions)
                 MotionEvent.ACTION_MOVE -> {
                     val movedX = event.rawX - downX
                     val moved = event.rawY - downY
-                    if (!holdFired && (abs(movedX) > slop || abs(moved) > slop)) {
+                    if (holdFired) {
+                        if (menu.hover(event.rawX, event.rawY)) view.performHapticFeedback(HapticFeedbackConstants.CLOCK_TICK)
+                        return true
+                    }
+                    if (abs(movedX) > slop || abs(moved) > slop) {
                         dragging = true
                         handler.removeCallbacks(hold)
                     }
@@ -269,15 +301,20 @@ class OverlayWindow(service: AccessibilityService, private val actions: Actions)
                 MotionEvent.ACTION_UP -> {
                     handler.removeCallbacks(hold)
                     if (dragging) snapToSide()
-                    else if (!holdFired) when (classifyGesture(SystemClock.uptimeMillis() - downAt, false)) {
+                    else if (holdFired) menu.release(event.rawX, event.rawY)
+                    else when (classifyGesture(SystemClock.uptimeMillis() - downAt, false)) {
                         GestureAction.TAP -> view.performClick()
-                        GestureAction.HOLD_MENU -> actions.hold()
+                        GestureAction.HOLD_MENU -> {
+                            actions.hold()
+                            menu.release(event.rawX, event.rawY)
+                        }
                         GestureAction.DRAG -> Unit
                     }
                 }
                 MotionEvent.ACTION_CANCEL -> {
                     handler.removeCallbacks(hold)
                     if (dragging) snapToSide()
+                    else if (holdFired) actions.closeMenu()
                 }
             }
             return true
@@ -316,3 +353,15 @@ class OverlayWindow(service: AccessibilityService, private val actions: Actions)
         const val SIDE = "side"
     }
 }
+
+/**
+ * The 3 dp ring in the active profile's colour, just outside bubble.xml's 48 dp circle (which is
+ * inset 4 dp in a 56 dp view). Shown only while AI writing is on.
+ */
+internal fun profileRing(color: Int, density: Float): Drawable = InsetDrawable(
+    GradientDrawable().apply {
+        shape = GradientDrawable.OVAL
+        setStroke((3 * density).toInt(), color)
+    },
+    density.toInt().coerceAtLeast(1),
+)

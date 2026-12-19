@@ -981,3 +981,27 @@ pre {
     transition: none !important;
   }
 }
+
+/* Profile colour picker: a used colour is dimmed but still selectable. */
+.swatches {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 0.6rem;
+}
+
+.swatch {
+  width: 2.4rem;
+  height: 2.4rem;
+  border: 3px solid transparent;
+  border-radius: 50%;
+  cursor: pointer;
+}
+
+.swatch[data-used="true"] {
+  opacity: 0.35;
+}
+
+.swatch[aria-checked="true"] {
+  border-color: var(--fg);
+  opacity: 1;
+}
