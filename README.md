@@ -41,6 +41,10 @@ cargo test --workspace
 
 Changes go to the `develop` branch; `main` is the stable version. Maintainers: see [how to make a release](docs/release.md).
 
+## Contributing
+
+Follow the [contribution guide](CONTRIBUTING.md) for issues, specs, and pull requests. The [Code of Conduct](CODE_OF_CONDUCT.md) covers participation and private reporting.
+
 ## License
 
 GPL-3.0 — see [`LICENSE`](LICENSE) and [`NOTICE.md`](NOTICE.md).

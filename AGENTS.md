@@ -2,6 +2,8 @@
 
 Start with [`docs/agent-context/STATUS.md`](docs/agent-context/STATUS.md): the current state, the next step and the working agreement.
 
+For issue triage, specs, implementation handoffs, and PRs, follow [CONTRIBUTING.md](CONTRIBUTING.md).
+
 ## Branches
 
 - **`develop`** is the development branch. Start every change from it, on its own `feature/`, `fix/` or `chore/` branch, and open the PR against `develop`.

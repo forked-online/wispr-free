@@ -1,0 +1,44 @@
+name: Bug report
+description: Report a problem you can describe or reproduce.
+labels: [bug]
+body:
+  - type: markdown
+    attributes:
+      value: |
+        Search existing issues first. Use sample text and redact personal details, transcripts, and keys from logs or screenshots. See the [Code of Conduct](https://github.com/forked-online/wispr-free/blob/main/CODE_OF_CONDUCT.md) for private conduct reports.
+  - type: textarea
+    id: actual
+    attributes:
+      label: What happened?
+      description: Describe the behavior you saw and where it happened.
+    validations:
+      required: true
+  - type: textarea
+    id: expected
+    attributes:
+      label: What did you expect?
+      description: Describe the result you expected.
+    validations:
+      required: true
+  - type: textarea
+    id: impact
+    attributes:
+      label: Why does this matter?
+      description: Describe what it blocks or how often it happens.
+  - type: textarea
+    id: reproduction
+    attributes:
+      label: How can we reproduce it?
+      description: List the steps or explain which conditions you have observed.
+    validations:
+      required: true
+  - type: textarea
+    id: environment
+    attributes:
+      label: App build and environment
+      description: Include the app version or APK build, device and Android version, and the model or affected app where relevant.
+  - type: textarea
+    id: evidence
+    attributes:
+      label: Evidence
+      description: Add related issues, screenshots, or logs with private details removed.
