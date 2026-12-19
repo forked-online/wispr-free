@@ -14,7 +14,7 @@
 - Only the user can: test on the iQOO, create the release key, approve a merge to `main`, publish a release.
 
 ## Next step
-1. **When the user says "go": start with #88**, following [`plans/2026-12-18-after-first-phone-test.md`](plans/2026-12-18-after-first-phone-test.md). It has the order, commands, traps and notes per issue. No app code is written yet.
+1. **Now:** the user tests `~/Downloads/wispr-free-test.apk` (all of #88–#92 and #101). Then #93, #94, #51 each get a short plan first. #101 plan: [`plans/2026-12-19-ai-rewrite.md`](plans/2026-12-19-ai-rewrite.md).
 2. With the phone on USB: `device-test.md` (core path, measurements, `scripts/device-tests.sh`), then fix what comes up and close the phone issues.
 3. Final model thresholds (#27, KNOWN-GAPS), then the signing key (#46) and the first release (`docs/release.md`); both are the user's.
 4. After the release: F-Droid (#50), AI chip support (#95).
@@ -68,3 +68,6 @@
 - 2026-12-19 — New feature planned and approved: Generate & Polish with your own key (#101). Prototype prototypes/ai-rewrite.html, plan plans/2026-12-19-ai-rewrite.md. OpenRouter and OpenCode Go chat endpoints verified; OpenCode Go needs an x-opencode-session header.
 - 2026-12-19 — #89 code: the model is freed 10 s after the last transcription (or a cancelled recording); a new tap cancels the release. Built by an Orca Codex gpt-6-luna worker. 86 JVM tests, twice. Stays open for the phone.
 - 2026-12-19 — #90 code: floating icon in the logo colours, drags on both axes, slides to the nearer side on release; side and height saved. Built by an Orca Codex gpt-6-luna worker. 91 JVM tests. Look and feel unverified until the phone.
+- 2026-12-19 — #92 merged (#104): any model can be deleted; active state is cleared before the files. Built by an Orca OMP deepseek-v4.1-flash worker.
+- 2026-12-19 — #101 Generate & Polish merged in three PRs: core, profiles, KeyVault (#103, OMP DeepSeek); settings screen and key bridge (#105, Antigravity); hold the icon → Generate / Polish / STT with Regenerate, Undo, profile chip and raw-transcript fallback (#106, Codex gpt-6-luna). Rust 134, dictation JVM 114, app JVM 9, Vitest 90 tests green. Never called a real provider yet.
+- 2026-12-19 — Second test APK built from develop bfdc431 (`~/Downloads/wispr-free-test.apk`, 52 MB, debug-signed, check-apk ok). Waiting for the user's phone test. Lesson: a stale local Gradle build failed on the moved launcher icon; `./gradlew clean` fixed it.
