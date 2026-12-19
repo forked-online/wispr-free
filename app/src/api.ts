@@ -39,6 +39,8 @@ export interface AiProfile {
   name: string;
   guardrails: string;
   model: string | null;
+  /** One of PROFILE_COLORS; absent in files saved before profiles had colours. */
+  color?: string | null;
 }
 
 export interface AiSettings {
@@ -68,6 +70,8 @@ export interface SaveProfileInput {
   name: string;
   guardrails: string;
   model?: string | null;
+  /** Left out keeps the saved colour (a new profile gets the first unused one). */
+  color?: string;
 }
 
 export interface SystemStatus {
@@ -119,8 +123,8 @@ export const openSettings = (target: SettingsTarget): Promise<void> => call("ope
 export const keepScreenOn = (on: boolean): Promise<void> => call("keep_screen_on", { on });
 
 export const aiSettings = (): Promise<AiSettings> => call("ai_settings");
-export const saveProfile = ({ id = null, name, guardrails, model = null }: SaveProfileInput): Promise<AiSettings> =>
-  call("save_profile", { id, name, guardrails, model });
+export const saveProfile = ({ id = null, name, guardrails, model = null, color }: SaveProfileInput): Promise<AiSettings> =>
+  call("save_profile", { id, name, guardrails, model, ...(color ? { color } : {}) });
 export const deleteProfile = (id: string): Promise<AiSettings> => call("delete_profile", { id });
 export const setActiveProfile = (id: string): Promise<AiSettings> => call("set_active_profile", { id });
 export const setAiEnabled = (enabled: boolean): Promise<AiSettings> => call("set_ai_enabled", { enabled });

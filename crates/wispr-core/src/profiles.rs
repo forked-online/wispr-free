@@ -19,6 +19,11 @@ const MAX_FILE_BYTES: u64 = 1024 * 1024;
 const VERSION: u32 = 1;
 const FILE_NAME: &str = "profiles.json";
 
+/// The profile colours the overlay and the app offer, in order (prototypes/hold-menu.html).
+pub const PALETTE: [&str; 8] = [
+    "#6a48ff", "#53e0a4", "#ffd23f", "#ff5f6d", "#4cc3ff", "#ff8a3d", "#e05bd6", "#b8c0cc",
+];
+
 const OFFICE_GUARDRAILS: &str = "Professional but human. Short sentences. No emojis. Never invent facts, dates or numbers I didn't say. Keep my meaning; fix grammar and word choice. Indian English is fine.";
 const FRIENDLY_GUARDRAILS: &str = "Casual, warm, short";
 
@@ -29,6 +34,18 @@ pub struct Profile {
     pub name: String,
     pub guardrails: String,
     pub model: Option<String>,
+    /// One of [`PALETTE`]. Files written before colours existed have none.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub color: Option<String>,
+}
+
+impl Profile {
+    /// The saved colour, or the palette entry for the profile's position in the list.
+    pub fn display_color(&self, index: usize) -> &str {
+        self.color
+            .as_deref()
+            .unwrap_or(PALETTE[index % PALETTE.len()])
+    }
 }
 
 #[derive(Clone, Debug, Deserialize, Eq, PartialEq, Serialize)]
@@ -52,12 +69,14 @@ impl Default for AiSettings {
                     name: "Office".into(),
                     guardrails: OFFICE_GUARDRAILS.into(),
                     model: None,
+                    color: Some(PALETTE[0].into()),
                 },
                 Profile {
                     id: "friendly".into(),
                     name: "Friendly".into(),
                     guardrails: FRIENDLY_GUARDRAILS.into(),
                     model: None,
+                    color: Some(PALETTE[1].into()),
                 },
             ],
         }
@@ -155,11 +174,19 @@ fn normalize(settings: &AiSettings) -> Result<AiSettings> {
                 "guardrails contain an unsupported control character",
             ));
         }
+        if profile
+            .color
+            .as_deref()
+            .is_some_and(|color| !PALETTE.contains(&color))
+        {
+            return Err(invalid("profile colour is not in the palette"));
+        }
         profiles.push(Profile {
             id: profile.id.clone(),
             name: name.to_owned(),
             guardrails: profile.guardrails.clone(),
             model: normalize_model(profile.model.as_deref())?,
+            color: profile.color.clone(),
         });
     }
     if !ids.contains(settings.active.as_str()) {
@@ -239,13 +266,15 @@ impl ProfileStore {
         Ok(settings)
     }
 
-    /// `id = None` creates a profile; an existing id updates it in place.
+    /// `id = None` creates a profile; an existing id updates it in place. `color = None`
+    /// keeps an existing profile's colour and gives a new one the first unused colour.
     pub fn save_profile(
         &self,
         id: Option<&str>,
         name: &str,
         guardrails: &str,
         model: Option<&str>,
+        color: Option<&str>,
     ) -> Result<AiSettings> {
         let mut settings = self.load();
         match id {
@@ -258,6 +287,9 @@ impl ProfileStore {
                 profile.name = name.to_owned();
                 profile.guardrails = guardrails.to_owned();
                 profile.model = model.map(str::to_owned);
+                if let Some(color) = color {
+                    profile.color = Some(color.to_owned());
+                }
             }
             None => {
                 if settings.profiles.len() >= MAX_PROFILES {
@@ -277,11 +309,26 @@ impl ProfileStore {
                         break candidate;
                     }
                 };
+                let color = color.map(str::to_owned).unwrap_or_else(|| {
+                    let used: Vec<&str> = settings
+                        .profiles
+                        .iter()
+                        .enumerate()
+                        .map(|(index, profile)| profile.display_color(index))
+                        .collect();
+                    let count = settings.profiles.len();
+                    PALETTE
+                        .iter()
+                        .find(|color| !used.contains(color))
+                        .unwrap_or(&PALETTE[count % PALETTE.len()])
+                        .to_string()
+                });
                 settings.profiles.push(Profile {
                     id,
                     name: name.to_owned(),
                     guardrails: guardrails.to_owned(),
                     model: model.map(str::to_owned),
+                    color: Some(color),
                 });
             }
         }

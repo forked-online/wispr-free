@@ -2,6 +2,7 @@ import { act, cleanup } from "@testing-library/react";
 import { vi } from "vitest";
 import * as api from "./api";
 import type { AiSettings, ApiError, DownloadProgress, ModelState, ModelView, SystemStatus } from "./api";
+import { firstUnusedColor } from "./copy";
 import { CONSENT_KEY } from "./setup";
 import aiProfilesFixture from "../fixtures/ai-profiles.json";
 import modelFixture from "../fixtures/model-view.json";
@@ -66,14 +67,16 @@ export function fakePhone(status: Partial<SystemStatus> = {}, states: Record<str
     phone.ai = { ...phone.ai, active: id };
     return cloneAi(phone.ai);
   });
-  vi.mocked(api.saveProfile).mockImplementation(async ({ id, name, guardrails, model }) => {
+  vi.mocked(api.saveProfile).mockImplementation(async ({ id, name, guardrails, model, color }) => {
     const trimmed = name.trim();
     const normalizedModel = model?.trim() || null;
     if (id) {
       phone.ai = {
         ...phone.ai,
         profiles: phone.ai.profiles.map((profile) =>
-          profile.id === id ? { ...profile, name: trimmed, guardrails, model: normalizedModel } : profile,
+          profile.id === id
+            ? { ...profile, name: trimmed, guardrails, model: normalizedModel, ...(color ? { color } : {}) }
+            : profile,
         ),
       };
     } else {
@@ -81,7 +84,10 @@ export function fakePhone(status: Partial<SystemStatus> = {}, states: Record<str
       while (phone.ai.profiles.some((profile) => profile.id === `profile-${index}`)) index += 1;
       phone.ai = {
         ...phone.ai,
-        profiles: [...phone.ai.profiles, { id: `profile-${index}`, name: trimmed, guardrails, model: normalizedModel }],
+        profiles: [
+          ...phone.ai.profiles,
+          { id: `profile-${index}`, name: trimmed, guardrails, model: normalizedModel, color: color ?? firstUnusedColor(phone.ai.profiles) },
+        ],
       };
     }
     return cloneAi(phone.ai);

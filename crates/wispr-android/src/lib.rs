@@ -155,10 +155,13 @@ pub struct AiProfile {
     pub name: String,
     pub guardrails: String,
     pub model: Option<String>,
+    /// The display colour: the saved one, or the palette entry for this position.
+    pub color: String,
 }
-impl From<CoreProfile> for AiProfile {
-    fn from(value: CoreProfile) -> Self {
+impl AiProfile {
+    fn new(index: usize, value: CoreProfile) -> Self {
         Self {
+            color: value.display_color(index).to_owned(),
             id: value.id,
             name: value.name,
             guardrails: value.guardrails,
@@ -180,7 +183,12 @@ impl From<CoreAiSettings> for AiSettings {
             enabled: value.enabled,
             provider: value.provider.into(),
             active: value.active,
-            profiles: value.profiles.into_iter().map(AiProfile::from).collect(),
+            profiles: value
+                .profiles
+                .into_iter()
+                .enumerate()
+                .map(|(index, profile)| AiProfile::new(index, profile))
+                .collect(),
         }
     }
 }
@@ -494,7 +502,7 @@ mod tests {
 
         let store = ProfileStore::new(root.path());
         store
-            .save_profile(None, "Friends", "Warm", Some("model/a"))
+            .save_profile(None, "Friends", "Warm", Some("model/a"), None)
             .unwrap();
         store.set_enabled(true).unwrap();
         store
@@ -506,6 +514,24 @@ mod tests {
         assert_eq!(saved.profiles.len(), 3);
         assert_eq!(saved.profiles[2].id, "profile-3");
         assert_eq!(saved.profiles[2].model.as_deref(), Some("model/a"));
+        assert_eq!(saved.profiles[2].color, "#ffd23f");
+    }
+
+    #[test]
+    fn profiles_export_always_carries_a_display_colour() {
+        let root = tempfile::tempdir().unwrap();
+        let path = root.path().to_string_lossy().into_owned();
+        std::fs::write(
+            ProfileStore::new(root.path()).path(),
+            r#"{"version":1,"enabled":true,"provider":"openrouter","active":"a","profiles":[{"id":"a","name":"A","guardrails":"","model":null},{"id":"b","name":"B","guardrails":"","model":null}]}"#,
+        )
+        .unwrap();
+        let colours: Vec<String> = profiles(path)
+            .profiles
+            .into_iter()
+            .map(|profile| profile.color)
+            .collect();
+        assert_eq!(colours, vec!["#6a48ff", "#53e0a4"]);
     }
 
     #[test]

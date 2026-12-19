@@ -24,7 +24,8 @@ pub async fn ai_settings(state: State<'_, ProfilesState>) -> ApiResult<AiSetting
     blocking(move || Ok(store.load())).await
 }
 
-/// Creates a profile when `id` is absent; updates the named profile otherwise.
+/// Creates a profile when `id` is absent; updates the named profile otherwise. A missing
+/// `color` keeps the saved one (or picks the first unused colour for a new profile).
 #[tauri::command]
 pub async fn save_profile(
     state: State<'_, ProfilesState>,
@@ -32,9 +33,19 @@ pub async fn save_profile(
     name: String,
     guardrails: String,
     model: Option<String>,
+    color: Option<String>,
 ) -> ApiResult<AiSettings> {
     let store = ProfileStore::new(&state.root);
-    blocking(move || store.save_profile(id.as_deref(), &name, &guardrails, model.as_deref())).await
+    blocking(move || {
+        store.save_profile(
+            id.as_deref(),
+            &name,
+            &guardrails,
+            model.as_deref(),
+            color.as_deref(),
+        )
+    })
+    .await
 }
 
 #[tauri::command]
@@ -103,7 +114,7 @@ mod tests {
         let state = ProfilesState::new(root.path().to_path_buf());
         let store = ProfileStore::new(&state.root);
         let saved = store
-            .save_profile(None, "Friends", "Warm", None)
+            .save_profile(None, "Friends", "Warm", None, None)
             .expect("save profile");
         assert_eq!(saved.profiles.len(), 3);
         assert_eq!(store.load(), saved);

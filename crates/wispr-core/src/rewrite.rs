@@ -549,6 +549,7 @@ mod tests {
             name: "Office".into(),
             guardrails: "Professional but human. Short sentences.".into(),
             model: model.map(str::to_owned),
+            color: None,
         }
     }
 
