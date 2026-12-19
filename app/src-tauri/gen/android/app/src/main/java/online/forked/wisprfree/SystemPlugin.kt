@@ -24,6 +24,7 @@ import org.json.JSONObject
 import online.forked.wisprfree.core.listModels
 import online.forked.wisprfree.dictation.capture.AndroidPcmSource
 import online.forked.wisprfree.dictation.capture.Recording
+import online.forked.wisprfree.dictation.compare.AndroidSharedPcm
 import online.forked.wisprfree.dictation.compare.CompareOutcome
 import online.forked.wisprfree.dictation.compare.CompareRun
 import online.forked.wisprfree.dictation.compare.ServiceModelRunner
@@ -207,12 +208,18 @@ class SystemPlugin(private val firstActivity: Activity) : Plugin(firstActivity) 
     recording.stop(keepAudio = true)
     val ids = invoke.getArgs().getJSONArray("ids")
     val models = (0 until ids.length()).map { ids.getString(it) }
-    val run = CompareRun(ServiceModelRunner(activity.applicationContext), log = { Log.i(COMPARE_TAG, it) })
+    val runner = ServiceModelRunner(activity.applicationContext)
+    val run = CompareRun(
+      runModel = runner,
+      share = ::AndroidSharedPcm,
+      log = { Log.i(COMPARE_TAG, it) },
+      onCancel = runner::cancel,
+    )
     compareRun = run
     compareWorker.execute {
       try {
         val audio = recording.awaitAudio(2_000)
-        if (audio == null) {
+        if (audio == null || audio.isEmpty()) {
           invoke.reject("nothing was recorded")
           return@execute
         }

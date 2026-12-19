@@ -17,31 +17,52 @@ sealed interface CompareOutcome {
 
 data class CompareRow(val modelId: String, val outcome: CompareOutcome)
 
+/** The recording as the helper processes see it. [close] wipes and releases it. */
+interface SharedPcm : AutoCloseable {
+    override fun close()
+}
+
 /**
- * Runs the same recording through each model, one at a time, in the given order. [runModel] blocks
- * until its model is done; a real one uses a fresh helper process per model. [cancel] takes effect
- * before the next model. The audio is wiped when [run] returns, whatever happened.
+ * Runs the same recording through each model, one at a time, in the given order. [share] makes one
+ * copy for the helpers; [runModel] blocks until its model is done (a real one uses a fresh helper
+ * process per model). [cancel] skips the models not started yet and calls [onCancel] to stop the
+ * one in progress. When [run] returns, the array is wiped and the shared copy closed.
  */
 class CompareRun(
-    private val runModel: (pcm: ByteArray, modelId: String) -> CompareOutcome,
+    private val runModel: (audio: SharedPcm, modelId: String) -> CompareOutcome,
+    private val share: (ByteArray) -> SharedPcm,
     private val log: (String) -> Unit = {},
+    private val onCancel: () -> Unit = {},
 ) {
     private val cancelled = AtomicBoolean(false)
 
-    fun cancel() = cancelled.set(true)
-
-    fun run(pcm: ByteArray, models: List<String>): List<CompareRow> = try {
-        models.map { id ->
-            val outcome = if (cancelled.get()) CompareOutcome.Skipped else measure(pcm, id)
-            log("compare model=$id outcome=$outcome")
-            CompareRow(id, outcome)
-        }
-    } finally {
-        pcm.fill(0)
+    fun cancel() {
+        cancelled.set(true)
+        onCancel()
     }
 
-    private fun measure(pcm: ByteArray, id: String): CompareOutcome = try {
-        runModel(pcm, id)
+    fun run(pcm: ByteArray, models: List<String>): List<CompareRow> {
+        var shared: SharedPcm? = null
+        try {
+            shared = try {
+                share(pcm)
+            } catch (error: Exception) {
+                log("compare share error=${error.javaClass.simpleName}")
+                return models.map { CompareRow(it, CompareOutcome.Failed) }
+            }
+            return models.map { id ->
+                val outcome = if (cancelled.get()) CompareOutcome.Skipped else measure(shared, id)
+                log("compare model=$id outcome=$outcome")
+                CompareRow(id, outcome)
+            }
+        } finally {
+            shared?.close()
+            pcm.fill(0)
+        }
+    }
+
+    private fun measure(audio: SharedPcm, id: String): CompareOutcome = try {
+        runModel(audio, id)
     } catch (error: Exception) {
         log("compare model=$id error=${error.javaClass.simpleName}")
         CompareOutcome.Failed

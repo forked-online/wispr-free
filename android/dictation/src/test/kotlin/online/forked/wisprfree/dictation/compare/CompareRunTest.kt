@@ -2,61 +2,97 @@ package online.forked.wisprfree.dictation.compare
 
 import java.util.concurrent.CopyOnWriteArrayList
 import org.junit.Assert.assertEquals
+import org.junit.Assert.assertSame
 import org.junit.Assert.assertTrue
 import org.junit.Test
 
+/** Stands in for SharedMemory: keeps a copy and records whether it was wiped and closed. */
+private class FakeShared(pcm: ByteArray) : SharedPcm {
+    val bytes = pcm.copyOf()
+    var closed = 0
+    override fun close() {
+        bytes.fill(0)
+        closed++
+    }
+}
+
 class CompareRunTest {
     private val measured = CompareOutcome.Measured(text = "hello", loadMs = 900, transcribeMs = 400, peakBytes = 1_000_000)
+    private val shares = CopyOnWriteArrayList<FakeShared>()
+    private val share: (ByteArray) -> SharedPcm = { pcm -> FakeShared(pcm).also { shares += it } }
 
-    @Test fun runsEachModelOnceInOrderWithTheSameAudio() {
+    private fun run(runModel: (SharedPcm, String) -> CompareOutcome) = CompareRun(runModel, share)
+
+    @Test fun runsEachModelOnceInOrderWithOneSharedCopyOfTheAudio() {
         val seen = CopyOnWriteArrayList<Pair<String, List<Byte>>>()
-        val run = CompareRun({ pcm, id -> seen += id to pcm.toList(); measured })
-        val rows = run.run(byteArrayOf(1, 2, 3), listOf("b", "a", "c"))
+        val rows = run { audio, id -> seen += id to (audio as FakeShared).bytes.toList(); measured }
+            .run(byteArrayOf(1, 2, 3), listOf("b", "a", "c"))
         assertEquals(listOf("b", "a", "c"), seen.map { it.first })
         assertTrue(seen.all { it.second == listOf<Byte>(1, 2, 3) })
+        assertEquals(1, shares.size)
         assertEquals(listOf("b", "a", "c"), rows.map { it.modelId })
         assertTrue(rows.all { it.outcome == measured })
     }
 
     @Test fun aFailingModelFailsOnlyItsOwnRow() {
-        val run = CompareRun({ _, id ->
+        val rows = run { _, id ->
             when (id) {
                 "dies" -> CompareOutcome.Failed
                 "throws" -> error("binding failed")
                 else -> measured
             }
-        })
-        val rows = run.run(byteArrayOf(1), listOf("dies", "throws", "fine"))
+        }.run(byteArrayOf(1), listOf("dies", "throws", "fine"))
         assertEquals(listOf(CompareOutcome.Failed, CompareOutcome.Failed, measured), rows.map { it.outcome })
     }
 
     @Test fun cancelSkipsTheModelsNotStartedYet() {
-        lateinit var run: CompareRun
+        lateinit var compare: CompareRun
         val started = CopyOnWriteArrayList<String>()
-        run = CompareRun({ _, id -> started += id; if (id == "first") run.cancel(); measured })
-        val rows = run.run(byteArrayOf(1), listOf("first", "second", "third"))
+        compare = run { _, id -> started += id; if (id == "first") compare.cancel(); measured }
+        val rows = compare.run(byteArrayOf(1), listOf("first", "second", "third"))
         assertEquals(listOf("first"), started)
         assertEquals(listOf(measured, CompareOutcome.Skipped, CompareOutcome.Skipped), rows.map { it.outcome })
     }
 
     @Test fun cancelBeforeTheStartRunsNothing() {
-        val run = CompareRun({ _, _ -> error("must not run") })
-        run.cancel()
-        assertEquals(listOf(CompareOutcome.Skipped), run.run(byteArrayOf(1), listOf("a")).map { it.outcome })
+        val compare = run { _, _ -> error("must not run") }
+        compare.cancel()
+        assertEquals(listOf(CompareOutcome.Skipped), compare.run(byteArrayOf(1), listOf("a")).map { it.outcome })
     }
 
-    @Test fun theAudioIsWipedAfterTheLastModelAfterCancelAndAfterAnError() {
+    @Test fun theAudioAndItsSharedCopyAreWipedAndClosedOnFinishCancelAndError() {
         val done = byteArrayOf(7, 7)
-        CompareRun({ _, _ -> measured }).run(done, listOf("a", "b"))
-        assertEquals(listOf<Byte>(0, 0), done.toList())
-
+        run { _, _ -> measured }.run(done, listOf("a", "b"))
         val cancelled = byteArrayOf(7, 7)
-        CompareRun({ _, _ -> measured }).apply { cancel() }.run(cancelled, listOf("a"))
-        assertEquals(listOf<Byte>(0, 0), cancelled.toList())
-
+        run { _, _ -> measured }.apply { cancel() }.run(cancelled, listOf("a"))
         val failed = byteArrayOf(7, 7)
-        CompareRun({ _, _ -> error("x") }).run(failed, listOf("a"))
-        assertEquals(listOf<Byte>(0, 0), failed.toList())
+        run { _, _ -> error("x") }.run(failed, listOf("a"))
+        for (array in listOf(done, cancelled, failed)) assertEquals(listOf<Byte>(0, 0), array.toList())
+        assertEquals(3, shares.size)
+        for (shared in shares) {
+            assertEquals(1, shared.closed)
+            assertEquals(listOf<Byte>(0, 0), shared.bytes.toList())
+        }
+    }
+
+    @Test fun whenTheAudioCantBeSharedEveryModelFailsAndTheArrayIsStillWiped() {
+        val pcm = byteArrayOf(7)
+        val rows = CompareRun({ _, _ -> error("must not run") }, { error("no shared memory") }).run(pcm, listOf("a", "b"))
+        assertEquals(listOf(CompareOutcome.Failed, CompareOutcome.Failed), rows.map { it.outcome })
+        assertEquals(listOf<Byte>(0), pcm.toList())
+    }
+
+    @Test fun cancelAlsoStopsTheModelInProgress() {
+        var stopped = 0
+        val compare = CompareRun({ _, _ -> measured }, share, onCancel = { stopped++ })
+        compare.cancel()
+        assertEquals(1, stopped)
+    }
+
+    @Test fun theSameSharedCopyGoesToEveryModel() {
+        val handed = CopyOnWriteArrayList<SharedPcm>()
+        run { audio, _ -> handed += audio; measured }.run(byteArrayOf(1), listOf("a", "b"))
+        assertSame(handed[0], handed[1])
     }
 
     @Test fun theTextNeverAppearsInLogs() {
