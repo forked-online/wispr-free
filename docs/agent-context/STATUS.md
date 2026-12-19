@@ -14,6 +14,8 @@
 - Only the user can: test on the iQOO, create the release key, approve a merge to `main`, publish a release.
 
 ## Next step
+Proposed stable release scope and gates are in the [v0.1.0 release-readiness plan](plans/2026-12-20-v0-1-0-release-readiness.md). The next evidence needed is the iQOO device pass.
+
 1. **Now:** test the model picker on the iQOO using `~/Downloads/wispr-free-test.apk`. In a text field, hold the floating icon, pick another downloaded model, then dictate. Repeat with AI writing off and with the bubble in a corner. [Model picker plan](plans/2026-12-20-model-switch-logos.md).
 2. With the phone on USB: `device-test.md` (core path, measurements, `scripts/device-tests.sh`), then fix what comes up and close the phone issues.
 3. Final model thresholds (#27, KNOWN-GAPS), then the signing key (#46) and the first release (`docs/release.md`); both are the user's.

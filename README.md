@@ -16,7 +16,7 @@ The first release will be an APK file on GitHub. F-Droid and Google Play may fol
 
 ## Speech models
 
-English only for now. The app suggests one for your phone, and you can switch.
+The app suggests an English model for your phone. The catalog also includes experimental Hindi, Tamil, and multilingual models marked **Testing**. Hold the floating button and choose **Model** to switch between downloaded models.
 
 | Name in the app | Model | Download |
 |---|---|---|
