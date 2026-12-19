@@ -1,6 +1,13 @@
 import { beforeEach, describe, expect, it, vi } from "vitest";
 import { invoke } from "@tauri-apps/api/core";
-import { activateModel, ApiError, cancelDownload, deleteModel, downloadModel, isApiError, keepScreenOn, listModels, onDownloadProgress, openSettings, requestMicrophone, storageUsed, systemStatus, type DownloadProgress, type ModelView, type SystemStatus } from "./api";
+import {
+  activateModel, aiSettings, ApiError, cancelDownload, clearAiKey, deleteModel, deleteProfile, downloadModel,
+  hasAiKey, isApiError, keepScreenOn, listModels, onDownloadProgress, openSettings, requestMicrophone, saveAiKey,
+  saveProfile, setActiveProfile, setAiEnabled, setAiProvider, storageUsed, systemStatus, testAiKey,
+  type AiKeyTestResult, type AiSettings, type DownloadProgress, type ModelView, type SystemStatus,
+} from "./api";
+import aiKeyTestFixture from "../fixtures/ai-key-test.json";
+import aiProfilesFixture from "../fixtures/ai-profiles.json";
 import modelFixture from "../fixtures/model-view.json";
 import errorFixture from "../fixtures/api-error.json";
 import progressFixture from "../fixtures/download-progress.json";
@@ -29,6 +36,29 @@ const status = {
   platform: "android", accessibilityEnabled: true, microphone: "notAsked", batteryUnrestricted: false,
   vendor: "vivo", androidVersion: 36, freeBytes: 52613349376,
 } satisfies SystemStatus;
+const defaultAi = {
+  enabled: false,
+  provider: "openrouter",
+  active: "office",
+  profiles: [
+    {
+      id: "office",
+      name: "Office",
+      guardrails: "Professional but human. Short sentences. No emojis. Never invent facts, dates or numbers I didn't say. Keep my meaning; fix grammar and word choice. Indian English is fine.",
+      model: null,
+    },
+    {
+      id: "friendly",
+      name: "Friendly",
+      guardrails: "Casual, warm, short",
+      model: null,
+    },
+  ],
+} satisfies AiSettings;
+const keyTests = [
+  { ok: true, models: ["openai/gpt-4o-mini", "anthropic/claude-3.5-haiku"] },
+  { ok: false, error: "provider", status: 429 },
+] satisfies AiKeyTestResult[];
 
 vi.mock("@tauri-apps/api/core", () => ({ invoke: vi.fn() }));
 vi.mock("@tauri-apps/api/event", () => ({ listen: vi.fn() }));
@@ -105,5 +135,42 @@ describe("typed system API", () => {
     expect(isApiError(error)).toBe(true);
     vi.mocked(invoke).mockRejectedValue(error);
     await expect(openSettings("battery")).rejects.toEqual(error);
+  });
+});
+
+describe("typed AI writing API", () => {
+  beforeEach(() => vi.clearAllMocks());
+
+  it("uses the Tauri command names and arguments for profiles and keys", async () => {
+    vi.mocked(invoke).mockResolvedValue(undefined);
+    await aiSettings();
+    await saveProfile({ name: "Short", guardrails: "Keep it brief" });
+    await saveProfile({ id: "office", name: "Office", guardrails: "Polite", model: "openai/gpt-4o-mini" });
+    await deleteProfile("friendly");
+    await setActiveProfile("office");
+    await setAiEnabled(true);
+    await setAiProvider("opencode-go");
+    await saveAiKey("sk-test");
+    await hasAiKey();
+    await clearAiKey();
+    await testAiKey("openrouter");
+    expect(vi.mocked(invoke).mock.calls).toEqual([
+      ["ai_settings", undefined],
+      ["save_profile", { id: null, name: "Short", guardrails: "Keep it brief", model: null }],
+      ["save_profile", { id: "office", name: "Office", guardrails: "Polite", model: "openai/gpt-4o-mini" }],
+      ["delete_profile", { id: "friendly" }],
+      ["set_active_profile", { id: "office" }],
+      ["set_ai_enabled", { enabled: true }],
+      ["set_ai_provider", { provider: "opencode-go" }],
+      ["save_ai_key", { key: "sk-test" }],
+      ["has_ai_key", undefined],
+      ["clear_ai_key", undefined],
+      ["test_ai_key", { provider: "openrouter" }],
+    ]);
+  });
+
+  it("keeps the shared AI contract fixtures type checked", () => {
+    expect(aiProfilesFixture).toEqual(defaultAi);
+    expect(aiKeyTestFixture).toEqual(keyTests);
   });
 });

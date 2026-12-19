@@ -1,5 +1,6 @@
 import { useEffect, useRef, useState } from "react";
 import { useDownload } from "./actions";
+import { AiWriting } from "./AiWriting";
 import { Home } from "./Home";
 import { Licenses } from "./Licenses";
 import { Models } from "./Models";
@@ -43,21 +44,21 @@ function App() {
 
 function Screens({ setup, refresh }: { setup: Setup; refresh: () => Promise<void> }) {
   const download = useDownload(refresh);
-  const [screen, setScreen] = useState<"onboarding" | "home" | "models" | "licenses">(() =>
+  const [screen, setScreen] = useState<"onboarding" | "home" | "models" | "ai" | "licenses">(() =>
     firstIncompleteStep(setup.status, setup.models, hasConsent()) ? "onboarding" : "home",
   );
   const { dismiss } = download;
 
   // Tauri turns Android's back gesture into "go back in the page's history", and closes the app
   // when there is none. So the screens behind Home get a history entry.
-  function open(next: "models" | "licenses") {
+  function open(next: "models" | "ai" | "licenses") {
     history.pushState(null, "");
     setScreen(next);
   }
   useEffect(() => {
     const goBack = () => {
-      // Models has shown how the download ended. Licenses hasn't, so Home still has to.
-      if (screen !== "licenses") dismiss();
+      // Models has shown how the download ended. Other sub-screens haven't, so Home still has to.
+      if (screen === "models") dismiss();
       setScreen((now) => (now === "onboarding" ? now : "home"));
     };
     window.addEventListener("popstate", goBack);
@@ -69,12 +70,14 @@ function Screens({ setup, refresh }: { setup: Setup; refresh: () => Promise<void
       return <Onboarding setup={setup} download={download} refresh={refresh} onDone={() => setScreen("home")} />;
     case "models":
       return <Models setup={setup} download={download} refresh={refresh} onBack={() => history.back()} />;
+    case "ai":
+      return <AiWriting onBack={() => history.back()} />;
     case "licenses":
       return <Licenses onBack={() => history.back()} />;
     case "home":
       return (
         <Home setup={setup} download={download} refresh={refresh}
-          onOpenModels={() => open("models")} onOpenLicenses={() => open("licenses")} />
+          onOpenModels={() => open("models")} onOpenAi={() => open("ai")} onOpenLicenses={() => open("licenses")} />
       );
   }
 }

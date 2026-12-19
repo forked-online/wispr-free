@@ -29,6 +29,44 @@ export interface DownloadProgress {
 export type Microphone = "granted" | "notAsked" | "denied";
 export type SettingsTarget = "accessibility" | "appInfo" | "battery";
 
+export type AiProvider = "openrouter" | "opencode-go";
+
+export interface AiProfile {
+  id: string;
+  name: string;
+  guardrails: string;
+  model: string | null;
+}
+
+export interface AiSettings {
+  enabled: boolean;
+  provider: AiProvider;
+  active: string;
+  profiles: AiProfile[];
+}
+
+export type AiKeyErrorKind =
+  | "noKey"
+  | "badKey"
+  | "offline"
+  | "timeout"
+  | "provider"
+  | "empty"
+  | "tooLarge"
+  | "disabled"
+  | "failed";
+
+export type AiKeyTestResult =
+  | { ok: true; models: string[] }
+  | { ok: false; error: AiKeyErrorKind; status?: number };
+
+export interface SaveProfileInput {
+  id?: string | null;
+  name: string;
+  guardrails: string;
+  model?: string | null;
+}
+
 export interface SystemStatus {
   platform: "android" | "desktop";
   accessibilityEnabled: boolean;
@@ -57,7 +95,7 @@ export function toApiError(error: unknown): ApiError {
   return { kind: "internal", message };
 }
 
-async function call<T>(command: string, args?: Record<string, string | boolean>): Promise<T> {
+async function call<T>(command: string, args?: Record<string, string | boolean | null | undefined>): Promise<T> {
   try {
     return await invoke<T>(command, args);
   } catch (error: unknown) {
@@ -76,6 +114,19 @@ export const systemStatus = (): Promise<SystemStatus> => call("system_status");
 export const requestMicrophone = (): Promise<Microphone> => call("request_microphone");
 export const openSettings = (target: SettingsTarget): Promise<void> => call("open_settings", { target });
 export const keepScreenOn = (on: boolean): Promise<void> => call("keep_screen_on", { on });
+
+export const aiSettings = (): Promise<AiSettings> => call("ai_settings");
+export const saveProfile = ({ id = null, name, guardrails, model = null }: SaveProfileInput): Promise<AiSettings> =>
+  call("save_profile", { id, name, guardrails, model });
+export const deleteProfile = (id: string): Promise<AiSettings> => call("delete_profile", { id });
+export const setActiveProfile = (id: string): Promise<AiSettings> => call("set_active_profile", { id });
+export const setAiEnabled = (enabled: boolean): Promise<AiSettings> => call("set_ai_enabled", { enabled });
+export const setAiProvider = (provider: AiProvider): Promise<AiSettings> => call("set_ai_provider", { provider });
+
+export const saveAiKey = (key: string): Promise<void> => call("save_ai_key", { key });
+export const hasAiKey = (): Promise<boolean> => call("has_ai_key");
+export const clearAiKey = (): Promise<void> => call("clear_ai_key");
+export const testAiKey = (provider: AiProvider): Promise<AiKeyTestResult> => call("test_ai_key", { provider });
 
 export async function onDownloadProgress(handler: (progress: DownloadProgress) => void): Promise<UnlistenFn> {
   try {

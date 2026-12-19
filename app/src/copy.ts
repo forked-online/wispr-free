@@ -1,4 +1,4 @@
-import type { ApiError, ModelView } from "./api";
+import type { AiKeyErrorKind, AiProvider, ApiError, ModelView } from "./api";
 import type { DownloadOutcome } from "./actions";
 import { spaceNeeded } from "./setup";
 
@@ -67,5 +67,43 @@ export function downloadText(outcome: DownloadOutcome, model: ModelView, active:
     }
     default:
       return active ? `${ERRORS[outcome]} ${modelInfo(active).name} still works.` : ERRORS[outcome];
+  }
+}
+
+export const AI_MAX_NAME_CHARS = 40;
+export const AI_MAX_PROMPT_CHARS = 4000;
+export const AI_MAX_PROFILES = 20;
+
+export const AI_PROVIDERS: ReadonlyArray<{ id: AiProvider; name: string }> = [
+  { id: "openrouter", name: "OpenRouter" },
+  { id: "opencode-go", name: "OpenCode Go" },
+];
+
+export const providerName = (provider: AiProvider): string =>
+  AI_PROVIDERS.find((item) => item.id === provider)?.name ?? provider;
+
+export function aiKeyErrorText(error: AiKeyErrorKind, provider: AiProvider, status?: number): string {
+  const name = providerName(provider);
+  switch (error) {
+    case "noKey":
+      return "Save an API key first.";
+    case "badKey":
+      return `${name} rejected this key. Check it and save it again.`;
+    case "offline":
+      return `Couldn’t reach ${name}. Check your internet connection, then try again.`;
+    case "timeout":
+      return `${name} took too long to answer. Try again.`;
+    case "provider":
+      return status !== undefined
+        ? `${name} returned an error (${status}). Try again later.`
+        : `${name} returned an error. Try again later.`;
+    case "empty":
+      return `${name} didn’t return any models.`;
+    case "tooLarge":
+      return `${name}’s model list was too large to read.`;
+    case "disabled":
+      return "AI writing is off.";
+    case "failed":
+      return `Couldn’t check the key with ${name}. Try again.`;
   }
 }

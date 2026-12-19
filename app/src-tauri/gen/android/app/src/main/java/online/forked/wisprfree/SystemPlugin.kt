@@ -14,9 +14,13 @@ import app.tauri.annotation.Permission
 import app.tauri.annotation.PermissionCallback
 import app.tauri.annotation.TauriPlugin
 import app.tauri.plugin.Invoke
+import app.tauri.plugin.JSArray
 import app.tauri.plugin.JSObject
 import app.tauri.plugin.Plugin
 import app.tauri.plugin.PluginManager
+import java.util.concurrent.Executors
+import online.forked.wisprfree.core.listModels
+import online.forked.wisprfree.dictation.secrets.KeyVault
 import online.forked.wisprfree.dictation.service.DictationAccessibilityService
 
 private const val MICROPHONE = "microphone"
@@ -28,6 +32,11 @@ private const val MICROPHONE = "microphone"
 @TauriPlugin(permissions = [Permission(strings = [Manifest.permission.RECORD_AUDIO], alias = MICROPHONE)])
 class SystemPlugin(private val firstActivity: Activity) : Plugin(firstActivity) {
   private var microphoneRequest: Invoke? = null
+  private val keyVault by lazy { KeyVault(firstActivity.applicationContext) }
+  // Keystore I/O and provider checks run off the main thread, serialized on one worker.
+  private val keyWorker = Executors.newSingleThreadExecutor { runnable ->
+    Thread(runnable, "wispr-ai-key").apply { isDaemon = true }
+  }
 
   // Android may recreate the activity; the plugin lives as long as the process.
   private val activity: Activity get() = PluginManager.activity ?: firstActivity
@@ -73,6 +82,73 @@ class SystemPlugin(private val firstActivity: Activity) : Plugin(firstActivity) 
       if (on) target.window.addFlags(WindowManager.LayoutParams.FLAG_KEEP_SCREEN_ON)
       else target.window.clearFlags(WindowManager.LayoutParams.FLAG_KEEP_SCREEN_ON)
       invoke.resolve()
+    }
+  }
+
+  @Command
+  fun saveKey(invoke: Invoke) {
+    val key = invoke.getArgs().getString("key").trim()
+    if (key.isEmpty()) {
+      invoke.reject("API key is empty")
+      return
+    }
+    keyWorker.execute {
+      try {
+        keyVault.save(key)
+        invoke.resolve()
+      } catch (_: IllegalArgumentException) {
+        invoke.reject("API key is invalid or too long")
+      } catch (_: Exception) {
+        invoke.reject("could not save the API key")
+      }
+    }
+  }
+
+  @Command
+  fun hasKey(invoke: Invoke) {
+    keyWorker.execute {
+      try {
+        invoke.resolve(JSObject().put("hasKey", keyVault.has()))
+      } catch (_: Exception) {
+        invoke.reject("could not check the saved API key")
+      }
+    }
+  }
+
+  @Command
+  fun clearKey(invoke: Invoke) {
+    keyWorker.execute {
+      try {
+        keyVault.clear()
+        invoke.resolve()
+      } catch (_: Exception) {
+        invoke.reject("could not remove the saved API key")
+      }
+    }
+  }
+
+  @Command
+  fun testKey(invoke: Invoke) {
+    val provider = parseAiProvider(invoke.getArgs().getString("provider"))
+    if (provider == null) {
+      invoke.reject("unknown AI provider")
+      return
+    }
+    keyWorker.execute {
+      val outcome = runKeyTest(provider, keyVault::load, ::listModels)
+      val response = JSObject()
+      when (outcome) {
+        is KeyTestOutcome.Ok -> {
+          response.put("ok", true)
+          response.put("models", JSArray(outcome.models))
+        }
+        is KeyTestOutcome.Error -> {
+          response.put("ok", false)
+          response.put("error", outcome.error)
+          outcome.status?.let { response.put("status", it) }
+        }
+      }
+      invoke.resolve(response)
     }
   }
 
