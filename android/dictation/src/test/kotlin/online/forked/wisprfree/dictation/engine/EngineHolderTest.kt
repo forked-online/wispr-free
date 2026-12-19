@@ -100,7 +100,7 @@ class EngineHolderTest {
         scheduler.advanceBy(9_000)
         holder.warmUp()
         transcribe()
-        scheduler.advanceBy(10_000)
+        scheduler.advanceBy(1_000)
         transcribe()
         assertEquals(listOf("load m1"), log)
     }
@@ -109,7 +109,7 @@ class EngineHolderTest {
         holder.warmUp()
         transcribe()
         holder.releaseAfterUse()
-        scheduler.awaitScheduled()
+        scheduler.awaitSchedules(2)
         scheduler.advanceBy(10_000)
         transcribe()
         assertEquals(listOf("load m1", "close m1", "load m1"), log)
@@ -188,23 +188,32 @@ class EngineHolderTest {
     }
 
     private class FakeScheduler : EngineHolder.DelayScheduler {
-        private data class Entry(val at: Long, val task: () -> Unit, var cancelled: Boolean = false)
+        private data class Entry(val at: Long, val task: () -> Unit, @Volatile var cancelled: Boolean = false)
         private val entries = mutableListOf<Entry>()
+        private val lock = Any()
         private var now = 0L
-        private val scheduled = CountDownLatch(1)
+        private val scheduled = LinkedBlockingQueue<Unit>()
 
         override fun schedule(delayMillis: Long, task: () -> Unit): EngineHolder.ScheduledTask {
-            val entry = Entry(now + delayMillis, task)
-            entries += entry
-            scheduled.countDown()
+            val entry = synchronized(lock) {
+                Entry(now + delayMillis, task).also(entries::add)
+            }
+            scheduled.offer(Unit)
             return EngineHolder.ScheduledTask { entry.cancelled = true }
         }
 
-        fun awaitScheduled() = check(scheduled.await(2, TimeUnit.SECONDS)) { "release was not scheduled" }
+        fun awaitSchedules(count: Int) {
+            repeat(count) {
+                check(scheduled.poll(2, TimeUnit.SECONDS) != null) { "expected $count scheduled releases" }
+            }
+        }
 
         fun advanceBy(millis: Long) {
-            now += millis
-            entries.filter { !it.cancelled && it.at <= now }.toList().forEach { entry ->
+            val due = synchronized(lock) {
+                now += millis
+                entries.filter { !it.cancelled && it.at <= now }.toList()
+            }
+            due.forEach { entry ->
                 entry.cancelled = true
                 entry.task()
             }
