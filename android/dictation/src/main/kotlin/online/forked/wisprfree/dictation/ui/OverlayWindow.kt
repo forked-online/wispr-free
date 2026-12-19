@@ -51,6 +51,7 @@ class OverlayWindow(service: AccessibilityService, private val actions: Actions)
     }
 
     private val windows = service.getSystemService(WindowManager::class.java)
+    private val serviceContext = service
     private val preferences = service.getSharedPreferences("overlay", Context.MODE_PRIVATE)
     private val density = service.resources.displayMetrics.density
     private val root = LayoutInflater.from(service).inflate(R.layout.overlay, null)
@@ -132,9 +133,9 @@ class OverlayWindow(service: AccessibilityService, private val actions: Actions)
             }
             is Overlay.AiCard -> card.also {
                 root.findViewById<TextView>(R.id.reason).text = overlay.outcome.explanation.ifBlank {
-                    service.getString(if (overlay.mode == RewriteMode.Generate) R.string.overlay_writing_done else R.string.overlay_polishing_done)
+                    serviceContext.getString(if (overlay.mode == RewriteMode.Generate) R.string.overlay_writing_done else R.string.overlay_polishing_done)
                 }
-                root.findViewById<TextView>(R.id.profile_chip).text = overlay.profile.ifBlank { service.getString(R.string.overlay_profile) }
+                root.findViewById<TextView>(R.id.profile_chip).text = overlay.profile.ifBlank { serviceContext.getString(R.string.overlay_profile) }
                 transcript.text = overlay.outcome.text
                 transcript.scrollTo(0, 0)
             }

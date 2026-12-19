@@ -40,8 +40,8 @@ class AndroidAiRewriter(context: Context) : AiRewriter {
         if (!loadAiProfiles(root).enabled) throw RewriteException(RewriteFailure.DISABLED)
         val key = vault.load() ?: throw RewriteException(RewriteFailure.NO_KEY)
         val mode = when (input.mode) {
-            RewriteMode.Generate -> CoreRewriteMode.Generate
-            RewriteMode.Polish -> CoreRewriteMode.Polish
+            RewriteMode.Generate -> CoreRewriteMode.GENERATE
+            RewriteMode.Polish -> CoreRewriteMode.POLISH
             RewriteMode.Stt -> error("speech-to-text does not use AI rewriting")
         }
         return try {

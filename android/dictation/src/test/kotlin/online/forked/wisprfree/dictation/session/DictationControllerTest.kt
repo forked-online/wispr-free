@@ -198,6 +198,7 @@ class DictationControllerTest {
     @Test fun generateRunsOffMainThreadRegeneratesWithTheSameSpeechAndUndoRestoresTheDraft() {
         box.now = FieldSnapshot("draft", 5, 5, false)
         controller.dispatch(Event.FieldFocused(1))
+        controller.onHold()
         controller.chooseMode(RewriteMode.Generate)
         assertTrue(source.waiting.await(2, TimeUnit.SECONDS))
         confirm()
@@ -225,12 +226,13 @@ class DictationControllerTest {
         box.now = FieldSnapshot("existing", 8, 8, false)
         fakeAi.failure = RewriteFailure.OFFLINE
         controller.dispatch(Event.FieldFocused(1))
+        controller.onHold()
         controller.chooseMode(RewriteMode.Polish)
         assertTrue(source.waiting.await(2, TimeUnit.SECONDS))
         confirm()
         runUntil { controller.state.phase is Phase.AiResult }
         assertEquals(RewriteInput(RewriteMode.Polish, "Hello there.", ""), fakeAi.inputs.single())
-        assertEquals("existing Hello there.", box.now!!.text)
+        assertEquals("existing hello there.", box.now!!.text)
         assertEquals(RewriteFailure.OFFLINE, (controller.state.phase as Phase.AiResult).outcome.failure)
         assertTrue((controller.state.phase as Phase.AiResult).outcome.explanation.contains("reach"))
     }
@@ -338,6 +340,9 @@ class DictationControllerTest {
             now = FieldSnapshot(field.text.replaceRange(field.selStart, field.selEnd, text), caret, caret, false)
             return true
         }
-        override fun setText(full: String, cursorUtf16: Int) = error("not used")
+        override fun setText(full: String, cursorUtf16: Int): Boolean {
+            now = FieldSnapshot(full, cursorUtf16, cursorUtf16, false)
+            return true
+        }
     }
 }

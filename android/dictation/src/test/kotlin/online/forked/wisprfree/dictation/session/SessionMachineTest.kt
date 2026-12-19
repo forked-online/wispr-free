@@ -178,7 +178,7 @@ class SessionMachineTest {
             inserting.phase to setOf(Event.FieldFocused(8L), Event.FieldLost, Event.InsertSucceeded(1L), Event.InsertFailed(1L, "words", InsertProblem.FIELD_CHANGED), Event.ServiceStopped),
             inserted.phase to setOf(Event.FieldFocused(8L), Event.FieldLost, Event.Tap, Event.Hold, Event.PhaseTimeout(1L), Event.ServiceStopped),
             (inserting.copy(phase = Phase.Rewriting(1L, "words"))).phase to setOf(Event.FieldFocused(8L), Event.FieldLost, Event.Rewritten(1L, rewriteOutcome("words", Result.success("rewritten"))), Event.ServiceStopped),
-            (inserted.copy(phase = Phase.AiResult(1L, rewriteOutcome("words", Result.success("rewritten")), RewriteMode.Generate, "Office"))).phase to setOf(Event.FieldFocused(8L), Event.FieldLost, Event.Regenerate, Event.CycleProfile, Event.Undo, Event.DismissResult, Event.ServiceStopped),
+            (inserted.copy(phase = Phase.AiResult(1L, rewriteOutcome("words", Result.success("rewritten")), RewriteMode.Generate, "Office"))).phase to setOf(Event.FieldFocused(8L), Event.FieldLost, Event.Regenerate, Event.CycleProfile, Event.Undo, Event.DismissResult, Event.PhaseTimeout(1L), Event.ServiceStopped),
             fallback.phase to setOf(Event.FieldFocused(8L), Event.FieldLost, Event.Tap, Event.DismissFallback, Event.PhaseTimeout(1L), Event.ServiceStopped),
         )
         val choosing = ready.copy(phase = Phase.Choosing)

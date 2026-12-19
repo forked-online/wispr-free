@@ -101,7 +101,12 @@ class DictationController(
     fun regenerate() {
         val target = session ?: return
         val phase = state.phase as? Phase.AiResult ?: return
-        val current = try { target.field.snapshot() } catch (_: Exception) { null }
+        val current = try {
+            target.field.snapshot()
+        } catch (error: Exception) {
+            platform.log("regenerate snapshot error=${error.javaClass.simpleName}")
+            null
+        }
         if (undoText(target.atStart.text, target.writtenText ?: phase.outcome.text, current?.text) == null) return
         if (!target.field.setText(target.atStart.text, target.atStart.selEnd.coerceAtLeast(0))) return
         target.writtenText = null
@@ -111,7 +116,12 @@ class DictationController(
     fun undo() {
         val target = session ?: return
         val phase = state.phase as? Phase.AiResult ?: return
-        val current = try { target.field.snapshot() } catch (_: Exception) { null }
+        val current = try {
+            target.field.snapshot()
+        } catch (error: Exception) {
+            platform.log("undo snapshot error=${error.javaClass.simpleName}")
+            null
+        }
         val original = undoText(target.atStart.text, target.writtenText ?: phase.outcome.text, current?.text) ?: return
         if (target.field.setText(original, target.atStart.selEnd.coerceAtLeast(0))) dispatch(Event.Undo)
     }
@@ -196,7 +206,12 @@ class DictationController(
         val target = session ?: return
         val client = ai
         val currentText = if (effect.mode == RewriteMode.Generate) {
-            try { target.field.snapshot()?.text ?: target.atStart.text } catch (_: Exception) { target.atStart.text }
+            try {
+                target.field.snapshot()?.text ?: target.atStart.text
+            } catch (error: Exception) {
+                platform.log("rewrite context snapshot error=${error.javaClass.simpleName}")
+                target.atStart.text
+            }
         } else {
             ""
         }
@@ -205,7 +220,12 @@ class DictationController(
         }
         aiWorker.execute {
             if (target.activeProfile.isBlank()) {
-                target.activeProfile = try { client?.activeProfileName().orEmpty() } catch (_: Exception) { "" }
+                target.activeProfile = try {
+                    client?.activeProfileName().orEmpty()
+                } catch (error: Exception) {
+                    platform.log("active profile read error=${error.javaClass.simpleName}")
+                    ""
+                }
             }
             val rewriter = client ?: RewriteCall { throw RewriteException(RewriteFailure.DISABLED) }
             val outcome = if (state.focusedField != target.fieldId) {
@@ -228,7 +248,12 @@ class DictationController(
                 },
             )
             if (result == InsertResult.Inserted && target.mode != RewriteMode.Stt) {
-                target.writtenText = try { target.field.snapshot()?.text } catch (_: Exception) { null }
+                target.writtenText = try {
+                    target.field.snapshot()?.text
+                } catch (error: Exception) {
+                    platform.log("rewrite result snapshot error=${error.javaClass.simpleName}")
+                    null
+                }
             }
         }
     }

@@ -223,7 +223,7 @@ fun reduce(state: SessionState, event: Event): Transition {
         is Phase.AiResult -> when (event) {
             is Event.FieldFocused -> focus(event.fieldId)
             Event.FieldLost -> focus(null)
-            event is Event.PhaseTimeout && event.sessionId == phase.sessionId -> go(Phase.Ready)
+            is Event.PhaseTimeout -> if (event.sessionId == phase.sessionId) go(Phase.Ready) else ignored()
             Event.Regenerate, Event.CycleProfile -> go(
                 Phase.Rewriting(phase.sessionId, phase.outcome.text),
                 Effect.Rewrite(phase.sessionId, phase.mode, phase.outcome.text),
