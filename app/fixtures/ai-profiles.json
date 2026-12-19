@@ -1,0 +1,19 @@
+{
+  "enabled": false,
+  "provider": "openrouter",
+  "active": "office",
+  "profiles": [
+    {
+      "id": "office",
+      "name": "Office",
+      "guardrails": "Professional but human. Short sentences. No emojis. Never invent facts, dates or numbers I didn't say. Keep my meaning; fix grammar and word choice. Indian English is fine.",
+      "model": null
+    },
+    {
+      "id": "friendly",
+      "name": "Friendly",
+      "guardrails": "Casual, warm, short",
+      "model": null
+    }
+  ]
+}

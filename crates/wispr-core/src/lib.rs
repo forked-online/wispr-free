@@ -9,6 +9,8 @@ pub mod error;
 pub mod insertion;
 pub mod install;
 pub mod manifest;
+pub mod profiles;
+pub mod rewrite;
 #[cfg(feature = "sherpa")]
 pub mod sherpa;
 pub mod store;

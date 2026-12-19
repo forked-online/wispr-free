@@ -2,6 +2,7 @@ use tauri::Manager;
 
 mod error;
 mod models;
+mod profiles;
 mod system;
 
 #[cfg_attr(mobile, tauri::mobile_entry_point)]
@@ -12,8 +13,10 @@ pub fn run() {
     let result = builder
         .setup(|app| {
             let app_data_dir = app.path().app_data_dir()?;
+            let speech_root = app_data_dir.join("speech");
             // Kotlin's EngineHolder.kt uses File(context.dataDir, "speech") for the same store.
-            app.manage(models::ModelsState::new(app_data_dir.join("speech"))?);
+            app.manage(models::ModelsState::new(speech_root.clone())?);
+            app.manage(profiles::ProfilesState::new(speech_root));
             Ok(())
         })
         .invoke_handler(tauri::generate_handler![
@@ -26,7 +29,13 @@ pub fn run() {
             system::system_status,
             system::request_microphone,
             system::open_settings,
-            system::keep_screen_on
+            system::keep_screen_on,
+            profiles::ai_settings,
+            profiles::save_profile,
+            profiles::delete_profile,
+            profiles::set_active_profile,
+            profiles::set_ai_enabled,
+            profiles::set_ai_provider
         ])
         .run(tauri::generate_context!());
     if let Err(error) = result {

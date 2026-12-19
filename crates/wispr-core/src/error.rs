@@ -26,6 +26,8 @@ pub enum CoreError {
     ModelNotInstalled(String),
     #[error("model {0} is not in the manifest")]
     UnknownModel(String),
+    #[error("invalid AI profiles: {0}")]
+    InvalidProfiles(String),
 }
 
 pub type Result<T> = std::result::Result<T, CoreError>;
@@ -53,6 +55,10 @@ mod tests {
             (
                 CoreError::TooLarge { limit: 10 },
                 "download exceeds 10 bytes",
+            ),
+            (
+                CoreError::InvalidProfiles("name is too long".into()),
+                "invalid AI profiles: name is too long",
             ),
         ];
         for (error, message) in cases {
