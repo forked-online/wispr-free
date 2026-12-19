@@ -25,6 +25,12 @@ interface Platform {
     /** A short note that [choice] is now the active profile. */
     fun profileChosen(choice: AiProfileChoice)
 
+    /** Makes the downloaded model [id] active; its display name, or null when that failed. Blocks. */
+    fun activateModel(id: String): String?
+
+    /** A short note that the model named [name] loads on the next dictation. */
+    fun modelChosen(name: String)
+
     /** Runs the task on the main thread; callable from any thread. */
     fun post(task: () -> Unit)
     fun schedule(delayMillis: Long, task: () -> Unit)
@@ -57,6 +63,7 @@ class DictationController(
     private val events = ArrayDeque<Event>()
     private var dispatching = false
     private var stopped = false
+    private var savingModel = false
     private val inserter = Inserter(platform::schedule, platform::log)
     private val aiWorker = Executors.newSingleThreadExecutor { task -> Thread(task, "wispr-rewrite") }
 
@@ -70,10 +77,9 @@ class DictationController(
         start(RewriteMode.Stt)
     }
 
-    /** The menu only offers AI writing, so a hold does nothing while it is off. */
+    /** Opens the hold menu; with AI writing off it offers speech to text and the model. */
     fun onHold() {
-        if (stopped || (state.phase != Phase.Ready && state.phase !is Phase.Inserted)) return
-        if (ai?.profiles() == null) return
+        if (stopped || savingModel || (state.phase != Phase.Ready && state.phase !is Phase.Inserted)) return
         dispatch(Event.Hold)
     }
 
@@ -95,8 +101,26 @@ class DictationController(
         }
     }
 
-    /** "More…" in the profile column: the full list lives in the app. */
-    fun moreProfiles() {
+    /**
+     * Closes the menu at once and saves the choice off the main thread. The menu only opens from
+     * Ready or Inserted, so nothing is recording; the engine loads the new model on the next dictation.
+     */
+    fun chooseModel(id: String) {
+        if (stopped || savingModel || state.phase != Phase.Choosing) return
+        savingModel = true
+        dispatch(Event.CloseMenu)
+        aiWorker.execute {
+            val name = platform.activateModel(id)
+            platform.post {
+                savingModel = false
+                if (stopped) return@post
+                if (name == null) platform.notice(NoticeKind.MODEL_SWITCH_FAILED) else platform.modelChosen(name)
+            }
+        }
+    }
+
+    /** "More…" in a picker: the full list lives in the app. */
+    fun openPickerApp() {
         if (stopped || state.phase != Phase.Choosing) return
         dispatch(Event.CloseMenu)
         platform.openApp()
@@ -111,7 +135,7 @@ class DictationController(
     }
 
     private fun start(mode: RewriteMode, event: Event = Event.Tap) {
-        if (stopped || (state.phase != Phase.Ready && state.phase !is Phase.Inserted && state.phase != Phase.Choosing)) return
+        if (stopped || savingModel || (state.phase != Phase.Ready && state.phase !is Phase.Inserted && state.phase != Phase.Choosing)) return
         val missing = when {
             !platform.hasMicPermission() -> NoticeKind.NEEDS_MICROPHONE
             !engine.hasActiveModel() -> NoticeKind.NEEDS_MODEL

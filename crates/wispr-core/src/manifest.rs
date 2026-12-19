@@ -77,6 +77,32 @@ pub enum Status {
     Testing,
 }
 
+/// Our own drawings of a model's logo; a list can only pick one by name, never send an image.
+#[derive(Clone, Copy, Debug, Deserialize, Eq, Hash, PartialEq, Serialize)]
+#[serde(rename_all = "kebab-case")]
+pub enum Icon {
+    Bird,
+    Moon,
+    Deva,
+    Tamil,
+    Globe,
+}
+
+impl Icon {
+    /// The name `models.json` uses.
+    pub fn as_str(self) -> &'static str {
+        match self {
+            Self::Bird => "bird",
+            Self::Moon => "moon",
+            Self::Deva => "deva",
+            Self::Tamil => "tamil",
+            Self::Globe => "globe",
+        }
+    }
+}
+
+const MAX_NAME_CHARS: usize = 40;
+
 #[derive(Clone, Debug, Deserialize, Eq, Hash, PartialEq, Serialize)]
 #[serde(try_from = "String")]
 pub struct SafeFileName(String);
@@ -184,6 +210,10 @@ pub struct ModelEntry {
     id: ModelId,
     tier: Tier,
     status: Status,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    icon: Option<Icon>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    name: Option<String>,
     languages: Vec<String>,
     license: String,
     attribution: String,
@@ -203,6 +233,13 @@ impl ModelEntry {
     }
     pub fn status(&self) -> Status {
         self.status
+    }
+    pub fn icon(&self) -> Option<Icon> {
+        self.icon
+    }
+    /// The display name the list gives, trimmed; the app's own words win over it.
+    pub fn name(&self) -> Option<&str> {
+        self.name.as_deref()
     }
     pub fn languages(&self) -> &[String] {
         &self.languages
@@ -259,7 +296,8 @@ impl ModelManifest {
     }
 
     /// For a list fetched from the network: the same checks as `parse`, except that an entry
-    /// whose engine type this app doesn't know is left out instead of failing the whole list.
+    /// whose engine type this app doesn't know is left out instead of failing the whole list,
+    /// and an icon this app doesn't draw counts as none.
     pub fn parse_fetched(json: &str) -> Result<Self> {
         if json.len() > MAX_MANIFEST_BYTES {
             return Err(invalid("manifest", "exceeds 1 MiB"));
@@ -270,6 +308,17 @@ impl ModelManifest {
             .and_then(serde_json::Value::as_array_mut)
         {
             models.retain(|model| !has_unknown_engine(model));
+            for model in models
+                .iter_mut()
+                .filter_map(serde_json::Value::as_object_mut)
+            {
+                if model
+                    .get("icon")
+                    .is_some_and(|icon| serde_json::from_value::<Icon>(icon.clone()).is_err())
+                {
+                    model.remove("icon");
+                }
+            }
         }
         let raw: RawManifest = serde_json::from_value(value).map_err(manifest_error)?;
         Self::try_from(raw)
@@ -317,6 +366,10 @@ struct RawEntry {
     tier: String,
     #[serde(default)]
     status: Option<String>,
+    #[serde(default)]
+    icon: Option<String>,
+    #[serde(default)]
+    name: Option<String>,
     languages: Vec<String>,
     license: String,
     attribution: String,
@@ -424,6 +477,23 @@ fn validate_entry(entry: RawEntry) -> Result<ModelEntry> {
         Some("testing") => Status::Testing,
         Some(_) => return Err(invalid("status", "must be stable or testing")),
     };
+    let icon = entry
+        .icon
+        .map(|icon| {
+            serde_json::from_value::<Icon>(serde_json::Value::String(icon))
+                .map_err(|_| invalid("icon", "must be bird, moon, deva, tamil or globe"))
+        })
+        .transpose()?;
+    let name = entry
+        .name
+        .map(|name| {
+            let trimmed = name.trim();
+            if trimmed.is_empty() || trimmed.chars().count() > MAX_NAME_CHARS {
+                return Err(invalid("name", "must be 1..=40 characters"));
+            }
+            Ok(trimmed.to_owned())
+        })
+        .transpose()?;
     if entry.languages.is_empty()
         || entry
             .languages
@@ -529,6 +599,8 @@ fn validate_entry(entry: RawEntry) -> Result<ModelEntry> {
         id,
         tier,
         status,
+        icon,
+        name,
         languages: entry.languages,
         license: entry.license,
         attribution: entry.attribution,

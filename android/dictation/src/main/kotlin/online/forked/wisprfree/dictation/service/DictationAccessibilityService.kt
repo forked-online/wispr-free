@@ -19,6 +19,11 @@ import online.forked.wisprfree.dictation.R
 import online.forked.wisprfree.dictation.capture.AndroidPcmSource
 import online.forked.wisprfree.dictation.engine.EngineHolder
 import online.forked.wisprfree.dictation.engine.engineSource
+import online.forked.wisprfree.dictation.engine.modelsRoot
+import online.forked.wisprfree.core.BindException
+import online.forked.wisprfree.core.activateModel as activateInstalledModel
+import online.forked.wisprfree.core.installedModels
+import online.forked.wisprfree.dictation.ui.ModelChoice
 import online.forked.wisprfree.dictation.insertion.AccessibilityField
 import online.forked.wisprfree.dictation.insertion.copyTranscript
 import online.forked.wisprfree.dictation.session.DictationController
@@ -160,6 +165,7 @@ class DictationAccessibilityService : AccessibilityService() {
             val text = when (kind) {
                 NoticeKind.NEEDS_MICROPHONE -> R.string.notice_needs_microphone
                 NoticeKind.NEEDS_MODEL -> R.string.notice_needs_model
+                NoticeKind.MODEL_SWITCH_FAILED -> R.string.notice_model_switch_failed
                 NoticeKind.MIC_UNAVAILABLE -> R.string.notice_microphone_unavailable
                 NoticeKind.NOTHING_HEARD -> R.string.notice_nothing_heard
                 NoticeKind.TRANSCRIPTION_FAILED -> R.string.notice_transcription_failed
@@ -170,6 +176,18 @@ class DictationAccessibilityService : AccessibilityService() {
 
         override fun profileChosen(choice: AiProfileChoice) {
             Toast.makeText(service, getString(R.string.notice_profile, choice.name), Toast.LENGTH_SHORT).show()
+        }
+
+        override fun activateModel(id: String): String? = try {
+            activateInstalledModel(modelsRoot(service).path, id)
+            installedModels(modelsRoot(service).path).firstOrNull { it.id == id }?.name ?: id
+        } catch (error: BindException) {
+            log("model select error=${error.javaClass.simpleName}")
+            null
+        }
+
+        override fun modelChosen(name: String) {
+            Toast.makeText(service, getString(R.string.notice_model, name), Toast.LENGTH_SHORT).show()
         }
 
         override fun render(state: SessionState) {
@@ -185,7 +203,12 @@ class DictationAccessibilityService : AccessibilityService() {
         override fun closeMenu() { controller?.closeMenu() }
         override fun profiles() = ai.profiles()
         override fun chooseProfile(id: String) { controller?.chooseProfile(id) }
-        override fun moreProfiles() { controller?.moreProfiles() }
+        override fun openPickerApp() { controller?.openPickerApp() }
+        override fun models() = installedModels(modelsRoot(this@DictationAccessibilityService).path).map {
+            val measuredMs = it.measuredMs?.toLong()?.takeIf { ms -> ms >= 0 }
+            ModelChoice(it.id, it.name, it.icon, it.testing, measuredMs, it.active)
+        }
+        override fun chooseModel(id: String) { controller?.chooseModel(id) }
         override fun confirm() { controller?.dispatch(Event.Confirm) }
         override fun cancel() { controller?.dispatch(Event.Cancel) }
         override fun close() { controller?.dispatch(Event.DismissFallback) }

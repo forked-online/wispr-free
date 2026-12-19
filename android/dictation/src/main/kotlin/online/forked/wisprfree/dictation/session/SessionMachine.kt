@@ -103,7 +103,7 @@ sealed interface Effect {
 /** Why the text could not be put in the field; the transcript is on the clipboard instead. */
 enum class InsertProblem { FIELD_CHANGED, FIELD_GONE, FIELD_UNUSABLE, UNCONFIRMED }
 
-enum class NoticeKind { MIC_UNAVAILABLE, NOTHING_HEARD, TRANSCRIPTION_FAILED, NEEDS_MICROPHONE, NEEDS_MODEL, COPY_FAILED }
+enum class NoticeKind { MIC_UNAVAILABLE, NOTHING_HEARD, TRANSCRIPTION_FAILED, NEEDS_MICROPHONE, NEEDS_MODEL, MODEL_SWITCH_FAILED, COPY_FAILED }
 
 data class Transition(val state: SessionState, val effects: List<Effect>)
 

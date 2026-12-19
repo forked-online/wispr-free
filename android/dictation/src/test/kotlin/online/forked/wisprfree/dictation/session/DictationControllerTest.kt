@@ -28,6 +28,8 @@ class DictationControllerTest {
     private val phases = mutableListOf<String>()
     private val copied = mutableListOf<String>()
     private val chosen = CopyOnWriteArrayList<AiProfileChoice>()
+    private val activated = CopyOnWriteArrayList<String>()
+    private val modelsChosen = CopyOnWriteArrayList<String>()
     private val log = CopyOnWriteArrayList<String>()
     private val closed = CountDownLatch(1)
     private var appOpened = 0
@@ -72,17 +74,52 @@ class DictationControllerTest {
     @Test fun moreProfilesClosesTheMenuAndOpensTheApp() {
         controller.dispatch(Event.FieldFocused(1))
         controller.onHold()
-        controller.moreProfiles()
+        controller.openPickerApp()
         assertEquals(Phase.Ready, controller.state.phase)
         assertEquals(1, appOpened)
     }
 
-    @Test fun holdOpensNothingWhileAiWritingIsOff() {
+    @Test fun holdOpensTheMenuWhileAiWritingIsOff() {
         fakeAi.enabled = false
         controller.dispatch(Event.FieldFocused(1))
         controller.onHold()
+        assertEquals(Phase.Choosing, controller.state.phase)
+        assertEquals(listOf("Ready", "Choosing"), phases)
+    }
+
+    @Test fun chooseModelActivatesItAndReturnsToReadyWithoutRecording() {
+        fakeAi.enabled = false
+        controller.dispatch(Event.FieldFocused(1))
+        controller.onHold()
+        controller.chooseModel("m2")
         assertEquals(Phase.Ready, controller.state.phase)
-        assertEquals(listOf("Ready"), phases)
+        runUntil { modelsChosen.isNotEmpty() }
+        assertEquals(listOf("m2"), activated.toList())
+        assertEquals(listOf("Model two"), modelsChosen.toList())
+        assertEquals("Ready", phases.last())
+        assertTrue(source.calls.isEmpty())
+    }
+
+    @Test fun aTapCannotStartDictationUntilTheModelChoiceIsSaved() {
+        controller.dispatch(Event.FieldFocused(1))
+        controller.onHold()
+        controller.chooseModel("m2")
+        // The worker completion has not been delivered on the main thread yet.
+        controller.onTap()
+        assertEquals(Phase.Ready, controller.state.phase)
+        assertTrue(source.calls.isEmpty())
+
+        runUntil { modelsChosen.isNotEmpty() }
+        controller.onTap()
+        assertTrue(controller.state.phase is Phase.Recording)
+    }
+
+    @Test fun chooseModelOutsideTheMenuDoesNothing() {
+        controller.dispatch(Event.FieldFocused(1))
+        controller.chooseModel("m2")
+        startRecording()
+        controller.chooseModel("m2")
+        assertTrue(activated.isEmpty())
     }
 
     @Test fun tapSpeakConfirmInserts() {
@@ -342,6 +379,11 @@ class DictationControllerTest {
         override fun render(state: SessionState) { phases += state.phase.javaClass.simpleName }
         override fun showLevel(level: Float) = Unit
         override fun profileChosen(choice: AiProfileChoice) { chosen += choice }
+        override fun activateModel(id: String): String? {
+            activated += id
+            return "Model two"
+        }
+        override fun modelChosen(name: String) { modelsChosen += name }
         override fun post(task: () -> Unit) { main += task }
         override fun log(line: String) { log += line }
 

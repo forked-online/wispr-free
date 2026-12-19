@@ -96,6 +96,13 @@ describe("the model library", () => {
     expect(screen.getByRole("button", { name: "Choose a model" })).toBeTruthy();
   });
 
+  it("uses the list's name for a model it has no words for, and its own words first", () => {
+    const fetched = { ...fakePhone().models[0]!, id: "new-model", tier: "lite" as api.Tier, name: "Fetched name" };
+    expect(modelInfo(fetched).name).toBe("Fetched name");
+    const known = { ...fakePhone().models[0]!, id: "indicconformer-hi-ctc-int8", name: "Other" };
+    expect(modelInfo(known).name).toBe("Hindi");
+  });
+
   it("falls back to the id for a model it has no words for", () => {
     const model = { ...fakePhone().models[0]!, id: "new-model", tier: "huge" as api.Tier };
     expect(modelInfo(model).name).toBe("new-model");

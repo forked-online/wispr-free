@@ -8,4 +8,4 @@ FOSS, on-device, open-model alternative to Wispr Flow. Android first (floating b
 - **Caveats:** [`KNOWN-GAPS.md`](KNOWN-GAPS.md)
 - **Product spec:** [`/PRODUCT.md`](../../PRODUCT.md)
 
-Next step: build the changes after the first phone test, starting with #88. Plan: [`plans/2026-12-18-after-first-phone-test.md`](plans/2026-12-18-after-first-phone-test.md).
+Next step: test the model picker on the iQOO. [Phone checks](plans/2026-12-20-model-switch-logos.md).

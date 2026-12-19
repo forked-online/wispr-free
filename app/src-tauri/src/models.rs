@@ -22,6 +22,9 @@ pub struct ModelView {
     id: String,
     tier: Tier,
     status: Status,
+    /// The display name for a model outside the bundled list.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    name: Option<String>,
     languages: Vec<String>,
     license: String,
     attribution: String,
@@ -229,6 +232,7 @@ fn list_models_at(
     let store = ModelStore::new(root);
     let active = store.active(manifest).map(|entry| entry.id().clone());
     let measured = wispr_core::compare::load(root);
+    let bundled = ModelManifest::bundled()?;
     let recommended = wispr_core::compare::recommend(manifest, ram, &measured).map(ModelEntry::id);
     let dropped: Vec<ModelEntry> = store
         .installed(manifest)
@@ -253,6 +257,15 @@ fn list_models_at(
                 id: entry.id().to_string(),
                 tier: entry.tier(),
                 status: entry.status(),
+                name: entry
+                    .name()
+                    .filter(|_| {
+                        !bundled
+                            .models()
+                            .iter()
+                            .any(|model| model.id() == entry.id())
+                    })
+                    .map(str::to_owned),
                 languages: entry.languages().to_vec(),
                 license: entry.license().to_owned(),
                 attribution: entry.attribution().to_owned(),
@@ -585,6 +598,24 @@ mod tests {
         store.activate(&manifest, &id).expect("activate test model");
         let views = list_models_at(root.path(), &manifest, 0).expect("active model");
         assert_eq!(views[0].state, ModelState::Active);
+    }
+
+    #[test]
+    fn the_list_name_reaches_the_view_only_when_given() {
+        let root = tempfile::tempdir().expect("temp dir");
+        let mut manifest: serde_json::Value =
+            serde_json::from_str(&small_manifest().to_json().expect("json")).expect("value");
+        manifest["models"][0]["name"] = serde_json::json!("Fetched");
+        let manifest = ModelManifest::parse(&manifest.to_string()).expect("named manifest");
+        let views = list_models_at(root.path(), &manifest, 0).expect("views");
+        assert_eq!(
+            serde_json::to_value(&views[0]).expect("json")["name"],
+            "Fetched"
+        );
+        assert!(serde_json::to_value(&views[1])
+            .expect("json")
+            .get("name")
+            .is_none());
     }
 
     #[test]

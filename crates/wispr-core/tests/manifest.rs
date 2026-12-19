@@ -1,4 +1,4 @@
-use wispr_core::manifest::{Engine, ModelManifest, Status, Tier};
+use wispr_core::manifest::{Engine, Icon, ModelManifest, Status, Tier};
 
 fn file(name: &str, url: &str, size_bytes: u64) -> serde_json::Value {
     serde_json::json!({
@@ -405,4 +405,113 @@ fn bundled_testing_models_are_the_indian_language_ones() {
     {
         assert_eq!(model.recommend_min_ram_bytes(), None, "{}", model.id());
     }
+}
+
+#[test]
+fn icon_and_name_are_optional_and_checked() {
+    let parsed = ModelManifest::parse(&manifest_with(valid_entry())).expect("no icon or name");
+    assert_eq!(parsed.models()[0].icon(), None);
+    assert_eq!(parsed.models()[0].name(), None);
+
+    let mut value = valid_entry();
+    value["icon"] = serde_json::json!("bird");
+    value["name"] = serde_json::json!("  Most accurate ");
+    let parsed = ModelManifest::parse(&manifest_with(value)).expect("icon and name");
+    assert_eq!(parsed.models()[0].icon(), Some(Icon::Bird));
+    assert_eq!(parsed.models()[0].name(), Some("Most accurate"));
+    let reparsed = ModelManifest::parse(&parsed.to_json().expect("serialize")).expect("round trip");
+    assert_eq!(reparsed, parsed);
+
+    for (icon, expected) in [
+        ("bird", Icon::Bird),
+        ("moon", Icon::Moon),
+        ("deva", Icon::Deva),
+        ("tamil", Icon::Tamil),
+        ("globe", Icon::Globe),
+    ] {
+        let mut value = valid_entry();
+        value["icon"] = serde_json::json!(icon);
+        let parsed = ModelManifest::parse(&manifest_with(value)).expect(icon);
+        assert_eq!(parsed.models()[0].icon(), Some(expected));
+    }
+
+    for bad in ["rocket", "Bird", "", "<svg/>"] {
+        let mut value = valid_entry();
+        value["icon"] = serde_json::json!(bad);
+        assert!(
+            ModelManifest::parse(&manifest_with(value)).is_err(),
+            "{bad}"
+        );
+    }
+    for bad in [String::new(), "   ".into(), "x".repeat(41)] {
+        let mut value = valid_entry();
+        value["name"] = serde_json::json!(bad);
+        let error = ModelManifest::parse(&manifest_with(value)).expect_err("bad name");
+        assert!(error.to_string().contains("name"), "{error}");
+    }
+    let mut value = valid_entry();
+    value["name"] = serde_json::json!("ई".repeat(40));
+    assert!(
+        ModelManifest::parse(&manifest_with(value)).is_ok(),
+        "40 characters, not bytes"
+    );
+}
+
+#[test]
+fn a_fetched_list_treats_an_unknown_icon_as_none() {
+    let mut value = valid_entry();
+    value["icon"] = serde_json::json!("rocket");
+    value["name"] = serde_json::json!("New");
+    let parsed = ModelManifest::parse_fetched(&manifest_with(value)).expect("lenient icon");
+    assert_eq!(parsed.models()[0].icon(), None);
+    assert_eq!(parsed.models()[0].name(), Some("New"));
+
+    let mut value = valid_entry();
+    value["icon"] = serde_json::json!("moon");
+    let parsed = ModelManifest::parse_fetched(&manifest_with(value)).expect("known icon");
+    assert_eq!(parsed.models()[0].icon(), Some(Icon::Moon));
+
+    let mut value = valid_entry();
+    value["name"] = serde_json::json!("");
+    assert!(
+        ModelManifest::parse_fetched(&manifest_with(value)).is_err(),
+        "names stay strict"
+    );
+}
+
+#[test]
+fn bundled_models_all_have_an_icon_and_a_name() {
+    let manifest = ModelManifest::bundled().expect("bundled manifest is valid");
+    let shown: Vec<(&str, Option<Icon>, Option<&str>)> = manifest
+        .models()
+        .iter()
+        .map(|model| (model.id().as_str(), model.icon(), model.name()))
+        .collect();
+    assert_eq!(
+        shown,
+        [
+            (
+                "parakeet-tdt-0-6b-v2-int8",
+                Some(Icon::Bird),
+                Some("Most accurate")
+            ),
+            ("parakeet-tdt-110m-int8", Some(Icon::Bird), Some("Balanced")),
+            ("moonshine-tiny-en-v2", Some(Icon::Moon), Some("Light")),
+            (
+                "indicconformer-hi-ctc-int8",
+                Some(Icon::Deva),
+                Some("Hindi")
+            ),
+            (
+                "indicconformer-ta-ctc-int8",
+                Some(Icon::Tamil),
+                Some("Tamil")
+            ),
+            (
+                "omnilingual-asr-300m-ctc-int8",
+                Some(Icon::Globe),
+                Some("Many languages")
+            ),
+        ]
+    );
 }

@@ -4,7 +4,7 @@ use std::sync::{Arc, Mutex};
 use thiserror::Error;
 use wispr_core::audio::AudioBuffer;
 use wispr_core::insertion as core_insertion;
-use wispr_core::manifest::{ModelEntry, ModelId, ModelManifest};
+use wispr_core::manifest::{ModelEntry, ModelId, ModelManifest, Status};
 use wispr_core::profiles::{AiSettings as CoreAiSettings, Profile as CoreProfile, ProfileStore};
 use wispr_core::rewrite as core_rewrite;
 use wispr_core::store::ModelStore;
@@ -331,6 +331,71 @@ pub fn rewrite(
     .map_err(map_rewrite_error)
 }
 
+/// A downloaded model as the hold menu shows it.
+#[derive(Clone, Debug, Eq, PartialEq, uniffi::Record)]
+pub struct InstalledModel {
+    pub id: String,
+    /// The list's display name, or the id when it gives none.
+    pub name: String,
+    /// One of the drawings the overlay has (`bird`, `moon`, `deva`, `tamil`, `globe`).
+    pub icon: Option<String>,
+    pub testing: bool,
+    /// Transcription time from the last "Compare on your phone".
+    pub measured_ms: Option<u64>,
+    pub active: bool,
+}
+
+/// Downloaded models, those of the bundled list first, then ones it no longer has.
+#[uniffi::export]
+pub fn installed_models(root: String) -> Vec<InstalledModel> {
+    let Ok(manifest) = ModelManifest::bundled() else {
+        return Vec::new();
+    };
+    let measured = wispr_core::compare::load(Path::new(&root));
+    let store = ModelStore::new(root);
+    let active = store.active(&manifest).map(|entry| entry.id().clone());
+    store
+        .installed(&manifest)
+        .iter()
+        .filter_map(|id| store.entry(&manifest, id))
+        .map(|entry| {
+            // Older installs saved the engine and files, before entries carried presentation data.
+            let bundled = manifest
+                .models()
+                .iter()
+                .find(|model| model.id() == entry.id());
+            InstalledModel {
+                id: entry.id().to_string(),
+                name: entry
+                    .name()
+                    .or_else(|| bundled.and_then(ModelEntry::name))
+                    .unwrap_or(entry.id().as_str())
+                    .to_owned(),
+                icon: entry
+                    .icon()
+                    .or_else(|| bundled.and_then(ModelEntry::icon))
+                    .map(|icon| icon.as_str().to_owned()),
+                testing: entry.status() == Status::Testing,
+                measured_ms: measured
+                    .iter()
+                    .find(|m| m.id == entry.id().as_str())
+                    .map(|m| m.transcribe_ms),
+                active: active.as_ref() == Some(entry.id()),
+            }
+        })
+        .collect()
+}
+
+/// Makes a downloaded model the one dictation uses; it loads on the next dictation.
+#[uniffi::export]
+pub fn activate_model(root: String, id: String) -> std::result::Result<(), BindError> {
+    let manifest = ModelManifest::bundled().map_err(map_error)?;
+    let id = ModelId::try_from(id).map_err(|_| BindError::ModelNotInstalled)?;
+    ModelStore::new(root)
+        .activate(&manifest, &id)
+        .map_err(map_error)
+}
+
 #[uniffi::export]
 pub fn active_model(root: String) -> Option<String> {
     let manifest = ModelManifest::bundled().ok()?;
@@ -501,6 +566,93 @@ mod tests {
                 Err(BindError::ModelNotInstalled)
             ));
         }
+    }
+
+    /// Installs `id` with a one-file saved entry, so no real model has to be on disk.
+    fn install(root: &Path, id: &str, extra: serde_json::Value) {
+        let dir = root.join("models").join(id);
+        std::fs::create_dir_all(&dir).unwrap();
+        std::fs::write(dir.join("model.bin"), b"data").unwrap();
+        let mut entry = serde_json::json!({
+            "id": id, "tier": "lite", "languages": ["en"], "license": "test", "attribution": "test",
+            "recommend_min_ram_bytes": null,
+            "engine": {"type":"nemo-ctc", "model":"model.bin", "tokens":"model.bin"},
+            "files": [{"name":"model.bin", "url":"https://huggingface.co/example/model/resolve/0123456789abcdef0123456789abcdef01234567/model.bin", "sha256":"0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef", "size_bytes":4}]
+        });
+        if let (Some(entry), Some(extra)) = (entry.as_object_mut(), extra.as_object()) {
+            entry.extend(extra.clone());
+        }
+        std::fs::write(dir.join(wispr_core::store::ENTRY_FILE), entry.to_string()).unwrap();
+    }
+
+    #[test]
+    fn installed_models_lists_downloaded_ones_with_name_icon_time_and_active() {
+        let root = tempfile::tempdir().unwrap();
+        let path = root.path().to_string_lossy().into_owned();
+        assert!(installed_models(path.clone()).is_empty());
+        install(root.path(), "moonshine-tiny-en-v2", serde_json::json!({}));
+        install(
+            root.path(),
+            "dropped-model",
+            serde_json::json!({"status": "testing"}),
+        );
+        wispr_core::compare::record(
+            root.path(),
+            &[wispr_core::compare::Measurement {
+                id: "moonshine-tiny-en-v2".into(),
+                load_ms: 100,
+                transcribe_ms: 900,
+                peak_bytes: None,
+                audio_ms: 3000,
+                date: 0,
+            }],
+            &[],
+        )
+        .unwrap();
+        activate_model(path.clone(), "dropped-model".into()).unwrap();
+        assert_eq!(active_model(path.clone()).as_deref(), Some("dropped-model"));
+        activate_model(path.clone(), "moonshine-tiny-en-v2".into()).unwrap();
+        assert_eq!(
+            active_model(path.clone()).as_deref(),
+            Some("moonshine-tiny-en-v2")
+        );
+        assert_eq!(
+            installed_models(path),
+            [
+                InstalledModel {
+                    id: "moonshine-tiny-en-v2".into(),
+                    name: "Light".into(),
+                    icon: Some("moon".into()),
+                    testing: false,
+                    measured_ms: Some(900),
+                    active: true,
+                },
+                InstalledModel {
+                    id: "dropped-model".into(),
+                    name: "dropped-model".into(),
+                    icon: None,
+                    testing: true,
+                    measured_ms: None,
+                    active: false,
+                },
+            ]
+        );
+    }
+
+    #[test]
+    fn activate_model_refuses_unknown_missing_and_unsafe_ids() {
+        let root = tempfile::tempdir().unwrap();
+        let path = root.path().to_string_lossy().into_owned();
+        for id in [
+            "moonshine-tiny-en-v2",
+            "no-such-model",
+            "../x",
+            "",
+            "a/../b",
+        ] {
+            assert!(activate_model(path.clone(), id.into()).is_err(), "{id}");
+        }
+        assert!(!root.path().join("active-model.json").exists());
     }
 
     #[test]

@@ -32,11 +32,15 @@
   .opt.show{opacity:1;transform:none;pointer-events:auto;cursor:pointer}
   .opt.hot{background:var(--violet);transform:scale(1.18)}
   .opt svg{width:24px;height:24px}
-  .opt.fade{opacity:.25}
+  .opt.fade{opacity:0;pointer-events:none}
   .pill{position:absolute;display:flex;align-items:center;gap:8px;height:38px;padding:0 14px 0 10px;border-radius:999px;background:var(--ink);color:var(--cream);font-size:13px;font-weight:600;white-space:nowrap;z-index:2;box-shadow:0 4px 14px #0006;opacity:0;transform:scale(.6);transition:opacity .15s,transform .18s cubic-bezier(.3,1.5,.6,1),background .12s;cursor:pointer}
   .pill.show{opacity:1;transform:none}
   .pill.hot{background:var(--violet);transform:scale(1.08)}
   .pill.current{box-shadow:0 0 0 2px var(--cream),0 4px 14px #0006}
+  .pill .g{width:22px;height:22px;display:block}
+  .pill .g svg{width:22px;height:22px}
+  .pill small{font-weight:500;color:var(--soft);font-size:11px;margin-left:2px}
+  .pill.hot small{color:var(--cream)}
   .pill i{width:16px;height:16px;border-radius:50%;display:block;border:2px solid var(--cream)}
   .pill.buzz::after{content:"";position:absolute;inset:0;border-radius:999px;border:3px solid var(--violet);animation:buzz .35s ease-out}
   .opt .dot{width:20px;height:20px;border-radius:50%;border:2px solid var(--cream)}
@@ -100,16 +104,26 @@
   <div class="ctrl">
     <button id="aiToggle">AI writing: on</button>
     <button id="addProf">Add a profile</button>
+    <button id="addModel">Download another model</button>
     <span class="fine" id="profCount"></span>
   </div>
+
+  <h2>Model option (added 2026-12-20)</h2>
+  <ul>
+    <li>Fifth option, last on the arc: the active model's logo; its label is the model's name.</li>
+    <li>Slide onto it (or tap it): the other options fade and a column of <b>downloaded</b> models appears: logo, name, "0.9 s" if Compare measured it, "Testing" when it is one. Up to 6; the 6th is "More…", which opens Models in the app.</li>
+    <li>Picking one makes it active; a short toast says it loads on the next dictation. Nothing records.</li>
+    <li>With AI writing off, holding shows just Speech to text and Model.</li>
+    <li><b>Logos are our own drawings</b>, one per model family: bird (Parakeet), moon (Moonshine), अ (Hindi), அ (Tamil), globe (many languages). A model names one with <code>"icon"</code> in models.json. A fetched list can only pick a name from this set; an unknown name shows the model's first two letters. No SVG is ever read from the internet, and no company logos.</li>
+  </ul>
 
   <h2>Rules</h2>
   <ul>
     <li>The icon stays put, grows a little, and its ring glows. The screen dims slightly.</li>
     <li>Four round options on a quarter arc toward the middle: <b>Generate</b>, <b>Polish</b>, <b>Speech to text</b>, <b>Profile</b> (a dot in the active profile's colour, label = profile name).</li>
     <li>The option under your finger turns violet, grows and sends out a ring; one haptic tick each time focus moves to a new option or profile.</li>
-    <li><b>Profile ring:</b> while AI writing is on, the icon always has a 3&nbsp;dp ring in the active profile's colour, so you know which profile Generate and Polish will use. AI writing off: no ring, and the menu has only Speech to text… so holding does nothing new; tap as usual.</li>
-    <li>Profile sub-menu: the other three options fade and a column of pills (colour dot + name) appears toward the middle, level with the Profile option. Slide onto one and let go. Up to 6; the current one has a white outline. With more than 6, the 6th is "More…", which opens the app's AI writing screen.</li>
+    <li><b>Profile ring:</b> while AI writing is on, the icon always has a 3&nbsp;dp ring in the active profile's colour, so you know which profile Generate and Polish will use. AI writing off: no ring; holding shows Speech to text and Model.</li>
+    <li>Profile sub-menu: the other options step aside and a column of pills (colour dot + name) appears right beside the Profile option, toward the middle. Slide onto one and let go. Up to 6; the current one has a white outline. With more than 6, the 6th is "More…", which opens the app's AI writing screen.</li>
     <li>Switching profile shows a short toast with the colour and name; it does not start recording.</li>
   </ul>
 
@@ -131,17 +145,38 @@ const ICONS = {
   stt:'<svg viewBox="0 0 24 24" fill="none" stroke="#f4f0e8" stroke-width="2" stroke-linecap="round"><rect x="9" y="3" width="6" height="11" rx="3"/><path d="M5 11a7 7 0 0014 0M12 18v3"/></svg>',
   more:'<svg viewBox="0 0 24 24" fill="#f4f0e8"><circle cx="6" cy="12" r="2"/><circle cx="12" cy="12" r="2"/><circle cx="18" cy="12" r="2"/></svg>'
 };
+// Our own drawings, one per model family. models.json names one with "icon"; a fetched list can only
+// pick from this set (no SVG travels in the list), and an unknown name falls back to a monogram.
+const GLYPHS = {
+  bird:'<svg viewBox="0 0 24 24" fill="none" stroke="#53e0a4" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M4 15c3 0 5-2 6-5 1-3 3-5 6-5a3 3 0 013 3l2 1-2 1c0 5-4 9-9 9H5"/><circle cx="16.5" cy="7.5" r=".6" fill="#53e0a4"/><path d="M9 19l-1 3M12 19l-1 3"/></svg>',
+  moon:'<svg viewBox="0 0 24 24" fill="#ffd23f"><path d="M13 3a9 9 0 108 12.5A7.5 7.5 0 0113 3z"/><circle cx="18.5" cy="5" r="1.1"/></svg>',
+  deva:'<svg viewBox="0 0 24 24"><text x="12" y="17.5" text-anchor="middle" font-size="15" font-weight="700" fill="#ff8a3d" font-family="Noto Sans Devanagari, sans-serif">अ</text><path d="M3 5h18" stroke="#ff8a3d" stroke-width="2" stroke-linecap="round"/></svg>',
+  tamil:'<svg viewBox="0 0 24 24"><text x="12" y="17" text-anchor="middle" font-size="14" font-weight="700" fill="#e05bd6" font-family="Noto Sans Tamil, sans-serif">அ</text></svg>',
+  globe:'<svg viewBox="0 0 24 24" fill="none" stroke="#4cc3ff" stroke-width="1.8"><circle cx="12" cy="12" r="9"/><path d="M3 12h18M12 3c3 3 3 15 0 18M12 3c-3 3-3 15 0 18"/></svg>',
+};
+function glyph(m){ return GLYPHS[m.icon] || `<svg viewBox="0 0 24 24"><text x="12" y="16" text-anchor="middle" font-size="11" font-weight="700" fill="#f4f0e8">${m.name.slice(0,2)}</text></svg>`; }
+let models = [
+  {name:'Most accurate', icon:'bird', ms:900},
+  {name:'Light', icon:'moon', ms:300},
+  {name:'Hindi', icon:'deva', testing:true, ms:1200},
+  {name:'Tamil', icon:'tamil', testing:true},
+  {name:'Many languages', icon:'globe', testing:true},
+];
+let activeModel = 0;
 const phone = document.getElementById('phone'), bubble = document.getElementById('bubble'),
       dim = document.getElementById('dim'), toast = document.getElementById('toast');
 const W = 340, H = 720, B = 52, EDGE = 4;
 let pos = {side:'right', y:380}, items = [], open = false, hot = -1, subOpen = false;
 
 function menuOptions(){
+  const model = {kind:'model', icon:glyph(models[activeModel]), label:models[activeModel].name};
+  if (!aiOn) return [{kind:'mode', icon:ICONS.stt, label:'Speech to text'}, model];
   return [
     {kind:'mode', icon:ICONS.generate, label:'Generate'},
     {kind:'mode', icon:ICONS.polish, label:'Polish'},
     {kind:'mode', icon:ICONS.stt, label:'Speech to text'},
     {kind:'profile', icon:`<span class="dot" style="background:${profiles[active].color}"></span>`, label:profiles[active].name},
+    model,
   ];
 }
 function place(){ bubble.style.left = (pos.side==='right' ? W-B-EDGE : EDGE)+'px'; bubble.style.top = pos.y+'px'; }
@@ -156,7 +191,9 @@ function arc(n, r, fromDeg, toDeg, c, sx){
     return {x, y, lx:c.x + sx*Math.cos(a)*k, ly:c.y + Math.sin(a)*k + Math.sin(a)*8, anchor:sx*Math.cos(a), a};
   });
 }
-function span(c){ const sy = c.y < 200 ? 1 : c.y > H-200 ? -1 : 0; return sy===1 ? [0,90] : sy===-1 ? [0,-90] : [-60,60]; }
+function span(c, n){ const sy = c.y < 200 ? 1 : c.y > H-200 ? -1 : 0; const mid = n >= 5 ? 70 : n === 2 ? 25 : 60; return sy===1 ? [0,90] : sy===-1 ? [0,-90] : [-mid,mid]; }
+// Radius grows with the count so neighbours stay at least 56 px apart (two 48 px options + a gap).
+function radius(n, f, t){ const step = Math.abs(t-f)/(n-1) * Math.PI/180; return Math.max(f===0 ? 104 : 100, Math.ceil(56/step)); }
 
 function add(item, p, i, from){
   const o = document.createElement('div'); o.className='opt'+(item.small?' small':'')+(item.current?' current':''); o.innerHTML = item.icon;
@@ -168,39 +205,50 @@ function add(item, p, i, from){
   l.style.left = Math.max(lw/2+6, Math.min(W-lw/2-6, p.lx + p.anchor*lw/2))+'px';
   l.style.top = (p.ly + Math.sign(p.ly-c.y)*Math.max(0,1-Math.abs(p.anchor))*6)+'px';
   o.onclick = e => { e.stopPropagation(); hot = items.findIndex(x=>x.o===o); choose(); };
-  setTimeout(()=>{ o.classList.add('show'); l.classList.add('show'); }, 10+i*35);
+  setTimeout(()=>{ o.classList.add('show'); if (!subOpen) l.classList.add('show'); }, 10+i*35);
   return {...item, o, l, p};
 }
 function show(){
-  if (!aiOn) { say('AI writing is off: tap to dictate'); return; }
   open = true; bubble.classList.add('held'); dim.classList.add('on');
-  const c = center(), sx = pos.side==='right' ? -1 : 1, [f,t] = span(c), r = f===0 ? 104 : 100;
-  items = arc(4, r, f, t, c, sx).map((p,i)=>add(menuOptions()[i], p, i, c));
+  const opts = menuOptions(), n = opts.length, c = center(), sx = pos.side==='right' ? -1 : 1, [f,t] = span(c, n);
+  items = arc(n, radius(n, f, t), f, t, c, sx).map((p,i)=>add(opts[i], p, i, c));
 }
-function openProfiles(){
-  if (subOpen) return; subOpen = true;
-  const c = center(), sx = pos.side==='right' ? -1 : 1, prof = items[3];
-  const many = profiles.length > 6, shown = many ? profiles.slice(0,5) : profiles;
-  const list = shown.map((p,i)=>({kind:'pick', index:i, current:i===active, color:p.color, label:p.name}));
-  if (many) list.push({kind:'more', label:'More…'});
+function closePicker(){
+  items = items.filter(it=>{ if (!it.p.pill) return true; it.o.remove(); return false; });
+  items.forEach(it=>{ it.o.classList.remove('fade'); it.l.classList.add('show'); });
+  subOpen = false;
+}
+function openPicker(kind){
+  if (subOpen === kind) return; if (subOpen) closePicker(); subOpen = kind;
+  const c = center(), sx = pos.side==='right' ? -1 : 1, prof = items.find(it=>it.kind===kind);
+  const source = kind==='profile'
+    ? profiles.map((p,i)=>({kind:'pick', index:i, current:i===active, color:p.color, label:p.name}))
+    : models.map((m,i)=>({kind:'pickModel', index:i, current:i===activeModel, glyph:glyph(m), label:m.name,
+        note:[m.ms ? (m.ms/1000).toFixed(1)+' s' : '', m.testing ? 'Testing' : ''].filter(Boolean).join(' · ')}));
+  const many = source.length > 6, list = many ? source.slice(0,5) : source;
+  if (many) list.push({kind:'more', label:'More…', target:kind});
   // A column of pills toward the middle, centred on the Profile option's height, kept on screen.
-  const gap = 46, n = list.length, x = c.x + sx*170;
+  const gap = 46, n = list.length;
   let top = prof.p.y - gap*(n-1)/2;
   top = Math.max(80, Math.min(top, H-90 - gap*(n-1)));
-  items.slice(0,3).forEach(it=>{ it.o.classList.add('fade'); it.l.classList.remove('show'); });
+  // The other options step aside completely; the list sits right beside the option that opened it.
+  items.forEach(it=>{ if (it.kind!==kind) it.o.classList.add('fade'); it.l.classList.remove('show'); });
   list.forEach((it,i)=>{
     const el = document.createElement('div'); el.className = 'pill'+(it.current?' current':'');
-    el.innerHTML = (it.color ? `<i style="background:${it.color}"></i>` : '') + it.label;
+    el.innerHTML = (it.color ? `<i style="background:${it.color}"></i>` : '') + (it.glyph ? `<span class="g">${it.glyph}</span>` : '')
+      + it.label + (it.note ? `<small>${it.note}</small>` : '');
     phone.append(el);
     const y = top + i*gap, w = el.offsetWidth;
-    el.style.left = (x - w/2)+'px'; el.style.top = (y - 19)+'px';
+    const near = prof.p.x + sx*34;                       // the edge of the list nearest the option
+    const left = Math.max(6, Math.min(W - w - 6, sx > 0 ? near : near - w)), x = left + w/2;
+    el.style.left = left+'px'; el.style.top = (y - 19)+'px';
     el.onclick = e => { e.stopPropagation(); hot = items.findIndex(z=>z.o===el); choose(); };
     setTimeout(()=>el.classList.add('show'), 10+i*30);
     items.push({...it, o:el, l:{classList:{add(){},remove(){},toggle(){}}, remove(){}}, p:{x, y, w, h:38, pill:true}});
   });
 }
 function hide(){
-  open = subOpen = false; hot = -1; bubble.classList.remove('held'); dim.classList.remove('on');
+  open = false; subOpen = false; hot = -1; bubble.classList.remove('held'); dim.classList.remove('on');
   items.forEach(({o,l})=>{ o.classList.remove('show'); l.remove(); setTimeout(()=>o.remove(),200); }); items = [];
 }
 function hit(p){
@@ -213,18 +261,19 @@ function setHot(i){
   if (i===hot) return; hot = i;
   items.forEach(({o,l},j)=>{ o.classList.toggle('hot',j===i); l.classList.toggle('hot',j===i); });
   if (i<0) return;
-  if (items[i].kind==='profile') openProfiles();
+  if (items[i].kind==='profile' || items[i].kind==='model') openPicker(items[i].kind);
   const o = items[i].o; o.classList.remove('buzz'); void o.offsetWidth; o.classList.add('buzz');
   const pl = document.getElementById('pulse'); pl.classList.add('on'); clearTimeout(setHot.t); setHot.t = setTimeout(()=>pl.classList.remove('on'),300);
   if (navigator.vibrate) navigator.vibrate(8); // real buzz only on Android Chrome; the yellow tag stands in on a laptop
 }
 function choose(){
   const it = items[hot]; if (!it) return;
-  if (it.kind==='profile') { openProfiles(); return; }       // letting go on Profile keeps the menu open with profiles shown
+  if (it.kind==='profile' || it.kind==='model') { openPicker(it.kind); return; } // letting go on Profile/Model keeps the menu open with the list shown
   hide();
   if (it.kind==='mode') say(it.label==='Speech to text' ? 'Listening…' : it.label+' with '+profiles[active].name+': listening…', profiles[active].color);
   if (it.kind==='pick') { active = it.index; paintRing(); say('Profile: '+profiles[active].name, profiles[active].color); renderSwatches(); }
-  if (it.kind==='more') say('Opens Wispr Free → AI writing');
+  if (it.kind==='pickModel') { activeModel = it.index; say('Model: '+models[activeModel].name+'. Loads on your next dictation'); }
+  if (it.kind==='more') say(it.target==='model' ? 'Opens Wispr Free → Models' : 'Opens Wispr Free → AI writing');
 }
 function say(t, color){ toast.innerHTML = (color?`<i style="background:${color}"></i>`:'')+t; toast.classList.add('on'); clearTimeout(say.t); say.t=setTimeout(()=>toast.classList.remove('on'),1700); }
 
@@ -264,6 +313,7 @@ function renderSwatches(){
   document.getElementById('profCount').textContent = profiles.length+' profiles';
 }
 document.getElementById('aiToggle').onclick = e=>{ aiOn = !aiOn; e.target.textContent = 'AI writing: '+(aiOn?'on':'off'); hide(); paintRing(); };
+document.getElementById('addModel').onclick = ()=>{ models.push({name:'Model '+(models.length+1), icon:'unknown'}); hide(); };
 const NAMES = ['Family','Client','Short','Formal','Hinglish','Tanglish','Notes'];
 document.getElementById('addProf').onclick = ()=>{
   if (profiles.length >= 20) return;

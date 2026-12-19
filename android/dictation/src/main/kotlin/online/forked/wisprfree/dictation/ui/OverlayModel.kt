@@ -1,6 +1,7 @@
 package online.forked.wisprfree.dictation.ui
 
 import kotlin.math.abs
+import kotlin.math.ceil
 import kotlin.math.cos
 import kotlin.math.hypot
 import kotlin.math.roundToInt
@@ -8,6 +9,7 @@ import kotlin.math.sign
 import kotlin.math.sin
 import online.forked.wisprfree.dictation.session.InsertProblem
 import online.forked.wisprfree.dictation.session.Phase
+import online.forked.wisprfree.dictation.session.RewriteMode
 import online.forked.wisprfree.dictation.session.SessionState
 
 /** What floats on the screen. */
@@ -84,11 +86,51 @@ fun fractionFor(top: Int, screenHeight: Int, viewHeight: Int): Float {
 /** One hold-menu option: its centre and its label's centre, in screen pixels. */
 data class MenuSlot(val x: Float, val y: Float, val labelX: Float, val labelY: Float)
 
+/** What the hold menu offers, in arc order. */
+sealed interface MenuChoice {
+    data class Mode(val mode: RewriteMode) : MenuChoice
+    data object Profile : MenuChoice
+    data object Model : MenuChoice
+}
+
+/** With AI writing off only speech to text and the model are left. */
+fun menuChoices(aiOn: Boolean): List<MenuChoice> =
+    if (aiOn) {
+        listOf(RewriteMode.Generate, RewriteMode.Polish, RewriteMode.Stt).map(MenuChoice::Mode) +
+            listOf(MenuChoice.Profile, MenuChoice.Model)
+    } else {
+        listOf(MenuChoice.Mode(RewriteMode.Stt), MenuChoice.Model)
+    }
+
+/** A downloaded model as the hold menu lists it; [icon] names one of the overlay's drawings. */
+data class ModelChoice(
+    val id: String,
+    val name: String,
+    val icon: String?,
+    val testing: Boolean,
+    val measuredMs: Long?,
+    val active: Boolean,
+)
+
+/** "0.9 s" when Compare measured it, then [testing] for Testing models, joined by " · ". */
+fun modelNote(model: ModelChoice, testing: String): String {
+    val tenths = model.measuredMs?.let { it / 100 + (it % 100 + 50) / 100 }
+    return listOfNotNull(tenths?.let { "${it / 10}.${it % 10} s" }, testing.takeIf { model.testing }).joinToString(" · ")
+}
+
+/** The logo for a model without a drawing: the first two letters of its name. */
+fun monogram(name: String): String {
+    val trimmed = name.trim()
+    val length = minOf(2, trimmed.codePointCount(0, trimmed.length))
+    return trimmed.substring(0, trimmed.offsetByCodePoints(0, length))
+}
+
 /**
  * Places one option per label width (in menu order) on an arc around the icon, toward the screen's
- * horizontal middle; it opens downward near the top and upward near the bottom. Each label sits
- * further out along the same direction and is kept 6 dp inside the screen. Sizes follow
- * `prototypes/hold-menu.html`, layout A.
+ * horizontal middle; it opens downward near the top and upward near the bottom. The middle spans
+ * ±70° for five options, ±60° for three or four and ±25° for two; a corner always spans 90°. The
+ * radius grows so neighbours stay 56 dp apart. Each label sits further out along the same direction
+ * and is kept 6 dp inside the screen. Sizes follow `prototypes/hold-menu.html` (`span`, `radius`).
  */
 fun menuLayout(
     bubbleCenterX: Float,
@@ -105,11 +147,15 @@ fun menuLayout(
         else -> 0
     }
     val count = labelWidths.size
-    val four = count >= 4
-    val radius = (if (vertical == 0) (if (four) 100 else 86) else (if (four) 104 else 96)) * density
-    // Middle: −50°..+50° for three, −60°..+60° from four; corners always span 90°.
-    val span = if (vertical == 0) (if (four) 120.0 else 100.0) else 90.0
-    val step = if (count > 1) span / (count - 1) else 0.0
+    val half = when {
+        vertical != 0 -> 45.0
+        count >= 5 -> 70.0
+        count == 2 -> 25.0
+        else -> 60.0
+    }
+    val step = if (count > 1) 2 * half / (count - 1) else 0.0
+    val fewest = if (vertical == 0) 100.0 else 104.0
+    val radius = (if (step > 0) maxOf(fewest, ceil(56 / (2 * sin(Math.toRadians(step / 2))))) else fewest).toFloat() * density
     val labelRadius = radius + 32 * density
     val margin = 6 * density
     return labelWidths.mapIndexed { index, labelWidth ->
@@ -138,17 +184,19 @@ fun slotAt(x: Float, y: Float, slots: List<MenuSlot>, hitRadius: Float): Int? =
         .minByOrNull { it.second }
         ?.first
 
-/** One profile pill in the hold menu: centre and width, in screen pixels (38 dp high). */
+/** One pill in a hold-menu picker: centre and width, in screen pixels (38 dp high). */
 data class Pill(val x: Float, val y: Float, val width: Float)
 
 /**
- * A column of pills 46 dp apart, 170 dp from the icon toward the screen's middle and centred on
- * the Profile option's height ([profileY]), moved to stay 48 dp inside the top and bottom. A pill
- * keeps 6 dp from the sides; one wider than the screen is centred.
+ * A column of pills 46 dp apart beside the option that opened it, at ([optionX], [optionY]): the
+ * edge nearest the option sits 34 dp from it toward the screen's middle, and the column is centred
+ * on the option's height, moved to stay 48 dp inside the top and bottom. A pill keeps 6 dp from
+ * the sides; one wider than the screen is centred.
  */
 fun pillColumn(
+    optionX: Float,
+    optionY: Float,
     bubbleCenterX: Float,
-    profileY: Float,
     screenWidth: Int,
     screenHeight: Int,
     density: Float,
@@ -159,13 +207,14 @@ fun pillColumn(
     val edge = 48 * density + 19 * density
     val lowestTop = edge
     val highestTop = maxOf(screenHeight - edge - span, lowestTop)
-    val top = (profileY - span / 2).coerceIn(lowestTop, highestTop)
+    val top = (optionY - span / 2).coerceIn(lowestTop, highestTop)
     val towardMiddle = if (bubbleCenterX < screenWidth / 2f) 1f else -1f
-    val x = bubbleCenterX + towardMiddle * 170 * density
+    val near = optionX + towardMiddle * 34 * density
     val margin = 6 * density
     return pillWidths.mapIndexed { index, width ->
         val lowest = width / 2 + margin
         val highest = screenWidth - width / 2 - margin
+        val x = near + towardMiddle * width / 2
         Pill(if (lowest > highest) screenWidth / 2f else x.coerceIn(lowest, highest), top + index * gap, width)
     }
 }
