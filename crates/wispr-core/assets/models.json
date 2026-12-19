@@ -1,5 +1,6 @@
 {
   "version": 1,
+  "revision": 1,
   "recommendation_evidence": "research/bench-laptop-i5-1135g7.md (2026-12-16)",
   "models": [
     {

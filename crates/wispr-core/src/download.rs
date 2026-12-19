@@ -206,6 +206,10 @@ where
             is_cancelled,
         )?;
     }
+    crate::install::atomic_write(
+        &partial.path.join(crate::store::ENTRY_FILE),
+        entry.to_json()?.as_bytes(),
+    )?;
     sync_directory(&partial.path)?;
     publish_directory(entry, models_dir, &mut partial)
 }
@@ -300,6 +304,16 @@ mod tests {
         assert_eq!(
             fs::read(dir.path().join("download-test/model.bin")).expect("installed"),
             bytes
+        );
+        let saved = fs::read_to_string(
+            dir.path()
+                .join("download-test")
+                .join(crate::store::ENTRY_FILE),
+        )
+        .expect("entry saved next to the files");
+        assert_eq!(
+            ModelEntry::parse(&saved).expect("saved entry parses"),
+            model
         );
         assert_eq!(
             progress.last(),

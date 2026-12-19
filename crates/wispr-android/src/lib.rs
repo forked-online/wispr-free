@@ -356,7 +356,7 @@ impl Engine {
         let entry = store.active(&manifest).ok_or(BindError::NoActiveModel)?;
         let threads = std::thread::available_parallelism().map_or(1, |count| count.get().min(4));
         let threads = NonZeroU8::new(u8::try_from(threads).unwrap_or(1)).unwrap_or(NonZeroU8::MIN);
-        let transcriber = wispr_core::sherpa::SherpaTranscriber::load(&store, entry, threads)
+        let transcriber = wispr_core::sherpa::SherpaTranscriber::load(&store, &entry, threads)
             .map_err(map_error)?;
         let model_id = entry.id().to_string();
         Ok(Arc::new(Self {

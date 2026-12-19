@@ -3,7 +3,7 @@ use serde::{Deserialize, Serialize};
 use std::collections::HashSet;
 use std::fmt;
 
-const MAX_MANIFEST_BYTES: usize = 1024 * 1024;
+pub(crate) const MAX_MANIFEST_BYTES: usize = 1024 * 1024;
 const MAX_FILE_BYTES: u64 = 2 * 1024 * 1024 * 1024;
 
 #[derive(Clone, Copy, Debug, Deserialize, Eq, Hash, PartialEq, Serialize)]
@@ -222,11 +222,25 @@ impl ModelEntry {
     pub fn files(&self) -> &[ModelFile] {
         &self.files
     }
+    /// One entry on its own, checked like an entry of the list. The store saves one next to
+    /// each model's files, so the model keeps working when a newer list no longer has it.
+    pub fn parse(json: &str) -> Result<Self> {
+        if json.len() > MAX_MANIFEST_BYTES {
+            return Err(invalid("entry", "exceeds 1 MiB"));
+        }
+        let raw: RawEntry = serde_json::from_str(json).map_err(manifest_error)?;
+        validate_entry(raw)
+    }
+    pub fn to_json(&self) -> Result<String> {
+        serde_json::to_string(self).map_err(|e| invalid("entry", &e.to_string()))
+    }
 }
 
 #[derive(Clone, Debug, Eq, PartialEq, Serialize)]
 pub struct ModelManifest {
     version: u32,
+    /// Raised on every change to the list; a fetched list is used only when it is higher.
+    revision: u32,
     models: Vec<ModelEntry>,
     #[serde(skip_serializing_if = "Option::is_none")]
     recommendation_evidence: Option<String>,
@@ -240,19 +254,31 @@ impl ModelManifest {
         if json.len() > MAX_MANIFEST_BYTES {
             return Err(invalid("manifest", "exceeds 1 MiB"));
         }
-        let raw: RawManifest = serde_json::from_str(json).map_err(|e| {
-            let message = e.to_string();
-            // RawEngine is the only enum parsed here, so an unknown variant is always its tag.
-            if message.starts_with("unknown variant") {
-                invalid("engine.type", &message)
-            } else {
-                CoreError::InvalidManifest(message)
-            }
-        })?;
+        let raw: RawManifest = serde_json::from_str(json).map_err(manifest_error)?;
+        Self::try_from(raw)
+    }
+
+    /// For a list fetched from the network: the same checks as `parse`, except that an entry
+    /// whose engine type this app doesn't know is left out instead of failing the whole list.
+    pub fn parse_fetched(json: &str) -> Result<Self> {
+        if json.len() > MAX_MANIFEST_BYTES {
+            return Err(invalid("manifest", "exceeds 1 MiB"));
+        }
+        let mut value: serde_json::Value = serde_json::from_str(json).map_err(manifest_error)?;
+        if let Some(models) = value
+            .get_mut("models")
+            .and_then(serde_json::Value::as_array_mut)
+        {
+            models.retain(|model| !has_unknown_engine(model));
+        }
+        let raw: RawManifest = serde_json::from_value(value).map_err(manifest_error)?;
         Self::try_from(raw)
     }
     pub fn version(&self) -> u32 {
         self.version
+    }
+    pub fn revision(&self) -> u32 {
+        self.revision
     }
     pub fn models(&self) -> &[ModelEntry] {
         &self.models
@@ -279,6 +305,8 @@ impl ModelManifest {
 #[serde(deny_unknown_fields)]
 struct RawManifest {
     version: u32,
+    #[serde(default)]
+    revision: u32,
     models: Vec<RawEntry>,
     recommendation_evidence: Option<String>,
 }
@@ -348,134 +376,11 @@ impl TryFrom<RawManifest> for ModelManifest {
             .models
             .into_iter()
             .map(|entry| {
-                let id = ModelId::try_from(entry.id)?;
-                if !ids.insert(id.clone()) {
+                let entry = validate_entry(entry)?;
+                if !ids.insert(entry.id.clone()) {
                     return Err(invalid("id", "duplicate model id"));
                 }
-                let tier = match entry.tier.as_str() {
-                    "high" => Tier::High,
-                    "standard" => Tier::Standard,
-                    "lite" => Tier::Lite,
-                    _ => return Err(invalid("tier", "must be high, standard or lite")),
-                };
-                let status = match entry.status.as_deref() {
-                    None | Some("stable") => Status::Stable,
-                    Some("testing") => Status::Testing,
-                    Some(_) => return Err(invalid("status", "must be stable or testing")),
-                };
-                if entry.languages.is_empty()
-                    || entry
-                        .languages
-                        .iter()
-                        .any(|language| !valid_language_tag(language))
-                {
-                    return Err(invalid(
-                        "languages",
-                        "must contain non-empty BCP-47 language tags",
-                    ));
-                }
-                if entry.license.trim().is_empty() {
-                    return Err(invalid("license", "must not be empty"));
-                }
-                if entry.attribution.trim().is_empty() {
-                    return Err(invalid("attribution", "must not be empty"));
-                }
-                if entry.files.is_empty() {
-                    return Err(invalid("files", "must not be empty"));
-                }
-                let mut names = HashSet::new();
-                let mut total = 0u64;
-                let files = entry
-                    .files
-                    .into_iter()
-                    .map(|file| {
-                        let name = SafeFileName::try_from(file.name)?;
-                        if !names.insert(name.as_str().to_owned()) {
-                            return Err(invalid("files.name", "duplicate file name"));
-                        }
-                        let url = PinnedUrl::try_from(file.url)?;
-                        let sha256 = Sha256Hex::try_from(file.sha256)?;
-                        if file.size_bytes == 0 || file.size_bytes > MAX_FILE_BYTES {
-                            return Err(invalid("size_bytes", "must be between 1 byte and 2 GiB"));
-                        }
-                        total = total
-                            .checked_add(file.size_bytes)
-                            .ok_or_else(|| invalid("size_bytes", "total size overflow"))?;
-                        if total > MAX_FILE_BYTES {
-                            return Err(invalid("size_bytes", "entry total exceeds 2 GiB"));
-                        }
-                        Ok(ModelFile {
-                            name,
-                            url,
-                            sha256,
-                            size_bytes: file.size_bytes,
-                        })
-                    })
-                    .collect::<Result<Vec<_>>>()?;
-                let engine = match entry.engine {
-                    RawEngine::NemoTransducer {
-                        encoder,
-                        decoder,
-                        joiner,
-                        tokens,
-                    } => Engine::NemoTransducer {
-                        encoder: SafeFileName::try_from(encoder)?,
-                        decoder: SafeFileName::try_from(decoder)?,
-                        joiner: SafeFileName::try_from(joiner)?,
-                        tokens: SafeFileName::try_from(tokens)?,
-                    },
-                    RawEngine::MoonshineV2 {
-                        encoder,
-                        merged_decoder,
-                        tokens,
-                    } => Engine::MoonshineV2 {
-                        encoder: SafeFileName::try_from(encoder)?,
-                        merged_decoder: SafeFileName::try_from(merged_decoder)?,
-                        tokens: SafeFileName::try_from(tokens)?,
-                    },
-                    RawEngine::NemoCtc { model, tokens } => Engine::NemoCtc {
-                        model: SafeFileName::try_from(model)?,
-                        tokens: SafeFileName::try_from(tokens)?,
-                    },
-                    RawEngine::OmnilingualCtc { model, tokens } => Engine::OmnilingualCtc {
-                        model: SafeFileName::try_from(model)?,
-                        tokens: SafeFileName::try_from(tokens)?,
-                    },
-                };
-                let roles: Vec<&SafeFileName> = match &engine {
-                    Engine::NemoTransducer {
-                        encoder,
-                        decoder,
-                        joiner,
-                        tokens,
-                    } => vec![encoder, decoder, joiner, tokens],
-                    Engine::MoonshineV2 {
-                        encoder,
-                        merged_decoder,
-                        tokens,
-                    } => vec![encoder, merged_decoder, tokens],
-                    Engine::NemoCtc { model, tokens }
-                    | Engine::OmnilingualCtc { model, tokens } => {
-                        vec![model, tokens]
-                    }
-                };
-                if roles.iter().any(|role| !names.contains(role.as_str())) {
-                    return Err(invalid(
-                        "engine",
-                        "every engine role must name a file in files",
-                    ));
-                }
-                Ok(ModelEntry {
-                    id,
-                    tier,
-                    status,
-                    languages: entry.languages,
-                    license: entry.license,
-                    attribution: entry.attribution,
-                    recommend_min_ram_bytes: entry.recommend_min_ram_bytes,
-                    engine,
-                    files,
-                })
+                Ok(entry)
             })
             .collect::<Result<Vec<_>>>()?;
         let mut thresholds = HashSet::new();
@@ -499,10 +404,155 @@ impl TryFrom<RawManifest> for ModelManifest {
         }
         Ok(Self {
             version: raw.version,
+            revision: raw.revision,
             models,
             recommendation_evidence: raw.recommendation_evidence,
         })
     }
+}
+
+fn validate_entry(entry: RawEntry) -> Result<ModelEntry> {
+    let id = ModelId::try_from(entry.id)?;
+    let tier = match entry.tier.as_str() {
+        "high" => Tier::High,
+        "standard" => Tier::Standard,
+        "lite" => Tier::Lite,
+        _ => return Err(invalid("tier", "must be high, standard or lite")),
+    };
+    let status = match entry.status.as_deref() {
+        None | Some("stable") => Status::Stable,
+        Some("testing") => Status::Testing,
+        Some(_) => return Err(invalid("status", "must be stable or testing")),
+    };
+    if entry.languages.is_empty()
+        || entry
+            .languages
+            .iter()
+            .any(|language| !valid_language_tag(language))
+    {
+        return Err(invalid(
+            "languages",
+            "must contain non-empty BCP-47 language tags",
+        ));
+    }
+    if entry.license.trim().is_empty() {
+        return Err(invalid("license", "must not be empty"));
+    }
+    if entry.attribution.trim().is_empty() {
+        return Err(invalid("attribution", "must not be empty"));
+    }
+    if entry.files.is_empty() {
+        return Err(invalid("files", "must not be empty"));
+    }
+    let mut names = HashSet::new();
+    let mut total = 0u64;
+    let files = entry
+        .files
+        .into_iter()
+        .map(|file| {
+            let name = SafeFileName::try_from(file.name)?;
+            if !names.insert(name.as_str().to_owned()) {
+                return Err(invalid("files.name", "duplicate file name"));
+            }
+            let url = PinnedUrl::try_from(file.url)?;
+            let sha256 = Sha256Hex::try_from(file.sha256)?;
+            if file.size_bytes == 0 || file.size_bytes > MAX_FILE_BYTES {
+                return Err(invalid("size_bytes", "must be between 1 byte and 2 GiB"));
+            }
+            total = total
+                .checked_add(file.size_bytes)
+                .ok_or_else(|| invalid("size_bytes", "total size overflow"))?;
+            if total > MAX_FILE_BYTES {
+                return Err(invalid("size_bytes", "entry total exceeds 2 GiB"));
+            }
+            Ok(ModelFile {
+                name,
+                url,
+                sha256,
+                size_bytes: file.size_bytes,
+            })
+        })
+        .collect::<Result<Vec<_>>>()?;
+    let engine = match entry.engine {
+        RawEngine::NemoTransducer {
+            encoder,
+            decoder,
+            joiner,
+            tokens,
+        } => Engine::NemoTransducer {
+            encoder: SafeFileName::try_from(encoder)?,
+            decoder: SafeFileName::try_from(decoder)?,
+            joiner: SafeFileName::try_from(joiner)?,
+            tokens: SafeFileName::try_from(tokens)?,
+        },
+        RawEngine::MoonshineV2 {
+            encoder,
+            merged_decoder,
+            tokens,
+        } => Engine::MoonshineV2 {
+            encoder: SafeFileName::try_from(encoder)?,
+            merged_decoder: SafeFileName::try_from(merged_decoder)?,
+            tokens: SafeFileName::try_from(tokens)?,
+        },
+        RawEngine::NemoCtc { model, tokens } => Engine::NemoCtc {
+            model: SafeFileName::try_from(model)?,
+            tokens: SafeFileName::try_from(tokens)?,
+        },
+        RawEngine::OmnilingualCtc { model, tokens } => Engine::OmnilingualCtc {
+            model: SafeFileName::try_from(model)?,
+            tokens: SafeFileName::try_from(tokens)?,
+        },
+    };
+    let roles: Vec<&SafeFileName> = match &engine {
+        Engine::NemoTransducer {
+            encoder,
+            decoder,
+            joiner,
+            tokens,
+        } => vec![encoder, decoder, joiner, tokens],
+        Engine::MoonshineV2 {
+            encoder,
+            merged_decoder,
+            tokens,
+        } => vec![encoder, merged_decoder, tokens],
+        Engine::NemoCtc { model, tokens } | Engine::OmnilingualCtc { model, tokens } => {
+            vec![model, tokens]
+        }
+    };
+    if roles.iter().any(|role| !names.contains(role.as_str())) {
+        return Err(invalid(
+            "engine",
+            "every engine role must name a file in files",
+        ));
+    }
+    Ok(ModelEntry {
+        id,
+        tier,
+        status,
+        languages: entry.languages,
+        license: entry.license,
+        attribution: entry.attribution,
+        recommend_min_ram_bytes: entry.recommend_min_ram_bytes,
+        engine,
+        files,
+    })
+}
+
+fn manifest_error(error: serde_json::Error) -> CoreError {
+    let message = error.to_string();
+    // RawEngine is the only enum parsed here, so an unknown variant is always its tag.
+    if message.starts_with("unknown variant") {
+        invalid("engine.type", &message)
+    } else {
+        CoreError::InvalidManifest(message)
+    }
+}
+
+fn has_unknown_engine(model: &serde_json::Value) -> bool {
+    model.get("engine").is_some_and(|engine| {
+        serde_json::from_value::<RawEngine>(engine.clone())
+            .is_err_and(|error| error.to_string().starts_with("unknown variant"))
+    })
 }
 
 fn invalid(field: &str, reason: &str) -> CoreError {
