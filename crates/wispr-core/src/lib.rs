@@ -5,6 +5,7 @@ pub mod audio;
 #[cfg(feature = "bench")]
 pub mod bench;
 pub mod catalog;
+pub mod compare;
 pub mod download;
 pub mod error;
 pub mod insertion;

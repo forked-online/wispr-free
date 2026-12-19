@@ -30,6 +30,9 @@ pub struct ModelView {
     recommended: bool,
     /// False for a downloaded model that the current list no longer offers.
     in_catalog: bool,
+    /// Transcription time of the last "Compare on your phone" run, if any.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    measured_ms: Option<u64>,
 }
 
 #[derive(Clone, Debug, Eq, PartialEq, Serialize)]
@@ -81,6 +84,27 @@ impl ModelsState {
 impl ModelsState {
     fn catalog(&self) -> ModelManifest {
         lock(&self.catalog).clone()
+    }
+
+    pub(crate) fn root(&self) -> &std::path::Path {
+        &self.root
+    }
+
+    /// Ids come from the WebView: each must be a model installed on this phone.
+    pub(crate) fn installed_ids(&self, raw: &[String]) -> ApiResult<Vec<String>> {
+        let (store, manifest) = (ModelStore::new(&self.root), self.catalog());
+        raw.iter()
+            .map(|raw| {
+                let id = installed_or_listed_id(&store, &manifest, raw)?;
+                match store.entry(&manifest, &id) {
+                    Some(_) => Ok(id.to_string()),
+                    None => Err(ApiError {
+                        kind: ErrorKind::NotInstalled,
+                        message: "the model is not downloaded".into(),
+                    }),
+                }
+            })
+            .collect()
     }
 }
 
@@ -204,7 +228,8 @@ fn list_models_at(
 ) -> CoreResult<Vec<ModelView>> {
     let store = ModelStore::new(root);
     let active = store.active(manifest).map(|entry| entry.id().clone());
-    let recommended = manifest.recommend(ram).map(ModelEntry::id);
+    let measured = wispr_core::compare::load(root);
+    let recommended = wispr_core::compare::recommend(manifest, ram, &measured).map(ModelEntry::id);
     let dropped: Vec<ModelEntry> = store
         .installed(manifest)
         .iter()
@@ -235,6 +260,10 @@ fn list_models_at(
                 state,
                 recommended: Some(entry.id()) == recommended,
                 in_catalog,
+                measured_ms: measured
+                    .iter()
+                    .find(|m| m.id == entry.id().as_str())
+                    .map(|m| m.transcribe_ms),
             })
         })
         .collect()
@@ -556,6 +585,39 @@ mod tests {
         store.activate(&manifest, &id).expect("activate test model");
         let views = list_models_at(root.path(), &manifest, 0).expect("active model");
         assert_eq!(views[0].state, ModelState::Active);
+    }
+
+    #[test]
+    fn a_measured_model_shows_its_time_and_beats_the_ram_guess() {
+        let root = tempfile::tempdir().expect("temp dir");
+        let manifest = small_manifest();
+        let views = list_models_at(root.path(), &manifest, 0).expect("views");
+        assert!(views[1].recommended, "RAM rule: lite");
+        assert_eq!(views[0].measured_ms, None);
+        wispr_core::compare::record(
+            root.path(),
+            &[wispr_core::compare::Measurement {
+                id: "small-standard".into(),
+                load_ms: 700,
+                transcribe_ms: 900,
+                peak_bytes: Some(1),
+                audio_ms: 3000,
+                date: 1,
+            }],
+            &[],
+        )
+        .expect("record");
+        let views = list_models_at(root.path(), &manifest, 0).expect("views");
+        assert_eq!(views[0].measured_ms, Some(900));
+        assert!(views[0].recommended && !views[1].recommended);
+        assert_eq!(
+            serde_json::to_value(&views[0]).expect("json")["measuredMs"],
+            900
+        );
+        assert!(serde_json::to_value(&views[1])
+            .expect("json")
+            .get("measuredMs")
+            .is_none());
     }
 
     #[test]

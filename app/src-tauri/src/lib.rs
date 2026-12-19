@@ -1,5 +1,6 @@
 use tauri::Manager;
 
+mod compare;
 mod error;
 mod models;
 mod profiles;
@@ -27,6 +28,9 @@ pub fn run() {
             models::delete_model,
             models::storage_used,
             models::refresh_catalog,
+            compare::compare_record,
+            compare::compare_run,
+            compare::compare_cancel,
             system::system_status,
             system::request_microphone,
             system::open_settings,

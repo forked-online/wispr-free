@@ -58,6 +58,13 @@ class RecordingTest {
         assertEquals(0, events.failures.get())
     }
 
+    @Test fun aShorterCapForCompare() {
+        val source = FakeSource(listOf(ShortArray(700) { 5 }), repeatLast = true)
+        val recording = Recording(1, { source }, events, maxSeconds = 15).also { it.start() }
+        assertTrue(events.capReached.await(10, TimeUnit.SECONDS))
+        assertEquals(15 * 16_000 * 2, recording.awaitAudio(2000)!!.size)
+    }
+
     @Test fun startErrorReleasesTheMic() {
         val source = FakeSource(failOn = "start")
         assertFails { source }

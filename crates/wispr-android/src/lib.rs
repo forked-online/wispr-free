@@ -4,7 +4,7 @@ use std::sync::{Arc, Mutex};
 use thiserror::Error;
 use wispr_core::audio::AudioBuffer;
 use wispr_core::insertion as core_insertion;
-use wispr_core::manifest::ModelManifest;
+use wispr_core::manifest::{ModelEntry, ModelId, ModelManifest};
 use wispr_core::profiles::{AiSettings as CoreAiSettings, Profile as CoreProfile, ProfileStore};
 use wispr_core::rewrite as core_rewrite;
 use wispr_core::store::ModelStore;
@@ -354,15 +354,19 @@ impl Engine {
         let manifest = ModelManifest::bundled().map_err(map_error)?;
         let store = ModelStore::new(root);
         let entry = store.active(&manifest).ok_or(BindError::NoActiveModel)?;
-        let threads = std::thread::available_parallelism().map_or(1, |count| count.get().min(4));
-        let threads = NonZeroU8::new(u8::try_from(threads).unwrap_or(1)).unwrap_or(NonZeroU8::MIN);
-        let transcriber = wispr_core::sherpa::SherpaTranscriber::load(&store, &entry, threads)
-            .map_err(map_error)?;
-        let model_id = entry.id().to_string();
-        Ok(Arc::new(Self {
-            model_id,
-            session: Mutex::new(Session::new(transcriber)),
-        }))
+        Self::open(&store, &entry)
+    }
+
+    /// Any installed model, active or not: "Compare on your phone" loads each in turn.
+    #[uniffi::constructor]
+    pub fn load_model(root: String, model_id: String) -> std::result::Result<Arc<Self>, BindError> {
+        let manifest = ModelManifest::bundled().map_err(map_error)?;
+        let store = ModelStore::new(root);
+        let id = ModelId::try_from(model_id).map_err(|_| BindError::ModelNotInstalled)?;
+        let entry = store
+            .entry(&manifest, &id)
+            .ok_or(BindError::ModelNotInstalled)?;
+        Self::open(&store, &entry)
     }
 
     pub fn model_id(&self) -> String {
@@ -377,6 +381,19 @@ impl Engine {
             detail: "recognizer unavailable".into(),
         })?;
         session.finish(buffer).map_err(map_error)
+    }
+}
+
+impl Engine {
+    fn open(store: &ModelStore, entry: &ModelEntry) -> std::result::Result<Arc<Self>, BindError> {
+        let threads = std::thread::available_parallelism().map_or(1, |count| count.get().min(4));
+        let threads = NonZeroU8::new(u8::try_from(threads).unwrap_or(1)).unwrap_or(NonZeroU8::MIN);
+        let transcriber = wispr_core::sherpa::SherpaTranscriber::load(store, entry, threads)
+            .map_err(map_error)?;
+        Ok(Arc::new(Self {
+            model_id: entry.id().to_string(),
+            session: Mutex::new(Session::new(transcriber)),
+        }))
     }
 }
 
@@ -472,6 +489,18 @@ mod tests {
             Engine::load(root.path().to_string_lossy().into_owned()),
             Err(BindError::NoActiveModel)
         ));
+    }
+
+    #[test]
+    fn engine_load_model_needs_an_installed_model_and_a_safe_id() {
+        let root = tempfile::tempdir().unwrap();
+        let path = root.path().to_string_lossy().into_owned();
+        for id in ["moonshine-tiny-en-v2", "../x", ""] {
+            assert!(matches!(
+                Engine::load_model(path.clone(), id.into()),
+                Err(BindError::ModelNotInstalled)
+            ));
+        }
     }
 
     #[test]
