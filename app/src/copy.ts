@@ -24,8 +24,11 @@ const MODELS = new Map<string, ModelInfo>([
   }],
 ]);
 
-/** Models named for their language rather than their tier. */
+/** The app's own words for the models it ships with; they win over the list's name. */
 const MODELS_BY_ID = new Map<string, ModelInfo>([
+  ["moonshine-tiny-en-v2", MODELS.get("lite")!],
+  ["parakeet-tdt-110m-int8", MODELS.get("standard")!],
+  ["parakeet-tdt-0-6b-v2-int8", MODELS.get("high")!],
   ["indicconformer-hi-ctc-int8", {
     name: "Hindi", exactName: "IndicConformer Hindi",
     description: "Made for Hindi, written in Devanagari. Still being tested on phones.",
@@ -40,8 +43,12 @@ const MODELS_BY_ID = new Map<string, ModelInfo>([
   }],
 ]);
 
+/** Then the list's own name for a model the app has no words for, then its tier's, then its id. */
 export const modelInfo = (model: ModelView): ModelInfo =>
-  MODELS_BY_ID.get(model.id) ?? MODELS.get(model.tier) ?? { name: model.id, exactName: model.id, description: "" };
+  MODELS_BY_ID.get(model.id)
+  ?? (model.name ? { name: model.name, exactName: model.name, description: "" } : undefined)
+  ?? MODELS.get(model.tier)
+  ?? { name: model.id, exactName: model.id, description: "" };
 
 const languages = new Intl.DisplayNames("en", { type: "language" });
 export const languageName = (code: string): string => languages.of(code) ?? code;

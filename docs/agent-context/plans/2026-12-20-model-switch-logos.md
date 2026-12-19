@@ -6,14 +6,14 @@ Status: **approved by the maintainer 2026-12-20** ("yes implement and build"). V
 
 - Every model has a small logo. Shown in the hold menu only, not on the floating icon.
 - Hold menu gets a 5th option, **Model**, last on the arc: the active model's logo, label = its name.
-- Focusing Model (slide or tap) hides the other options and shows a column of the **downloaded** models beside it: logo, name, "0.9 s" when Compare measured it, "Testing" for Testing models. Current one outlined. Up to 6; with more, the 6th is "More…" → opens the app (Models if a deep link is cheap, else the start screen as "More…" for profiles does). Picking one makes it active; toast "Model: <name>. Loads on your next dictation". Nothing records. Same violet focus and haptic tick as everything else; pills take their own taps.
+- Focusing Model (slide or tap) hides the other options and shows a column of the **downloaded** models beside it: logo, name, "0.9 s" when Compare measured it, "Testing" for Testing models. Current one outlined. Up to 6; with more, the 6th is "More…" → opens the app (Models if a deep link is cheap, else the start screen as "More…" for profiles does). Picking one makes it active; toast "Model: <name>. Loads on your next dictation". Nothing records, and a tap cannot start dictation while the choice is being saved. Same violet focus and haptic tick as everything else; pills take their own taps.
 - **AI writing off:** holding opens the menu with only Speech to text and Model (today it does nothing).
-- Arc for N options: middle span ±70° for 5, ±60° for 3–4, ±25° for 2; corners 0°..90°. Radius = max(100 dp middle / 104 dp corner, ceil(56 dp / step in radians)) so neighbours stay ≥ 56 dp apart. While a picker is open, the other options are hidden (not faded) and the column's near edge sits 34 dp from the opening option, clamped 6 dp inside the screen.
+- Arc for N options: middle span ±70° for 5, ±60° for 3–4, ±25° for 2; corners 0°..90°. Radius = max(100 dp middle / 104 dp corner, ceil(56 dp / (2 × sin(step / 2)))) so adjacent centres stay at least 56 dp apart in a straight line. While a picker is open, the other options are hidden (not faded) and the column's near edge sits 34 dp from the opening option, clamped 6 dp inside the screen.
 
 ## Logos (decided by the maintainer's OK of the prototype)
 
 - Our own drawings, a fixed set: `bird` (Parakeet), `moon` (Moonshine), `deva` (अ, Hindi), `tamil` (அ, Tamil), `globe` (Omnilingual). Vector drawables for bird/moon/globe; the two letters can be text in the pill (the system has Devanagari and Tamil fonts). No company logos.
-- `models.json` entries gain optional `"icon"` (one of the set) and optional `"name"` (display name). Fetched lists are parsed leniently: an unknown icon is treated as none. Unknown/none → monogram: the name's first two letters. No SVG or image ever comes from the network.
+- `models.json` entries gain optional `"icon"` (one of the set) and optional `"name"` (display name). Fetched lists are parsed leniently: an unknown icon is treated as none. Unknown/none → monogram: the name's first two letters. An older saved entry can inherit the bundled logo and name for its ID. The engine continues to use the saved entry. No SVG or image ever comes from the network.
 - The bundled list must name a known icon and a name for every model (test).
 - The app keeps its own names in `app/src/copy.ts` (they win); the manifest `name` is the fallback for models the app has no words for (fetched ones) and the source for the dictation service.
 

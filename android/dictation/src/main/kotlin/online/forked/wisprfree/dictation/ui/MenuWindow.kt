@@ -7,6 +7,7 @@ import android.graphics.Color
 import android.graphics.PixelFormat
 import android.graphics.Typeface
 import android.graphics.drawable.GradientDrawable
+import android.text.TextUtils
 import android.util.Log
 import android.util.TypedValue
 import android.view.Gravity
@@ -26,9 +27,8 @@ import online.forked.wisprfree.dictation.session.RewriteMode
 
 /**
  * The hold menu: a full-screen window over the bubble's window that dims the screen and shows the
- * held icon with four options around it: Generate, Polish, Speech to text and Profile
- * (prototypes/hold-menu.html, layout A). Focusing Profile fades the others and shows a column of
- * profile pills. It starts untouchable, so the finger that held the bubble keeps sliding in the
+ * held icon with its actions. Focusing Profile or Model shows a picker beside that option.
+ * It starts untouchable, so the finger that held the bubble keeps sliding in the
  * bubble's window, which forwards screen coordinates to [hover] and [release]. After a release on
  * nothing it takes taps: options and pills handle their own clicks, so the root's
  * tap-outside-closes listener never sees them.
@@ -36,7 +36,6 @@ import online.forked.wisprfree.dictation.session.RewriteMode
 @SuppressLint("ClickableViewAccessibility", "RtlHardcoded")
 internal class MenuWindow(private val context: Context, private val windows: WindowManager, private val actions: OverlayWindow.Actions) {
     private val density = context.resources.displayMetrics.density
-    private val modes = listOf(RewriteMode.Generate, RewriteMode.Polish, RewriteMode.Stt)
     private val root = FrameLayout(context).apply { setBackgroundColor(context.getColor(R.color.menu_dim)) }
     private val icon = ImageView(context).apply {
         setBackgroundResource(R.drawable.bubble)
@@ -46,40 +45,9 @@ internal class MenuWindow(private val context: Context, private val windows: Win
         scaleY = 1.08f
         importantForAccessibility = View.IMPORTANT_FOR_ACCESSIBILITY_NO
     }
-    private val profileDot = GradientDrawable().apply {
-        shape = GradientDrawable.OVAL
-        setSize(dp(20), dp(20))
-        setStroke(dp(2), context.getColor(R.color.cream))
-    }
-    private val options = modes.map { mode ->
-        option().apply {
-            when (mode) {
-                RewriteMode.Generate -> setImageResource(R.drawable.ic_sparkle)
-                RewriteMode.Polish -> setImageResource(R.drawable.ic_wand)
-                RewriteMode.Stt -> {
-                    setImageResource(R.drawable.ic_mic)
-                    imageTintList = ColorStateList.valueOf(context.getColor(R.color.cream))
-                }
-            }
-            contentDescription = context.getString(labelFor(mode))
-            setOnClickListener { actions.chooseMode(mode) }
-        }
-    } + option().apply {
-        setImageDrawable(profileDot)
-        setOnClickListener { openProfiles() }
-    }
-    private val labels = options.map {
-        TextView(context).apply {
-            setTextColor(context.getColor(R.color.cream))
-            setTextSize(TypedValue.COMPLEX_UNIT_SP, 12f)
-            typeface = Typeface.DEFAULT_BOLD
-            setBackgroundResource(R.drawable.menu_label)
-            setPadding(dp(8), dp(3), dp(8), dp(3))
-            isSingleLine = true
-            elevation = dp(4).toFloat()
-            importantForAccessibility = View.IMPORTANT_FOR_ACCESSIBILITY_NO
-        }
-    }
+    private var choices = emptyList<MenuChoice>()
+    private var options = emptyList<FrameLayout>()
+    private var labels = emptyList<TextView>()
     private val params = LayoutParams(
         LayoutParams.MATCH_PARENT,
         LayoutParams.MATCH_PARENT,
@@ -91,22 +59,21 @@ internal class MenuWindow(private val context: Context, private val windows: Win
     private var bubbleX = 0f
     private var bubbleY = 0f
     private val origin = IntArray(2)
-    private var profiles = AiProfiles("", emptyList())
+    private var profiles: AiProfiles? = null
+    private var models = emptyList<ModelChoice>()
     private var slots = emptyList<MenuSlot>()
     private var pills = emptyList<Pill>()
     private var pillViews = emptyList<View>()
+    private var pillActions = emptyList<() -> Unit>()
+    private var pickerIndex: Int? = null
 
-    /** What each pill does: a profile id, or null for "More…". */
-    private var pillTargets = emptyList<String?>()
     private var arranged = false
 
-    /** Focus: 0..3 are the options, 4 and up the pills. */
+    /** Focus indexes the options first, then the pills. */
     private var hot: Int? = null
 
     init {
         root.addView(icon, FrameLayout.LayoutParams(dp(56), dp(56)))
-        options.forEach { root.addView(it, FrameLayout.LayoutParams(dp(48), dp(48))) }
-        labels.forEach { root.addView(it, wrap()) }
         root.setOnTouchListener { _, event ->
             if (event.actionMasked == MotionEvent.ACTION_DOWN) actions.closeMenu()
             true
@@ -115,22 +82,53 @@ internal class MenuWindow(private val context: Context, private val windows: Win
     }
 
     /** Opens the menu around the bubble whose centre is at ([centerX], [centerY]) on the screen. */
-    fun show(centerX: Float, centerY: Float, profiles: AiProfiles) {
+    fun show(centerX: Float, centerY: Float, profiles: AiProfiles?, models: List<ModelChoice>) {
         if (attached) return
         bubbleX = centerX
         bubbleY = centerY
         this.profiles = profiles
-        slots = emptyList()
-        clearPills()
+        this.models = models
         arranged = false
-        val current = profiles.current
-        val color = current?.let { Color.parseColor(it.color) }
-        icon.foreground = color?.let { profileRing(it, density) }
-        color?.let { profileDot.setColor(it) }
-        labels.forEachIndexed { index, label ->
-            label.text = if (index < modes.size) context.getString(labelFor(modes[index])) else current?.name.orEmpty()
+        val profile = profiles?.current
+        val active = models.firstOrNull { it.active }
+        icon.foreground = profile?.let { profileRing(Color.parseColor(it.color), density) }
+
+        choices = menuChoices(profiles != null)
+        val names = choices.map { choice ->
+            when (choice) {
+                is MenuChoice.Mode -> context.getString(labelFor(choice.mode))
+                MenuChoice.Profile -> profile?.name ?: context.getString(R.string.overlay_profile)
+                MenuChoice.Model -> active?.name ?: context.getString(R.string.overlay_model)
+            }
         }
-        options[PROFILE].contentDescription = context.getString(R.string.overlay_profile_option, current?.name.orEmpty())
+        options = choices.mapIndexed { index, choice ->
+            val glyph = when (choice) {
+                is MenuChoice.Mode -> modeIcon(choice.mode)
+                MenuChoice.Profile -> profile?.let { dot(Color.parseColor(it.color), 20) }
+                MenuChoice.Model -> active?.let(::modelLogo) ?: image(R.drawable.ic_model_globe)
+            }
+            FrameLayout(context).apply {
+                elevation = dp(4).toFloat()
+                if (glyph != null) addView(glyph, FrameLayout.LayoutParams(
+                    LayoutParams.WRAP_CONTENT, LayoutParams.WRAP_CONTENT, Gravity.CENTER,
+                ))
+                contentDescription = when (choice) {
+                    is MenuChoice.Mode -> names[index]
+                    MenuChoice.Profile -> context.getString(R.string.overlay_profile_option, names[index])
+                    MenuChoice.Model -> context.getString(R.string.overlay_model_option, names[index])
+                }
+                setOnClickListener { choose(index) }
+                root.addView(this, FrameLayout.LayoutParams(dp(48), dp(48)))
+            }
+        }
+        labels = names.map { name ->
+            text(name, 12f).apply {
+                setBackgroundResource(R.drawable.menu_label)
+                setPadding(dp(8), dp(3), dp(8), dp(3))
+                elevation = dp(4).toFloat()
+                root.addView(this, wrap())
+            }
+        }
         setHot(null)
         params.flags = UNTOUCHABLE
         root.visibility = View.INVISIBLE
@@ -146,7 +144,7 @@ internal class MenuWindow(private val context: Context, private val windows: Win
         val target = targetAt(rawX, rawY)
         if (target == hot) return false
         setHot(target)
-        if (target == PROFILE) openProfiles()
+        if (target != null && target < choices.size && choices[target] !is MenuChoice.Mode) openPicker(target)
         return target != null
     }
 
@@ -156,9 +154,9 @@ internal class MenuWindow(private val context: Context, private val windows: Win
         val target = targetAt(rawX, rawY)
         when {
             target == null -> setHot(null)
-            target < PROFILE -> return actions.chooseMode(modes[target])
-            target >= PILLS -> return pick(target - PILLS)
-            else -> openProfiles()
+            target >= choices.size -> return pillActions[target - choices.size]()
+            choices[target] is MenuChoice.Mode -> return choose(target)
+            else -> openPicker(target)
         }
         params.flags = TOUCHABLE
         window("update") { windows.updateViewLayout(root, params) }
@@ -168,14 +166,28 @@ internal class MenuWindow(private val context: Context, private val windows: Win
         if (!attached) return
         attached = false
         window("remove") { windows.removeViewImmediate(root) }
+        (options + labels + pillViews).forEach {
+            it.animate().cancel()
+            root.removeView(it)
+        }
+        options = emptyList()
+        labels = emptyList()
+        slots = emptyList()
+        pills = emptyList()
+        pillViews = emptyList()
+        pillActions = emptyList()
+        pickerIndex = null
     }
 
     private fun targetAt(rawX: Float, rawY: Float): Int? =
-        pillAt(rawX, rawY, pills, density)?.let { it + PILLS } ?: slotAt(rawX, rawY, slots, dp(34).toFloat())
+        pillAt(rawX, rawY, pills, density)?.let { it + choices.size }
+            ?: slotAt(rawX, rawY, slots, dp(34).toFloat())?.takeIf { pickerIndex == null || it == pickerIndex }
 
-    private fun pick(pill: Int) {
-        val id = pillTargets[pill]
-        if (id == null) actions.moreProfiles() else actions.chooseProfile(id)
+    private fun choose(index: Int) {
+        when (val choice = choices[index]) {
+            is MenuChoice.Mode -> actions.chooseMode(choice.mode)
+            MenuChoice.Profile, MenuChoice.Model -> openPicker(index)
+        }
     }
 
     /** Places everything once the window has a size and a position on the screen. */
@@ -184,7 +196,7 @@ internal class MenuWindow(private val context: Context, private val windows: Win
         arranged = true
         root.getLocationOnScreen(origin)
         val bounds = windows.currentWindowMetrics.bounds
-        labels.forEach { it.measure(UNSPECIFIED, UNSPECIFIED) }
+        labels.forEach { it.measure(maxWidth(bounds.width()), UNSPECIFIED) }
         slots = menuLayout(bubbleX, bubbleY, bounds.width(), bounds.height(), density, labels.map { it.measuredWidth.toFloat() })
         icon.translationX = bubbleX - origin[0] - dp(28)
         icon.translationY = bubbleY - origin[1] - dp(28)
@@ -213,41 +225,55 @@ internal class MenuWindow(private val context: Context, private val windows: Win
         root.visibility = View.VISIBLE
     }
 
-    /** Fades the other options and shows up to six pills; with more profiles the sixth is "More…". */
-    private fun openProfiles() {
-        if (pillViews.isNotEmpty() || slots.size <= PROFILE) return
-        val many = profiles.profiles.size > MAX_PILLS
-        val shown = if (many) profiles.profiles.take(MAX_PILLS - 1) else profiles.profiles
-        pillTargets = shown.map { it.id } + if (many) listOf(null) else emptyList()
-        pillViews = shown.map { pill(it.name, Color.parseColor(it.color), it.id == profiles.active) } +
-            if (many) listOf(pill(context.getString(R.string.overlay_more_profiles), null, false)) else emptyList()
-        pillViews.forEach { it.measure(UNSPECIFIED, UNSPECIFIED) }
-        val bounds = windows.currentWindowMetrics.bounds
-        pills = pillColumn(bubbleX, slots[PROFILE].y, bounds.width(), bounds.height(), density, pillViews.map { it.measuredWidth.toFloat() })
-        for (index in 0 until PROFILE) {
-            options[index].animate().alpha(0.25f).setStartDelay(0L).setDuration(150L).start()
-            labels[index].animate().alpha(0f).setStartDelay(0L).setDuration(150L).start()
+    private fun openPicker(index: Int) {
+        if (pickerIndex != null) return
+        val slot = slots.getOrNull(index) ?: return
+        val entries = when (choices[index]) {
+            MenuChoice.Profile -> profiles?.profiles.orEmpty().take(MAX_PILLS + 1).map { profile ->
+                PickerEntry(profile.name, dot(Color.parseColor(profile.color), 16), profile.id == profiles?.active) {
+                    actions.chooseProfile(profile.id)
+                }
+            }
+            MenuChoice.Model -> models.take(MAX_PILLS + 1).map { model ->
+                PickerEntry(
+                    model.name, modelLogo(model), model.active,
+                    modelNote(model, context.getString(R.string.overlay_testing)),
+                ) { actions.chooseModel(model.id) }
+            }
+            is MenuChoice.Mode -> return
         }
-        pills.forEachIndexed { index, pill ->
-            val view = pillViews[index]
-            root.addView(view, wrap())
+        val shown = when {
+            entries.isEmpty() -> listOf(PickerEntry(context.getString(R.string.overlay_choose_model), null, false, pick = actions::openPickerApp))
+            entries.size > MAX_PILLS -> entries.take(MAX_PILLS - 1) + PickerEntry(
+                context.getString(R.string.overlay_more), null, false,
+                description = context.getString(
+                    if (choices[index] == MenuChoice.Model) R.string.overlay_more_models_description
+                    else R.string.overlay_more_profiles_description,
+                ),
+                pick = actions::openPickerApp,
+            )
+            else -> entries
+        }
+        pickerIndex = index
+        pillActions = shown.map { it.pick }
+        pillViews = shown.map { pill(it) }
+        val bounds = windows.currentWindowMetrics.bounds
+        pillViews.forEach { it.measure(maxWidth(bounds.width()), UNSPECIFIED) }
+        pills = pillColumn(slot.x, slot.y, bubbleX, bounds.width(), bounds.height(), density, pillViews.map { it.measuredWidth.toFloat() })
+        options.indices.filter { it != index }.forEach { options[it].visibility = View.INVISIBLE }
+        labels.forEach { it.visibility = View.INVISIBLE }
+        pills.forEachIndexed { pillIndex, pill ->
+            val view = pillViews[pillIndex]
+            root.addView(view, wrap().apply { width = pill.width.toInt(); height = dp(38) })
             view.translationX = pill.x - origin[0] - pill.width / 2
-            view.translationY = pill.y - origin[1] - view.measuredHeight / 2f
+            view.translationY = pill.y - origin[1] - dp(19)
             view.alpha = 0f
             view.scaleX = 0.6f
             view.scaleY = 0.6f
-            view.animate().alpha(1f).scaleX(1f).scaleY(1f).setStartDelay(10L + index * 30L).setDuration(180L)
+            view.animate().alpha(1f).scaleX(1f).scaleY(1f).setStartDelay(10L + pillIndex * 30L).setDuration(180L)
                 .setInterpolator(OvershootInterpolator()).start()
-            val target = index
-            view.setOnClickListener { pick(target) }
+            view.setOnClickListener { pillActions[pillIndex]() }
         }
-    }
-
-    private fun clearPills() {
-        pillViews.forEach { root.removeView(it) }
-        pillViews = emptyList()
-        pillTargets = emptyList()
-        pills = emptyList()
     }
 
     private fun setHot(target: Int?) {
@@ -259,20 +285,67 @@ internal class MenuWindow(private val context: Context, private val windows: Win
             labels[index].setBackgroundResource(if (on) R.drawable.menu_label_hot else R.drawable.menu_label)
         }
         pillViews.forEachIndexed { index, view ->
-            val on = index + PILLS == target
+            val on = index + choices.size == target
             (view.background as GradientDrawable).setColor(context.getColor(if (on) R.color.violet else R.color.ink))
             view.animate().scaleX(if (on) 1.08f else 1f).scaleY(if (on) 1.08f else 1f).setStartDelay(0L).setDuration(120L).start()
         }
     }
 
-    private fun option() = ImageView(context).apply {
-        setBackgroundResource(R.drawable.menu_option)
-        scaleType = ImageView.ScaleType.CENTER
-        elevation = dp(4).toFloat()
+    private data class PickerEntry(
+        val name: String,
+        val logo: View?,
+        val current: Boolean,
+        val note: String = "",
+        val description: String = listOf(name, note).filter(String::isNotBlank).joinToString(", "),
+        val pick: () -> Unit,
+    )
+
+    private fun modeIcon(mode: RewriteMode) = image(
+        when (mode) {
+            RewriteMode.Generate -> R.drawable.ic_sparkle
+            RewriteMode.Polish -> R.drawable.ic_wand
+            RewriteMode.Stt -> R.drawable.ic_mic
+        },
+    ).apply {
+        if (mode == RewriteMode.Stt) imageTintList = ColorStateList.valueOf(context.getColor(R.color.cream))
     }
 
-    /** A 38 dp pill: colour dot (none for "More…") and name; the current profile gets a cream outline. */
-    private fun pill(name: String, color: Int?, current: Boolean) = LinearLayout(context).apply {
+    private fun image(resource: Int) = ImageView(context).apply {
+        setImageResource(resource)
+        scaleType = ImageView.ScaleType.CENTER
+        importantForAccessibility = View.IMPORTANT_FOR_ACCESSIBILITY_NO
+    }
+
+    private fun modelLogo(model: ModelChoice): View = when (model.icon) {
+        "bird" -> image(R.drawable.ic_model_bird)
+        "moon" -> image(R.drawable.ic_model_moon)
+        "globe" -> image(R.drawable.ic_model_globe)
+        "deva" -> text("अ", 18f).apply { setTextColor(Color.rgb(255, 138, 61)) }
+        "tamil" -> text("அ", 18f).apply { setTextColor(Color.rgb(224, 91, 214)) }
+        else -> text(monogram(model.name), 14f)
+    }
+
+    private fun dot(color: Int, size: Int) = ImageView(context).apply {
+        setImageDrawable(GradientDrawable().apply {
+            shape = GradientDrawable.OVAL
+            setSize(dp(size), dp(size))
+            setColor(color)
+            setStroke(dp(2), context.getColor(R.color.cream))
+        })
+        importantForAccessibility = View.IMPORTANT_FOR_ACCESSIBILITY_NO
+    }
+
+    private fun text(value: String, sp: Float) = TextView(context).apply {
+        text = value
+        setTextColor(context.getColor(R.color.cream))
+        setTextSize(TypedValue.COMPLEX_UNIT_SP, sp)
+        typeface = Typeface.DEFAULT_BOLD
+        isSingleLine = true
+        ellipsize = TextUtils.TruncateAt.END
+        importantForAccessibility = View.IMPORTANT_FOR_ACCESSIBILITY_NO
+    }
+
+    private fun pill(entry: PickerEntry) = LinearLayout(context).apply {
         orientation = LinearLayout.HORIZONTAL
         gravity = Gravity.CENTER_VERTICAL
         minimumHeight = dp(38)
@@ -281,32 +354,26 @@ internal class MenuWindow(private val context: Context, private val windows: Win
         background = GradientDrawable().apply {
             cornerRadius = dp(19).toFloat()
             setColor(context.getColor(R.color.ink))
-            if (current) setStroke(dp(2), context.getColor(R.color.cream))
+            if (entry.current) setStroke(dp(2), context.getColor(R.color.cream))
         }
-        if (color != null) {
-            addView(
-                View(context).apply {
-                    background = GradientDrawable().apply {
-                        shape = GradientDrawable.OVAL
-                        setColor(color)
-                        setStroke(dp(2), context.getColor(R.color.cream))
-                    }
-                    importantForAccessibility = View.IMPORTANT_FOR_ACCESSIBILITY_NO
-                },
-                LinearLayout.LayoutParams(dp(16), dp(16)).apply { marginEnd = dp(8) },
-            )
+        entry.logo?.let {
+            addView(it, LinearLayout.LayoutParams(LayoutParams.WRAP_CONTENT, LayoutParams.WRAP_CONTENT).apply {
+                marginEnd = dp(8)
+            })
         }
-        addView(
-            TextView(context).apply {
-                text = name
-                setTextColor(context.getColor(R.color.cream))
-                setTextSize(TypedValue.COMPLEX_UNIT_SP, 13f)
-                typeface = Typeface.DEFAULT_BOLD
-                isSingleLine = true
-            },
-        )
-        contentDescription = if (color == null) context.getString(R.string.overlay_more_profiles_description) else name
+        addView(text(entry.name, 13f), LinearLayout.LayoutParams(LayoutParams.WRAP_CONTENT, LayoutParams.WRAP_CONTENT, 1f))
+        if (entry.note.isNotEmpty()) {
+            addView(text(entry.note, 11f), LinearLayout.LayoutParams(LayoutParams.WRAP_CONTENT, LayoutParams.WRAP_CONTENT).apply {
+                marginStart = dp(8)
+            })
+        }
+        contentDescription = entry.description
+        isSelected = entry.current
     }
+
+    private fun maxWidth(screenWidth: Int) = MeasureSpec.makeMeasureSpec(
+        (screenWidth - dp(12)).coerceAtLeast(0), MeasureSpec.AT_MOST,
+    )
 
     private fun labelFor(mode: RewriteMode) = when (mode) {
         RewriteMode.Generate -> R.string.overlay_generate
@@ -328,8 +395,6 @@ internal class MenuWindow(private val context: Context, private val windows: Win
     private fun dp(value: Int) = (value * density).toInt()
 
     private companion object {
-        const val PROFILE = 3
-        const val PILLS = 4
         const val MAX_PILLS = 6
         val UNSPECIFIED = MeasureSpec.makeMeasureSpec(0, MeasureSpec.UNSPECIFIED)
         const val TOUCHABLE = LayoutParams.FLAG_NOT_FOCUSABLE or LayoutParams.FLAG_LAYOUT_NO_LIMITS or LayoutParams.FLAG_LAYOUT_IN_SCREEN

@@ -51,7 +51,13 @@ class OverlayWindow(service: AccessibilityService, private val actions: Actions)
         /** The profiles with their colours, or null while AI writing is off. */
         fun profiles(): AiProfiles?
         fun chooseProfile(id: String)
-        fun moreProfiles()
+
+        /** "More…" in a picker: the full lists live in the app. */
+        fun openPickerApp()
+
+        /** The downloaded models, the active one marked; read when the menu opens. */
+        fun models(): List<ModelChoice>
+        fun chooseModel(id: String)
         fun confirm()
         fun cancel()
         fun copyAgain(text: String)
@@ -169,9 +175,8 @@ class OverlayWindow(service: AccessibilityService, private val actions: Actions)
         if (overlay == Overlay.Menu) {
             val location = IntArray(2)
             bubble.getLocationOnScreen(location)
-            // AI writing was turned off since the hold: nothing to offer, so leave the menu state.
-            if (profiles == null) actions.closeMenu()
-            else menu.show(location[0] + bubble.width / 2f, location[1] + bubble.height / 2f, profiles)
+            // With AI writing off (perhaps turned off since the hold) the menu offers only STT and Model.
+            menu.show(location[0] + bubble.width / 2f, location[1] + bubble.height / 2f, profiles, actions.models())
         } else {
             menu.dismiss()
         }

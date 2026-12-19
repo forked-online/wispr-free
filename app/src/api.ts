@@ -10,6 +10,8 @@ export interface ModelView {
   id: string;
   tier: Tier;
   status: ModelStatus;
+  /** The list's display name; the app's own words in copy.ts win over it. */
+  name?: string;
   languages: string[];
   license: string;
   attribution: string;

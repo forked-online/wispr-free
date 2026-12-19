@@ -22,9 +22,16 @@
     <string name="overlay_profile">Profile</string>
     <string name="overlay_change_profile">Switch profile and regenerate</string>
     <string name="overlay_profile_option">Profile: %1$s. Choose another profile</string>
-    <string name="overlay_more_profiles">More…</string>
+    <string name="overlay_more">More…</string>
     <string name="overlay_more_profiles_description">More profiles in Wispr Free</string>
     <string name="notice_profile">Profile: %1$s</string>
+    <string name="overlay_model">Model</string>
+    <string name="overlay_choose_model">Choose a model in Wispr Free</string>
+    <string name="overlay_model_option">Model: %1$s. Choose another model</string>
+    <string name="overlay_more_models_description">More models in Wispr Free</string>
+    <string name="overlay_testing">Testing</string>
+    <string name="notice_model_switch_failed">Couldn’t switch models. Try again.</string>
+    <string name="notice_model">Model: %1$s. Loads on your next dictation</string>
     <string name="overlay_writing_done">Message generated</string>
     <string name="overlay_polishing_done">Message polished</string>
     <string name="overlay_copy_again">Copy again</string>

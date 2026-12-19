@@ -78,7 +78,7 @@ class OverlayModelTest {
         val slots = menuLayout(990f, 1100f, width, height, density, labels)
         assertEquals(3, slots.size)
         slots.forEach { assertTrue(it.x < 990f && it.x > 0f && it.y > 0f && it.y < height) }
-        assertEquals(990f - 86 * density, slots[1].x, 0.5f)
+        assertEquals(990f - 100 * density, slots[1].x, 0.5f)
         assertEquals(1100f, slots[1].y, 0.5f)
         assertTrue(slots[0].y < 1100f && slots[2].y > 1100f)
         assertLabelsInside(slots)
@@ -98,9 +98,9 @@ class OverlayModelTest {
     @Test fun nearTheTopNoSlotIsAboveTheIcon() {
         val slots = menuLayout(990f, 150 * density, width, height, density, labels)
         slots.forEach { assertTrue(it.y >= 150 * density - 0.5f && it.labelY >= 150 * density - 0.5f) }
-        assertEquals(990f - 96 * density, slots[0].x, 0.5f)
+        assertEquals(990f - 104 * density, slots[0].x, 0.5f)
         assertEquals(990f, slots[2].x, 0.5f)
-        assertEquals(150 * density + 96 * density, slots[2].y, 0.5f)
+        assertEquals(150 * density + 104 * density, slots[2].y, 0.5f)
         assertLabelsInside(slots)
     }
 
@@ -108,7 +108,7 @@ class OverlayModelTest {
         val cy = height - 150 * density
         val slots = menuLayout(90f, cy, width, height, density, labels)
         slots.forEach { assertTrue(it.y <= cy + 0.5f && it.labelY <= cy + 0.5f) }
-        assertEquals(cy - 96 * density, slots[0].y, 0.5f)
+        assertEquals(cy - 104 * density, slots[0].y, 0.5f)
         assertLabelsInside(slots)
     }
 
@@ -133,7 +133,7 @@ class OverlayModelTest {
         val middle = menuLayout(990f, 1100f, width, height, density, four)
         assertEquals(100 * density, kotlin.math.hypot(middle[0].x - 990f, middle[0].y - 1100f), 0.5f)
         val corner = menuLayout(990f, 150 * density, width, height, density, four)
-        assertEquals(104 * density, kotlin.math.hypot(corner[0].x - 990f, corner[0].y - 150 * density), 0.5f)
+        assertEquals(109 * density, kotlin.math.hypot(corner[0].x - 990f, corner[0].y - 150 * density), 0.5f)
     }
 
     private fun assertPillsOnScreen(pills: List<Pill>, widths: List<Float>) {
@@ -148,25 +148,35 @@ class OverlayModelTest {
         pills.zipWithNext().forEach { (a, b) -> assertEquals(46 * density, b.y - a.y, 0.5f) }
     }
 
-    @Test fun pillColumnSitsTowardTheMiddleLevelWithTheProfileOption() {
+    @Test fun pillColumnSitsBesideTheOptionThatOpenedIt() {
         val two = listOf(260f, 300f)
-        val pills = pillColumn(990f, 1100f, width, height, density, two)
+        val optionX = 990f - 100 * density
+        val pills = pillColumn(optionX, 1100f, 990f, width, height, density, two)
         assertPillsOnScreen(pills, two)
-        pills.forEach { assertEquals(990f - 170 * density, it.x, 0.5f) }
+        pills.forEach { assertEquals(optionX - 34 * density, it.x + it.width / 2, 0.5f) }
         assertEquals(1100f, (pills[0].y + pills[1].y) / 2, 0.5f)
-        val left = pillColumn(90f, 1100f, width, height, density, two)
-        left.forEach { assertEquals(90f + 170 * density, it.x, 0.5f) }
+        val leftX = 90f + 100 * density
+        val left = pillColumn(leftX, 1100f, 90f, width, height, density, two)
+        left.forEach { assertEquals(leftX + 34 * density, it.x - it.width / 2, 0.5f) }
+    }
+
+    @Test fun pillColumnIsKeptSixDpInsideTheScreen() {
+        val wide = listOf(900f)
+        val pill = pillColumn(990f - 100 * density, 1100f, 990f, width, height, density, wide).single()
+        assertEquals(6 * density, pill.x - pill.width / 2, 0.5f)
+        val mirrored = pillColumn(90f + 100 * density, 1100f, 90f, width, height, density, wide).single()
+        assertEquals(width - 6 * density, mirrored.x + mirrored.width / 2, 0.5f)
     }
 
     @Test fun pillColumnStaysOnScreenNearTheTopAndBottomForTwoAndSixPills() {
         val six = listOf(260f, 300f, 200f, 420f, 380f, 240f)
         for (widths in listOf(listOf(260f, 300f), six)) {
-            assertPillsOnScreen(pillColumn(990f, 20f, width, height, density, widths), widths)
-            assertPillsOnScreen(pillColumn(90f, height - 20f, width, height, density, widths), widths)
-            assertPillsOnScreen(pillColumn(990f, 1100f, width, height, density, widths), widths)
+            assertPillsOnScreen(pillColumn(690f, 20f, 990f, width, height, density, widths), widths)
+            assertPillsOnScreen(pillColumn(390f, height - 20f, 90f, width, height, density, widths), widths)
+            assertPillsOnScreen(pillColumn(690f, 1100f, 990f, width, height, density, widths), widths)
         }
         val wide = listOf(width + 100f)
-        val clamped = pillColumn(990f, 1100f, width, height, density, wide).single()
+        val clamped = pillColumn(690f, 1100f, 990f, width, height, density, wide).single()
         assertEquals(width / 2f, clamped.x, 0.5f)
     }
 
@@ -176,5 +186,59 @@ class OverlayModelTest {
         assertEquals(1, pillAt(400f, 1000f + 46 * density + 20 * density, pills, density))
         assertEquals(null, pillAt(500f + 150f + 8 * density, 1000f, pills, density))
         assertEquals(null, pillAt(500f, 1000f - 24 * density, pills, density))
+    }
+
+    @Test fun arcKeepsNeighboursAtLeast56DpApartForTwoToFiveOptions() {
+        val places = listOf(990f to 1100f, 90f to 1100f, 990f to 150 * density, 90f to height - 150 * density)
+        for (count in 2..5) for ((cx, cy) in places) {
+            val slots = menuLayout(cx, cy, width, height, density, List(count) { 200f })
+            assertEquals(count, slots.size)
+            slots.zipWithNext().forEach { (a, b) ->
+                val gap = kotlin.math.hypot(a.x - b.x, a.y - b.y)
+                assertTrue("$count at ($cx, $cy): ${gap / density} dp", gap >= 56 * density - 0.5f)
+            }
+            val middle = cy == 1100f
+            val radius = kotlin.math.hypot(slots[0].x - cx, slots[0].y - cy) / density
+            assertTrue("$count at ($cx, $cy): radius $radius", radius >= (if (middle) 100f else 104f) - 0.1f)
+        }
+    }
+
+    @Test fun fiveOptionsSpanSeventyDegreesEachWayInTheMiddleAndNinetyInACorner() {
+        val five = List(5) { 200f }
+        val middle = menuLayout(990f, 1100f, width, height, density, five)
+        assertEquals(100 * density, kotlin.math.hypot(middle[0].x - 990f, middle[0].y - 1100f), 0.5f)
+        assertEquals(1100f - 100 * density * kotlin.math.sin(Math.toRadians(70.0)).toFloat(), middle[0].y, 0.5f)
+        assertEquals(1100f + 100 * density * kotlin.math.sin(Math.toRadians(70.0)).toFloat(), middle[4].y, 0.5f)
+        val cy = 150 * density
+        val corner = menuLayout(990f, cy, width, height, density, five)
+        // 22.5° apart needs a 144 dp radius for a 56 dp chord.
+        assertEquals(144 * density, kotlin.math.hypot(corner[0].x - 990f, corner[0].y - cy), 0.5f)
+        assertEquals(cy, corner[0].y, 0.5f)
+        assertEquals(990f, corner[4].x, 0.5f)
+        val two = menuLayout(990f, 1100f, width, height, density, List(2) { 200f })
+        assertEquals(1100f - 100 * density * kotlin.math.sin(Math.toRadians(25.0)).toFloat(), two[0].y, 0.5f)
+    }
+
+    @Test fun withAiWritingOffTheMenuHasOnlySpeechToTextAndModel() {
+        assertEquals(listOf(MenuChoice.Mode(RewriteMode.Stt), MenuChoice.Model), menuChoices(aiOn = false))
+        assertEquals(
+            listOf(
+                MenuChoice.Mode(RewriteMode.Generate),
+                MenuChoice.Mode(RewriteMode.Polish),
+                MenuChoice.Mode(RewriteMode.Stt),
+                MenuChoice.Profile,
+                MenuChoice.Model,
+            ),
+            menuChoices(aiOn = true),
+        )
+    }
+
+    @Test fun modelPillNoteShowsTimeAndTesting() {
+        assertEquals("0.9 s", modelNote(ModelChoice("a", "A", "bird", testing = false, measuredMs = 900, active = false), "Testing"))
+        assertEquals("1.2 s · Testing", modelNote(ModelChoice("a", "A", null, testing = true, measuredMs = 1150, active = false), "Testing"))
+        assertEquals("Testing", modelNote(ModelChoice("a", "A", null, testing = true, measuredMs = null, active = false), "Testing"))
+        assertEquals("", modelNote(ModelChoice("a", "A", null, testing = false, measuredMs = null, active = false), "Testing"))
+        assertEquals("Ma", monogram("Many languages"))
+        assertEquals("x", monogram(" x"))
     }
 }
