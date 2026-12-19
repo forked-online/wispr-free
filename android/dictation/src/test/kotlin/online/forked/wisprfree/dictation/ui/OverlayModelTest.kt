@@ -119,4 +119,20 @@ class OverlayModelTest {
         assertEquals(null, slotAt(100f, 140f, slots, 34f))
         assertEquals(null, slotAt(300f, 300f, slots, 34f))
     }
+
+    @Test fun fourSlotsDoNotOverlapAnywhere() {
+        val four = listOf(250f, 200f, 420f, 220f)
+        listOf(990f to 1100f, 90f to 1100f, 990f to 150 * density, 90f to height - 150 * density).forEach { (cx, cy) ->
+            val slots = menuLayout(cx, cy, width, height, density, four)
+            assertEquals(4, slots.size)
+            for (i in slots.indices) for (j in i + 1 until slots.size) {
+                val gap = kotlin.math.hypot(slots[i].x - slots[j].x, slots[i].y - slots[j].y)
+                assertTrue("($cx, $cy) slots $i and $j are ${gap / density} dp apart", gap >= 52 * density)
+            }
+        }
+        val middle = menuLayout(990f, 1100f, width, height, density, four)
+        assertEquals(100 * density, kotlin.math.hypot(middle[0].x - 990f, middle[0].y - 1100f), 0.5f)
+        val corner = menuLayout(990f, 150 * density, width, height, density, four)
+        assertEquals(104 * density, kotlin.math.hypot(corner[0].x - 990f, corner[0].y - 150 * density), 0.5f)
+    }
 }

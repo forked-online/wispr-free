@@ -85,7 +85,7 @@ fun fractionFor(top: Int, screenHeight: Int, viewHeight: Int): Float {
 data class MenuSlot(val x: Float, val y: Float, val labelX: Float, val labelY: Float)
 
 /**
- * Places Generate, Polish and Speech to text on a quarter arc around the icon, toward the screen's
+ * Places one option per label width (in menu order) on an arc around the icon, toward the screen's
  * horizontal middle; it opens downward near the top and upward near the bottom. Each label sits
  * further out along the same direction and is kept 6 dp inside the screen. Sizes follow
  * `prototypes/hold-menu.html`, layout A.
@@ -104,12 +104,16 @@ fun menuLayout(
         bubbleCenterY > screenHeight - 200 * density -> -1
         else -> 0
     }
-    val radius = (if (vertical == 0) 86 else 96) * density
-    val spread = if (vertical == 0) 50.0 else 45.0
+    val count = labelWidths.size
+    val four = count >= 4
+    val radius = (if (vertical == 0) (if (four) 100 else 86) else (if (four) 104 else 96)) * density
+    // Middle: −50°..+50° for three, −60°..+60° from four; corners always span 90°.
+    val span = if (vertical == 0) (if (four) 120.0 else 100.0) else 90.0
+    val step = if (count > 1) span / (count - 1) else 0.0
     val labelRadius = radius + 32 * density
     val margin = 6 * density
     return labelWidths.mapIndexed { index, labelWidth ->
-        val angle = Math.toRadians(vertical * 45.0 + (index - 1) * spread)
+        val angle = Math.toRadians(vertical * 45.0 + (index - (count - 1) / 2.0) * step)
         val cos = cos(angle).toFloat()
         val sin = sin(angle).toFloat()
         val anchor = towardMiddle * cos
