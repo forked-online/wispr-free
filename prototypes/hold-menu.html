@@ -248,7 +248,7 @@ bubble.addEventListener('pointerup', ()=>{
   if (dragging) { pos.side = bubble.offsetLeft + B/2 < W/2 ? 'left' : 'right'; pos.y = bubble.offsetTop; bubble.classList.add('snap'); place(); return; }
   say('Speech to text: listening…');
 });
-phone.addEventListener('pointerdown', e=>{ if (open && !e.target.closest('.opt,.bubble')) hide(); });
+phone.addEventListener('pointerdown', e=>{ if (open && !e.target.closest('.opt,.pill,.bubble')) hide(); });
 
 // Spec controls
 const sw = document.getElementById('sw');
