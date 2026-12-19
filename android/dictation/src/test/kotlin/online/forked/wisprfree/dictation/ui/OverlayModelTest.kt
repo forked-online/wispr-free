@@ -28,4 +28,29 @@ class OverlayModelTest {
         assertEquals(0f, fractionFor(-20, screenHeight = 2000, viewHeight = 100), 0f)
         assertEquals(0f, fractionFor(5, screenHeight = 100, viewHeight = 100), 0f)
     }
+
+    @Test fun draggedPositionSnapsToNearestSideAndClampsToScreen() {
+        assertEquals(
+            OverlayPosition(OverlaySide.LEFT, 0.5f),
+            positionFor(left = 100, top = 950, screenWidth = 1000, screenHeight = 2000, viewWidth = 100, viewHeight = 100),
+        )
+        assertEquals(
+            OverlayPosition(OverlaySide.RIGHT, 1f),
+            positionFor(left = 900, top = 5000, screenWidth = 1000, screenHeight = 2000, viewWidth = 100, viewHeight = 100),
+        )
+        assertEquals(
+            OverlayPosition(OverlaySide.LEFT, 0f),
+            positionFor(left = -50, top = -20, screenWidth = 1000, screenHeight = 2000, viewWidth = 100, viewHeight = 100),
+        )
+        assertEquals(4, leftFor(OverlaySide.LEFT, screenWidth = 1000, viewWidth = 100, edgeInset = 4))
+        assertEquals(896, leftFor(OverlaySide.RIGHT, screenWidth = 1000, viewWidth = 100, edgeInset = 4))
+    }
+
+    @Test fun savedPositionIsClampedAndRestoresOnChangedScreen() {
+        val saved = OverlayPosition(OverlaySide.LEFT, 0.5f)
+        assertEquals(saved, savedPosition(saved.side, saved.fraction))
+        assertEquals(OverlayPosition(OverlaySide.RIGHT, 1f), savedPosition(OverlaySide.RIGHT, 2f))
+        assertEquals(950, topFor(saved.fraction, screenHeight = 2000, viewHeight = 100))
+        assertEquals(450, topFor(saved.fraction, screenHeight = 1000, viewHeight = 100))
+    }
 }

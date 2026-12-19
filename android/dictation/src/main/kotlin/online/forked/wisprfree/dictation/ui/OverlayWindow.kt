@@ -1,5 +1,6 @@
 package online.forked.wisprfree.dictation.ui
 
+import android.animation.ValueAnimator
 import android.accessibilityservice.AccessibilityService
 import android.annotation.SuppressLint
 import android.content.Context
@@ -49,7 +50,12 @@ class OverlayWindow(service: AccessibilityService, private val actions: Actions)
     private val timer: Chronometer = root.findViewById(R.id.timer)
     private val level: LevelView = root.findViewById(R.id.level)
     private val transcript: TextView = root.findViewById(R.id.transcript)
-    private var fraction = preferences.getFloat(POSITION, 0.45f)
+    private var position = savedPosition(
+        preferences.getString(SIDE, null)?.let { value -> OverlaySide.entries.firstOrNull { it.name == value } }
+            ?: OverlaySide.RIGHT,
+        preferences.getFloat(POSITION, 0.45f),
+    )
+    private var snapAnimator: ValueAnimator? = null
     private var attached = false
 
     private val params = LayoutParams(
@@ -117,7 +123,9 @@ class OverlayWindow(service: AccessibilityService, private val actions: Actions)
             MeasureSpec.makeMeasureSpec(screenHeight(), MeasureSpec.AT_MOST),
         )
         params.width = width
-        params.y = topFor(fraction, screenHeight(), root.measuredHeight)
+        params.gravity = Gravity.TOP or (if (position.side == OverlaySide.LEFT) Gravity.LEFT else Gravity.RIGHT)
+        params.x = dp(4)
+        params.y = topFor(position.fraction, screenHeight(), root.measuredHeight)
         apply()
     }
 
@@ -163,38 +171,83 @@ class OverlayWindow(service: AccessibilityService, private val actions: Actions)
         return metrics.bounds.height() - bars.top - bars.bottom
     }
 
-    /** Moves the bubble up and down; a touch that doesn't move is a tap. */
+    /** Drags in both dimensions, then slides to the nearer edge; a stationary touch is a tap. */
     private inner class DragListener(private val slop: Int) : View.OnTouchListener {
+        private var downX = 0f
         private var downY = 0f
+        private var startLeft = 0
         private var startTop = 0
         private var dragging = false
 
         override fun onTouch(view: View, event: MotionEvent): Boolean {
             when (event.actionMasked) {
                 MotionEvent.ACTION_DOWN -> {
+                    snapAnimator?.cancel()
+                    snapAnimator = null
+                    val location = IntArray(2)
+                    root.getLocationOnScreen(location)
+                    downX = event.rawX
                     downY = event.rawY
+                    startLeft = location[0]
                     startTop = params.y
                     dragging = false
                 }
                 MotionEvent.ACTION_MOVE -> {
+                    val movedX = event.rawX - downX
                     val moved = event.rawY - downY
-                    if (abs(moved) > slop) dragging = true
+                    if (abs(movedX) > slop || abs(moved) > slop) dragging = true
                     if (dragging) {
-                        fraction = fractionFor(startTop + moved.toInt(), screenHeight(), root.height)
-                        params.y = topFor(fraction, screenHeight(), root.height)
+                        val dragged = positionFor(
+                            left = startLeft + movedX.toInt(),
+                            top = startTop + moved.toInt(),
+                            screenWidth = screenWidth(),
+                            screenHeight = screenHeight(),
+                            viewWidth = root.width,
+                            viewHeight = root.height,
+                        )
+                        position = dragged
+                        params.gravity = Gravity.TOP or Gravity.LEFT
+                        params.x = (startLeft + movedX.toInt()).coerceIn(0, maxOf(screenWidth() - root.width, 0))
+                        params.y = topFor(position.fraction, screenHeight(), root.height)
                         apply()
                     }
                 }
-                MotionEvent.ACTION_UP -> if (dragging) savePosition() else view.performClick()
-                MotionEvent.ACTION_CANCEL -> if (dragging) savePosition()
+                MotionEvent.ACTION_UP -> if (dragging) snapToSide() else view.performClick()
+                MotionEvent.ACTION_CANCEL -> if (dragging) snapToSide()
             }
             return true
         }
 
-        private fun savePosition() = preferences.edit().putFloat(POSITION, fraction).apply()
+        private fun snapToSide() {
+            val target = leftFor(position.side, screenWidth(), root.width, dp(4))
+            val animator = ValueAnimator.ofInt(params.x, target).apply {
+                duration = 180L
+                addUpdateListener {
+                    params.x = it.animatedValue as Int
+                    apply()
+                }
+                addListener(object : android.animation.AnimatorListenerAdapter() {
+                    override fun onAnimationEnd(animation: android.animation.Animator) = finishSnap()
+                })
+            }
+            snapAnimator = animator
+            animator.start()
+        }
+
+        private fun finishSnap() {
+            params.gravity = Gravity.TOP or (if (position.side == OverlaySide.LEFT) Gravity.LEFT else Gravity.RIGHT)
+            params.x = dp(4)
+            preferences.edit()
+                .putString(SIDE, position.side.name)
+                .putFloat(POSITION, position.fraction)
+                .apply()
+            apply()
+            snapAnimator = null
+        }
     }
 
     private companion object {
         const val POSITION = "position"
+        const val SIDE = "side"
     }
 }

@@ -16,6 +16,36 @@ sealed interface Overlay {
     }
 }
 
+enum class OverlaySide { LEFT, RIGHT }
+
+data class OverlayPosition(val side: OverlaySide, val fraction: Float)
+
+/** Chooses the nearer side from a dragged window's clamped horizontal position. */
+fun positionFor(
+    left: Int,
+    top: Int,
+    screenWidth: Int,
+    screenHeight: Int,
+    viewWidth: Int,
+    viewHeight: Int,
+): OverlayPosition {
+    val maxLeft = maxOf(screenWidth - viewWidth, 0)
+    val boundedLeft = left.coerceIn(0, maxLeft)
+    val side = if (boundedLeft + viewWidth / 2f < screenWidth / 2f) OverlaySide.LEFT else OverlaySide.RIGHT
+    return savedPosition(side, fractionFor(top.coerceIn(0, maxOf(screenHeight - viewHeight, 0)), screenHeight, viewHeight))
+}
+
+/** Normalizes persisted values so corrupt or older preference values remain on screen. */
+fun savedPosition(side: OverlaySide, fraction: Float) = OverlayPosition(side, fraction.coerceIn(0f, 1f))
+
+fun leftFor(side: OverlaySide, screenWidth: Int, viewWidth: Int, edgeInset: Int): Int {
+    val maxLeft = maxOf(screenWidth - viewWidth, 0)
+    return when (side) {
+        OverlaySide.LEFT -> edgeInset.coerceIn(0, maxLeft)
+        OverlaySide.RIGHT -> (maxLeft - edgeInset).coerceAtLeast(0)
+    }
+}
+
 fun overlayFor(state: SessionState): Overlay = when (val phase = state.phase) {
     Phase.Ready -> if (state.focusedField == null) Overlay.Hidden else Overlay.Bubble(inserted = false)
     is Phase.Recording -> Overlay.Recording
