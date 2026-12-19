@@ -278,6 +278,15 @@ pub fn profiles(root: String) -> AiSettings {
     ProfileStore::new(root).load().into()
 }
 
+/// Selects a saved profile for the dictation service's profile chip.
+#[uniffi::export]
+pub fn set_active_profile(root: String, id: String) -> std::result::Result<AiSettings, BindError> {
+    ProfileStore::new(root)
+        .set_active(&id)
+        .map(Into::into)
+        .map_err(map_error)
+}
+
 #[uniffi::export]
 pub fn list_models(
     provider: AiProvider,
@@ -497,6 +506,15 @@ mod tests {
         assert_eq!(saved.profiles.len(), 3);
         assert_eq!(saved.profiles[2].id, "profile-3");
         assert_eq!(saved.profiles[2].model.as_deref(), Some("model/a"));
+    }
+
+    #[test]
+    fn active_profile_export_selects_an_existing_profile() {
+        let root = tempfile::tempdir().unwrap();
+        let path = root.path().to_string_lossy().into_owned();
+        let selected = set_active_profile(path.clone(), "friendly".into()).unwrap();
+        assert_eq!(selected.active, "friendly");
+        assert_eq!(profiles(path).active, "friendly");
     }
 
     #[test]

@@ -47,6 +47,24 @@ class SessionMachineTest {
         assertEquals(Transition(first.state, emptyList()), reduce(first.state, Event.Transcribed(1L, "hello")))
     }
 
+    @Test fun holdOpensChoicesAndGenerateAndPolishRequestRewriteAfterTranscription() {
+        for (mode in listOf(RewriteMode.Generate, RewriteMode.Polish)) {
+            var state = reduce(SessionState(focusedField = 4L), Event.Hold).state
+            assertEquals(Phase.Choosing, state.phase)
+            val recording = reduce(state, Event.ChooseMode(mode))
+            state = recording.state
+            assertEquals(Phase.Recording(1L, 4L), state.phase)
+            assertEquals(listOf(Effect.StartMic(1L, 4L)), recording.effects)
+            state = reduce(state, Event.Confirm).state
+            val transcribed = reduce(state, Event.Transcribed(1L, "spoken"))
+            assertEquals(Phase.Rewriting(1L, "spoken"), transcribed.state.phase)
+            assertEquals(listOf(Effect.Rewrite(1L, mode, "spoken")), transcribed.effects)
+            val inserted = reduce(transcribed.state, Event.Rewritten(1L, rewriteOutcome("spoken", Result.success("written")), "Office"))
+            assertEquals(Phase.Inserting(1L, rewriteOutcome("spoken", Result.success("written")), "Office"), inserted.state.phase)
+            assertEquals(listOf(Effect.Insert(1L, "written")), inserted.effects)
+        }
+    }
+
     @Test
     fun emptyTranscriptionIsNothingHeardAndDoesNotCopy() {
         val result = reduce(transcribing(), Event.Transcribed(1L, ""))
@@ -63,10 +81,13 @@ class SessionMachineTest {
 
     private fun usualNext(state: SessionState): Event = when (val phase = state.phase) {
         Phase.Ready -> if (state.focusedField == null) Event.FieldFocused(1L) else Event.Tap
+        Phase.Choosing -> Event.ChooseMode(RewriteMode.Stt)
         is Phase.Recording -> Event.Confirm
         is Phase.Transcribing -> Event.Transcribed(phase.sessionId, "secret")
         is Phase.Inserting -> Event.InsertSucceeded(phase.sessionId)
+        is Phase.Rewriting -> Event.Rewritten(phase.sessionId, rewriteOutcome(phase.transcript, Result.success("rewritten")))
         is Phase.Inserted -> Event.PhaseTimeout(phase.sessionId)
+        is Phase.AiResult -> Event.DismissResult
         is Phase.Fallback -> Event.DismissFallback
     }
 
@@ -142,20 +163,28 @@ class SessionMachineTest {
         val fallback = reduce(inserting, Event.InsertFailed(1L, "words", InsertProblem.FIELD_CHANGED)).state
         val allEvents = listOf(
             Event.FieldFocused(7L), Event.FieldLost, Event.Tap, Event.Confirm, Event.Cancel,
+            Event.Hold, Event.ChooseMode(RewriteMode.Generate), Event.Regenerate, Event.Undo, Event.CycleProfile, Event.DismissResult,
             Event.CapReached(1L), Event.MicFailed(1L), Event.Transcribed(1L, "words"),
+            Event.Rewritten(1L, rewriteOutcome("words", Result.success("rewritten"))),
             Event.NothingHeard(1L), Event.TranscriptionFailed(1L), Event.InsertSucceeded(1L),
             Event.InsertFailed(1L, "words", InsertProblem.FIELD_CHANGED), Event.DismissFallback,
             Event.PhaseTimeout(1L), Event.ScreenOff, Event.ServiceStopped,
         )
         val allowed = mapOf(
-            Phase.Ready to setOf(Event.FieldFocused(7L), Event.FieldLost, Event.Tap, Event.ServiceStopped),
+            Phase.Ready to setOf(Event.FieldFocused(7L), Event.FieldLost, Event.Tap, Event.Hold, Event.ServiceStopped),
+            Phase.Choosing to setOf(Event.FieldFocused(8L), Event.FieldLost, Event.Tap, Event.ChooseMode(RewriteMode.Generate), Event.ServiceStopped),
             recording.phase to setOf(Event.Confirm, Event.Cancel, Event.CapReached(1L), Event.MicFailed(1L), Event.FieldLost, Event.FieldFocused(8L), Event.ScreenOff, Event.ServiceStopped),
             transcribing.phase to setOf(Event.FieldFocused(8L), Event.FieldLost, Event.Transcribed(1L, "words"), Event.NothingHeard(1L), Event.TranscriptionFailed(1L), Event.ServiceStopped),
             inserting.phase to setOf(Event.FieldFocused(8L), Event.FieldLost, Event.InsertSucceeded(1L), Event.InsertFailed(1L, "words", InsertProblem.FIELD_CHANGED), Event.ServiceStopped),
-            inserted.phase to setOf(Event.FieldFocused(8L), Event.FieldLost, Event.Tap, Event.PhaseTimeout(1L), Event.ServiceStopped),
+            inserted.phase to setOf(Event.FieldFocused(8L), Event.FieldLost, Event.Tap, Event.Hold, Event.PhaseTimeout(1L), Event.ServiceStopped),
+            (inserting.copy(phase = Phase.Rewriting(1L, "words"))).phase to setOf(Event.FieldFocused(8L), Event.FieldLost, Event.Rewritten(1L, rewriteOutcome("words", Result.success("rewritten"))), Event.ServiceStopped),
+            (inserted.copy(phase = Phase.AiResult(1L, rewriteOutcome("words", Result.success("rewritten")), RewriteMode.Generate, "Office"))).phase to setOf(Event.FieldFocused(8L), Event.FieldLost, Event.Regenerate, Event.CycleProfile, Event.Undo, Event.DismissResult, Event.ServiceStopped),
             fallback.phase to setOf(Event.FieldFocused(8L), Event.FieldLost, Event.Tap, Event.DismissFallback, Event.PhaseTimeout(1L), Event.ServiceStopped),
         )
-        listOf(ready, recording, transcribing, inserting, inserted, fallback).forEach { state ->
+        val choosing = ready.copy(phase = Phase.Choosing)
+        val rewriting = inserting.copy(phase = Phase.Rewriting(1L, "words"))
+        val aiResult = inserted.copy(phase = Phase.AiResult(1L, rewriteOutcome("words", Result.success("rewritten")), RewriteMode.Generate, "Office"))
+        listOf(ready, choosing, recording, transcribing, inserting, rewriting, inserted, aiResult, fallback).forEach { state ->
             val listed = allowed.getValue(state.phase)
             allEvents.filterNot { it in listed }.forEach { event ->
                 assertEquals("${state.phase} + $event", Transition(state, emptyList()), reduce(state, event))
@@ -183,11 +212,11 @@ class SessionMachineTest {
             val event = if (random.nextBoolean()) usualNext(state) else events(session).random(random)
             val result = reduce(state, event)
             for (effect in result.effects) when (effect) {
-                is Effect.StartMic -> { assertEquals(null, recording); assertEquals(Event.Tap, event); recording = effect.sessionId }
+                is Effect.StartMic -> { assertEquals(null, recording); assertTrue(event == Event.Tap || event is Event.ChooseMode); recording = effect.sessionId }
                 is Effect.StopMic -> { assertEquals(recording, effect.sessionId); recording = null }
                 is Effect.Insert -> assertTrue("inserted twice", inserted.add(effect.sessionId))
                 is Effect.CopyToClipboard -> assertTrue(event is Event.InsertFailed)
-                is Effect.Transcribe, is Effect.ScheduleTimeout, is Effect.Notice -> Unit
+                is Effect.Transcribe, is Effect.Rewrite, is Effect.ScheduleTimeout, is Effect.Notice -> Unit
             }
             assertEquals(result.state.phase is Phase.Recording, recording != null)
             state = result.state

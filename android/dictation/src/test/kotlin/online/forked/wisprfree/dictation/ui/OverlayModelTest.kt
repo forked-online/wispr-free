@@ -2,6 +2,8 @@ package online.forked.wisprfree.dictation.ui
 
 import online.forked.wisprfree.dictation.session.InsertProblem
 import online.forked.wisprfree.dictation.session.Phase
+import online.forked.wisprfree.dictation.session.RewriteMode
+import online.forked.wisprfree.dictation.session.RewriteOutcome
 import online.forked.wisprfree.dictation.session.SessionState
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
@@ -14,9 +16,15 @@ class OverlayModelTest {
         assertEquals(Overlay.Recording, overlayFor(SessionState(phase = Phase.Recording(1, 1))))
         assertEquals(Overlay.Busy, overlayFor(SessionState(phase = Phase.Transcribing(1, 1))))
         assertEquals(Overlay.Busy, overlayFor(SessionState(phase = Phase.Inserting(1))))
+        assertEquals(Overlay.Menu, overlayFor(SessionState(phase = Phase.Choosing)))
+        assertEquals(Overlay.Rewriting(RewriteMode.Generate), overlayFor(SessionState(phase = Phase.Rewriting(1, "spoken"), mode = RewriteMode.Generate)))
         assertEquals(Overlay.Bubble(true), overlayFor(SessionState(phase = Phase.Inserted(1))))
         val card = overlayFor(SessionState(phase = Phase.Fallback(1, "secret", InsertProblem.FIELD_GONE)))
         assertEquals(Overlay.Card(InsertProblem.FIELD_GONE, "secret"), card)
+        assertEquals(
+            Overlay.AiCard(RewriteOutcome("reply", null, ""), "Office", RewriteMode.Generate),
+            overlayFor(SessionState(phase = Phase.AiResult(2, RewriteOutcome("reply", null, ""), RewriteMode.Generate, "Office"))),
+        )
         assertFalse(card.toString().contains("secret"))
     }
 

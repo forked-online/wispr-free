@@ -24,6 +24,8 @@ import online.forked.wisprfree.dictation.insertion.copyTranscript
 import online.forked.wisprfree.dictation.session.DictationController
 import online.forked.wisprfree.dictation.session.Event
 import online.forked.wisprfree.dictation.session.NoticeKind
+import online.forked.wisprfree.dictation.session.AndroidAiRewriter
+import online.forked.wisprfree.dictation.session.RewriteMode
 import online.forked.wisprfree.dictation.session.Phase
 import online.forked.wisprfree.dictation.session.Platform
 import online.forked.wisprfree.dictation.session.SessionState
@@ -55,7 +57,7 @@ class DictationAccessibilityService : AccessibilityService() {
             callbacks = { handler.post(it) },
             log = ::log,
         )
-        controller = DictationController(AndroidPlatform(), engine)
+        controller = DictationController(AndroidPlatform(), engine, AndroidAiRewriter(this))
         overlay = OverlayWindow(this, OverlayActions())
         registerReceiver(screenOff, IntentFilter(Intent.ACTION_SCREEN_OFF), RECEIVER_NOT_EXPORTED)
         log("service connected")
@@ -172,9 +174,15 @@ class DictationAccessibilityService : AccessibilityService() {
 
     private inner class OverlayActions : OverlayWindow.Actions {
         override fun start() { controller?.onTap() }
+        override fun hold() { controller?.onHold() }
+        override fun chooseMode(mode: RewriteMode) { controller?.chooseMode(mode) }
         override fun confirm() { controller?.dispatch(Event.Confirm) }
         override fun cancel() { controller?.dispatch(Event.Cancel) }
         override fun close() { controller?.dispatch(Event.DismissFallback) }
+        override fun regenerate() { controller?.regenerate() }
+        override fun undo() { controller?.undo() }
+        override fun cycleProfile() { controller?.cycleProfile() }
+        override fun dismissResult() { controller?.dismissResult() }
         override fun copyAgain(text: String) {
             if (!copyTranscript(this@DictationAccessibilityService, text)) AndroidPlatform().notice(NoticeKind.COPY_FAILED)
         }

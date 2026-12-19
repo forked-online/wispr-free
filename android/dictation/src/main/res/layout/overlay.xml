@@ -16,6 +16,20 @@
         android:visibility="gone" />
 
     <LinearLayout
+        android:id="@+id/ai_menu"
+        android:layout_width="wrap_content"
+        android:layout_height="wrap_content"
+        android:background="@drawable/panel_card"
+        android:orientation="vertical"
+        android:padding="8dp"
+        android:visibility="gone">
+
+        <TextView android:id="@+id/generate" style="@style/OverlayTextButton" android:layout_width="match_parent" android:layout_height="48dp" android:text="@string/overlay_generate" />
+        <TextView android:id="@+id/polish" style="@style/OverlayTextButton" android:layout_width="match_parent" android:layout_height="48dp" android:text="@string/overlay_polish" />
+        <TextView android:id="@+id/stt" style="@style/OverlayTextButton" android:layout_width="match_parent" android:layout_height="48dp" android:text="@string/overlay_speech_to_text" />
+    </LinearLayout>
+
+    <LinearLayout
         android:id="@+id/recording"
         android:layout_width="match_parent"
         android:layout_height="56dp"
@@ -80,6 +94,7 @@
             android:indeterminateTint="@color/white" />
 
         <TextView
+            android:id="@+id/busy_label"
             android:layout_width="wrap_content"
             android:layout_height="wrap_content"
             android:layout_marginStart="12dp"
@@ -109,6 +124,15 @@
             android:textStyle="bold" />
 
         <TextView
+            android:id="@+id/profile_chip"
+            style="@style/OverlayTextButton"
+            android:layout_width="wrap_content"
+            android:layout_height="48dp"
+            android:layout_weight="0"
+            android:contentDescription="@string/overlay_change_profile"
+            android:text="@string/overlay_profile" />
+
+        <TextView
             android:id="@+id/transcript"
             android:layout_width="match_parent"
             android:layout_height="wrap_content"
@@ -117,6 +141,18 @@
             android:scrollbars="vertical"
             android:textColor="@color/white"
             android:textSize="15sp" />
+
+        <LinearLayout
+            android:id="@+id/ai_actions"
+            android:layout_width="match_parent"
+            android:layout_height="wrap_content"
+            android:layout_marginTop="12dp"
+            android:orientation="horizontal">
+
+            <TextView android:id="@+id/regenerate" style="@style/OverlayTextButton" android:text="@string/overlay_regenerate" />
+            <TextView android:id="@+id/undo" style="@style/OverlayTextButton" android:layout_marginStart="8dp" android:text="@string/overlay_undo" />
+            <TextView android:id="@+id/dismiss_result" style="@style/OverlayTextButton" android:layout_marginStart="8dp" android:text="@string/overlay_close" />
+        </LinearLayout>
 
         <LinearLayout
             android:layout_width="match_parent"

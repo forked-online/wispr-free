@@ -6,6 +6,8 @@ import android.annotation.SuppressLint
 import android.content.Context
 import android.graphics.PixelFormat
 import android.os.SystemClock
+import android.os.Handler
+import android.os.Looper
 import android.text.method.ScrollingMovementMethod
 import android.util.Log
 import android.view.Gravity
@@ -23,6 +25,9 @@ import android.widget.TextView
 import kotlin.math.abs
 import online.forked.wisprfree.dictation.R
 import online.forked.wisprfree.dictation.insertion.message
+import online.forked.wisprfree.dictation.session.GestureAction
+import online.forked.wisprfree.dictation.session.RewriteMode
+import online.forked.wisprfree.dictation.session.classifyGesture
 
 /**
  * The floating window. It shows what [render] says and makes no decisions. It never takes focus,
@@ -33,10 +38,16 @@ import online.forked.wisprfree.dictation.insertion.message
 class OverlayWindow(service: AccessibilityService, private val actions: Actions) {
     interface Actions {
         fun start()
+        fun hold()
+        fun chooseMode(mode: RewriteMode)
         fun confirm()
         fun cancel()
         fun copyAgain(text: String)
         fun close()
+        fun regenerate()
+        fun undo()
+        fun cycleProfile()
+        fun dismissResult()
     }
 
     private val windows = service.getSystemService(WindowManager::class.java)
@@ -47,6 +58,7 @@ class OverlayWindow(service: AccessibilityService, private val actions: Actions)
     private val recording: View = root.findViewById(R.id.recording)
     private val busy: View = root.findViewById(R.id.busy)
     private val card: View = root.findViewById(R.id.card)
+    private val aiMenu: View = root.findViewById(R.id.ai_menu)
     private val timer: Chronometer = root.findViewById(R.id.timer)
     private val level: LevelView = root.findViewById(R.id.level)
     private val transcript: TextView = root.findViewById(R.id.transcript)
@@ -72,10 +84,17 @@ class OverlayWindow(service: AccessibilityService, private val actions: Actions)
     init {
         bubble.setOnClickListener { actions.start() }
         bubble.setOnTouchListener(DragListener(ViewConfiguration.get(service).scaledTouchSlop))
+        root.findViewById<View>(R.id.generate).setOnClickListener { actions.chooseMode(RewriteMode.Generate) }
+        root.findViewById<View>(R.id.polish).setOnClickListener { actions.chooseMode(RewriteMode.Polish) }
+        root.findViewById<View>(R.id.stt).setOnClickListener { actions.chooseMode(RewriteMode.Stt) }
         root.findViewById<View>(R.id.cancel).setOnClickListener { actions.cancel() }
         root.findViewById<View>(R.id.confirm).setOnClickListener { actions.confirm() }
         root.findViewById<View>(R.id.copy).setOnClickListener { actions.copyAgain(transcript.text.toString()) }
         root.findViewById<View>(R.id.close).setOnClickListener { actions.close() }
+        root.findViewById<View>(R.id.regenerate).setOnClickListener { actions.regenerate() }
+        root.findViewById<View>(R.id.undo).setOnClickListener { actions.undo() }
+        root.findViewById<View>(R.id.profile_chip).setOnClickListener { actions.cycleProfile() }
+        root.findViewById<View>(R.id.dismiss_result).setOnClickListener { actions.dismissResult() }
         transcript.movementMethod = ScrollingMovementMethod()
         timer.setOnChronometerTickListener {
             val nearTheLimit = SystemClock.elapsedRealtime() - it.base >= 110_000
@@ -86,6 +105,7 @@ class OverlayWindow(service: AccessibilityService, private val actions: Actions)
     fun render(overlay: Overlay) {
         timer.stop()
         transcript.text = ""
+        val aiResult = overlay as? Overlay.AiCard
         val visible: View = when (overlay) {
             Overlay.Hidden -> return remove()
             is Overlay.Bubble -> bubble.apply {
@@ -99,13 +119,31 @@ class OverlayWindow(service: AccessibilityService, private val actions: Actions)
                 timer.start()
             }
             Overlay.Busy -> busy
+            is Overlay.Rewriting -> busy.also {
+                root.findViewById<TextView>(R.id.busy_label).setText(
+                    if (overlay.mode == RewriteMode.Generate) R.string.overlay_writing else R.string.overlay_polishing,
+                )
+            }
+            Overlay.Menu -> aiMenu
             is Overlay.Card -> card.also {
                 root.findViewById<TextView>(R.id.reason).setText(overlay.reason.message())
                 transcript.text = overlay.transcript
                 transcript.scrollTo(0, 0)
             }
+            is Overlay.AiCard -> card.also {
+                root.findViewById<TextView>(R.id.reason).text = overlay.outcome.explanation.ifBlank {
+                    service.getString(if (overlay.mode == RewriteMode.Generate) R.string.overlay_writing_done else R.string.overlay_polishing_done)
+                }
+                root.findViewById<TextView>(R.id.profile_chip).text = overlay.profile.ifBlank { service.getString(R.string.overlay_profile) }
+                transcript.text = overlay.outcome.text
+                transcript.scrollTo(0, 0)
+            }
         }
-        for (view in listOf(bubble, recording, busy, card)) {
+        root.findViewById<View>(R.id.profile_chip).visibility = if (aiResult == null) View.GONE else View.VISIBLE
+        root.findViewById<View>(R.id.ai_actions).visibility = if (aiResult == null) View.GONE else View.VISIBLE
+        root.findViewById<View>(R.id.copy).visibility = if (aiResult == null) View.VISIBLE else View.GONE
+        root.findViewById<View>(R.id.close).visibility = if (aiResult == null) View.VISIBLE else View.GONE
+        for (view in listOf(bubble, recording, busy, card, aiMenu)) {
             view.visibility = if (view === visible) View.VISIBLE else View.GONE
         }
         place()
@@ -115,7 +153,7 @@ class OverlayWindow(service: AccessibilityService, private val actions: Actions)
 
     /** Adds or moves the window. Also call it when the screen size changes. */
     fun place() {
-        if (!attached && listOf(bubble, recording, busy, card).none { it.visibility == View.VISIBLE }) return
+        if (!attached && listOf(bubble, recording, busy, card, aiMenu).none { it.visibility == View.VISIBLE }) return
         val wide = bubble.visibility != View.VISIBLE
         val width = if (wide) minOf(screenWidth() - dp(20), dp(360)) else dp(56)
         root.measure(
@@ -130,7 +168,7 @@ class OverlayWindow(service: AccessibilityService, private val actions: Actions)
     }
 
     fun remove() {
-        for (view in listOf(bubble, recording, busy, card)) view.visibility = View.GONE
+        for (view in listOf(bubble, recording, busy, card, aiMenu)) view.visibility = View.GONE
         timer.stop()
         transcript.text = ""
         if (!attached) return
@@ -178,6 +216,15 @@ class OverlayWindow(service: AccessibilityService, private val actions: Actions)
         private var startLeft = 0
         private var startTop = 0
         private var dragging = false
+        private var downAt = 0L
+        private var holdFired = false
+        private val handler = Handler(Looper.getMainLooper())
+        private val hold = Runnable {
+            if (!dragging) {
+                holdFired = true
+                actions.hold()
+            }
+        }
 
         override fun onTouch(view: View, event: MotionEvent): Boolean {
             when (event.actionMasked) {
@@ -191,11 +238,17 @@ class OverlayWindow(service: AccessibilityService, private val actions: Actions)
                     startLeft = location[0]
                     startTop = params.y
                     dragging = false
+                    holdFired = false
+                    downAt = SystemClock.uptimeMillis()
+                    handler.postDelayed(hold, 400L)
                 }
                 MotionEvent.ACTION_MOVE -> {
                     val movedX = event.rawX - downX
                     val moved = event.rawY - downY
-                    if (abs(movedX) > slop || abs(moved) > slop) dragging = true
+                    if (!holdFired && (abs(movedX) > slop || abs(moved) > slop)) {
+                        dragging = true
+                        handler.removeCallbacks(hold)
+                    }
                     if (dragging) {
                         val dragged = positionFor(
                             left = startLeft + movedX.toInt(),
@@ -212,8 +265,19 @@ class OverlayWindow(service: AccessibilityService, private val actions: Actions)
                         apply()
                     }
                 }
-                MotionEvent.ACTION_UP -> if (dragging) snapToSide() else view.performClick()
-                MotionEvent.ACTION_CANCEL -> if (dragging) snapToSide()
+                MotionEvent.ACTION_UP -> {
+                    handler.removeCallbacks(hold)
+                    if (dragging) snapToSide()
+                    else if (!holdFired) when (classifyGesture(SystemClock.uptimeMillis() - downAt, false)) {
+                        GestureAction.TAP -> view.performClick()
+                        GestureAction.HOLD_MENU -> actions.hold()
+                        GestureAction.DRAG -> Unit
+                    }
+                }
+                MotionEvent.ACTION_CANCEL -> {
+                    handler.removeCallbacks(hold)
+                    if (dragging) snapToSide()
+                }
             }
             return true
         }

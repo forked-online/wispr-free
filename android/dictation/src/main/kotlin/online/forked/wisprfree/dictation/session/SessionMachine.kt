@@ -26,14 +26,22 @@ data class SessionState(
     val focusedField: Long? = null,
     val phase: Phase = Phase.Ready,
     val nextSessionId: Long = 1L,
+    val mode: RewriteMode = RewriteMode.Stt,
 )
 
 sealed interface Phase {
     data object Ready : Phase
+    data object Choosing : Phase
     data class Recording(val sessionId: Long, val fieldId: Long) : Phase
     data class Transcribing(val sessionId: Long, val fieldId: Long) : Phase
-    data class Inserting(val sessionId: Long) : Phase
+    data class Inserting(val sessionId: Long, val ai: RewriteOutcome? = null, val profile: String = "") : Phase
     data class Inserted(val sessionId: Long) : Phase
+    data class Rewriting(val sessionId: Long, val transcript: String) : Phase {
+        override fun toString() = "Rewriting(sessionId=$sessionId, transcriptLength=${transcript.length})"
+    }
+    data class AiResult(val sessionId: Long, val outcome: RewriteOutcome, val mode: RewriteMode, val profile: String) : Phase {
+        override fun toString() = "AiResult(sessionId=$sessionId, textLength=${outcome.text.length}, failure=${outcome.failure})"
+    }
     data class Fallback(val sessionId: Long, val transcript: String, val reason: InsertProblem) : Phase {
         override fun toString(): String = "Fallback(sessionId=$sessionId, transcriptLength=${transcript.length}, reason=$reason)"
     }
@@ -43,6 +51,8 @@ sealed interface Event {
     data class FieldFocused(val fieldId: Long) : Event
     data object FieldLost : Event
     data object Tap : Event
+    data object Hold : Event
+    data class ChooseMode(val mode: RewriteMode) : Event
     data object Confirm : Event
     data object Cancel : Event
     data class CapReached(val sessionId: Long) : Event
@@ -50,6 +60,13 @@ sealed interface Event {
     data class Transcribed(val sessionId: Long, val transcript: String) : Event {
         override fun toString(): String = "Transcribed(sessionId=$sessionId, transcriptLength=${transcript.length})"
     }
+    data class Rewritten(val sessionId: Long, val outcome: RewriteOutcome, val profile: String = "") : Event {
+        override fun toString() = "Rewritten(sessionId=$sessionId, textLength=${outcome.text.length}, failure=${outcome.failure})"
+    }
+    data object Regenerate : Event
+    data object Undo : Event
+    data object CycleProfile : Event
+    data object DismissResult : Event
     data class NothingHeard(val sessionId: Long) : Event
     data class TranscriptionFailed(val sessionId: Long, val notice: NoticeKind = NoticeKind.TRANSCRIPTION_FAILED) : Event
     data class InsertSucceeded(val sessionId: Long) : Event
@@ -68,6 +85,9 @@ sealed interface Effect {
     data class Transcribe(val sessionId: Long) : Effect
     data class Insert(val sessionId: Long, val transcript: String) : Effect {
         override fun toString(): String = "Insert(sessionId=$sessionId, transcriptLength=${transcript.length})"
+    }
+    data class Rewrite(val sessionId: Long, val mode: RewriteMode, val transcript: String) : Effect {
+        override fun toString() = "Rewrite(sessionId=$sessionId, mode=$mode, transcriptLength=${transcript.length})"
     }
     data class CopyToClipboard(val transcript: String) : Effect {
         override fun toString(): String = "CopyToClipboard(transcriptLength=${transcript.length})"
@@ -120,7 +140,16 @@ fun reduce(state: SessionState, event: Event): Transition {
         Phase.Ready -> when (event) {
             is Event.FieldFocused -> focus(event.fieldId)
             Event.FieldLost -> focus(null)
-            Event.Tap -> startRecording()
+            Event.Tap -> startRecording().let { it.copy(state = it.state.copy(mode = RewriteMode.Stt)) }
+            Event.Hold -> go(Phase.Choosing)
+            else -> ignored()
+        }
+
+        Phase.Choosing -> when (event) {
+            is Event.FieldFocused -> focus(event.fieldId)
+            Event.FieldLost -> go(Phase.Ready)
+            Event.Tap -> startRecording().let { it.copy(state = it.state.copy(mode = RewriteMode.Stt)) }
+            is Event.ChooseMode -> startRecording().let { it.copy(state = it.state.copy(mode = event.mode)) }
             else -> ignored()
         }
 
@@ -147,7 +176,11 @@ fun reduce(state: SessionState, event: Event): Transition {
             event is Event.Transcribed && event.sessionId == phase.sessionId && event.transcript.isBlank() ->
                 go(Phase.Ready, Effect.Notice(NoticeKind.NOTHING_HEARD))
             event is Event.Transcribed && event.sessionId == phase.sessionId ->
-                go(Phase.Inserting(phase.sessionId), Effect.Insert(phase.sessionId, event.transcript))
+                if (state.mode == RewriteMode.Stt) {
+                    go(Phase.Inserting(phase.sessionId), Effect.Insert(phase.sessionId, event.transcript))
+                } else {
+                    go(Phase.Rewriting(phase.sessionId, event.transcript), Effect.Rewrite(phase.sessionId, state.mode, event.transcript))
+                }
             event is Event.NothingHeard && event.sessionId == phase.sessionId ->
                 go(Phase.Ready, Effect.Notice(NoticeKind.NOTHING_HEARD))
             event is Event.TranscriptionFailed && event.sessionId == phase.sessionId ->
@@ -159,7 +192,8 @@ fun reduce(state: SessionState, event: Event): Transition {
             event is Event.FieldFocused -> focus(event.fieldId)
             event == Event.FieldLost -> focus(null)
             event is Event.InsertSucceeded && event.sessionId == phase.sessionId ->
-                go(Phase.Inserted(phase.sessionId), Effect.ScheduleTimeout(phase.sessionId, INSERTED_MILLIS))
+                if (phase.ai == null) go(Phase.Inserted(phase.sessionId), Effect.ScheduleTimeout(phase.sessionId, INSERTED_MILLIS))
+                else go(Phase.AiResult(phase.sessionId, phase.ai, state.mode, phase.profile))
             event is Event.InsertFailed && event.sessionId == phase.sessionId ->
                 go(
                     Phase.Fallback(phase.sessionId, event.transcript, event.reason),
@@ -169,11 +203,32 @@ fun reduce(state: SessionState, event: Event): Transition {
             else -> ignored()
         }
 
+        is Phase.Rewriting -> when {
+            event is Event.FieldFocused -> focus(event.fieldId)
+            event == Event.FieldLost -> focus(null)
+            event is Event.Rewritten && event.sessionId == phase.sessionId ->
+                go(Phase.Inserting(phase.sessionId, event.outcome, event.profile), Effect.Insert(phase.sessionId, event.outcome.text))
+            else -> ignored()
+        }
+
         is Phase.Inserted -> when {
             event is Event.FieldFocused -> focus(event.fieldId)
             event == Event.FieldLost -> focus(null)
             event == Event.Tap -> startRecording()
+            event == Event.Hold -> go(Phase.Choosing)
             event is Event.PhaseTimeout && event.sessionId == phase.sessionId -> go(Phase.Ready)
+            else -> ignored()
+        }
+
+        is Phase.AiResult -> when (event) {
+            is Event.FieldFocused -> focus(event.fieldId)
+            Event.FieldLost -> focus(null)
+            event is Event.PhaseTimeout && event.sessionId == phase.sessionId -> go(Phase.Ready)
+            Event.Regenerate, Event.CycleProfile -> go(
+                Phase.Rewriting(phase.sessionId, phase.outcome.text),
+                Effect.Rewrite(phase.sessionId, phase.mode, phase.outcome.text),
+            )
+            Event.Undo, Event.DismissResult -> go(Phase.Ready)
             else -> ignored()
         }
 
