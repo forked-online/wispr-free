@@ -22,6 +22,7 @@ Proposed stable release scope and gates are in the [v0.1.0 release-readiness pla
 4. After the release: F-Droid (#50), AI chip support (#95).
 
 ## Ledger
+- 2026-12-20 — The maintainer approved the public [contribution workflow](../../CONTRIBUTING.md) and its agent entry point. Issues capture the problem, specs capture approved scope and acceptance, and PRs carry verification. The templates and Code of Conduct ship through the normal stable promotion.
 - 2026-11-23 — User decisions: first test device **iQOO Neo 10R**; MVP language **English only**, Indian languages as the **final ticket**; license **GPL-3.0**; name **"Wispr Free" kept** (user accepts the trademark risk of being close to "Wispr Flow"). Proposed stack (pending verification): native Kotlin, sherpa-onnx, push-to-talk non-streaming ASR, ACTION_SET_TEXT splice insertion, Copy fallback, pinned-checksum model downloads, arm64 only.
 - 2026-11-23 — New requirement: multi-device. Android first; Windows/macOS/Linux later. Stack impact under discussion (see chat recommendation: keep Android native Kotlin; share engine (sherpa-onnx), model manifest schema and golden test fixtures as platform-neutral contracts; defer a shared code core until desktop starts). Research agents were stopped before running.
 - 2026-11-23 — Stack decided: Tauri v2 + React + Rust core → `decisions/0001-tauri-v2-react-rust-core.md`. Research launched: android-platform, speech-stack, tauri-architecture, distribution-device (files in `research/`).
