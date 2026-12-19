@@ -63,6 +63,14 @@ class InsertionDeviceTest {
         assertInserted("native_single", "Hello there.|")
     }
 
+    /** Like Telegram: the empty box reports its hint as text, with no hint flag and no cursor. */
+    @Test fun emptyFieldReportingItsHintAsText() {
+        open("native")
+        focus("native_hint_as_text")
+        dictate("Hello there.")
+        assertInserted("native_hint_as_text", "Hello there.|")
+    }
+
     @Test fun cursorInTheMiddleOfADraft() {
         open("native")
         select("native_multiline", "Hello world|, see you soon")

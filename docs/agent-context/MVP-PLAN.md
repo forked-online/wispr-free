@@ -9,7 +9,7 @@ Resumable from this file alone. Read first: `STATUS.md`, then `decisions/0001`�
 ## Steer: invariants no ticket may break
 1. Never write into a field other than the snapshotted one; never send/submit (0004).
 2. Mic opens only on an explicit tap and closes on ✓, ×, focus loss or service teardown. Audio never touches disk.
-3. Clipboard writes only when an insertion fails (automatic, with a visible notice, flagged sensitive) or on an explicit Copy tap. Never on success.
+3. Clipboard writes only when an insertion fails (automatic, with a visible notice; not flagged sensitive since 2026-12-18, user decision: Gboard showed it as `*****`) or on an explicit Copy tap. Never on success.
 4. No field text, transcript or audio in logs, crash reports or analytics. There is no telemetry.
 5. A failed or partial model download never disables the active model (atomic install).
 6. Every size, offset or count from a file, the network or Android is bounds-checked before use; no `as usize` on untrusted values. Model file names are validated against path traversal.

@@ -63,3 +63,4 @@
 - 2026-12-17 — T57 (#38) prepared: 15 device tests with a debug-only fake engine (`scripts/device-tests.sh`); they compile but have never run. Fixed on the way: the service now rechecks focus every 0.5 s, because Android 14+ sends no event for sensitive fields.
 - 2026-12-18 — The user tried the test APK on a phone, called it good and has one major and a few minor changes. `main` waits until those are done. New `AGENTS.md` with the branch rules.
 - 2026-12-18 — The user's changes after the first phone test are planned and filed: #88-#95, and #51 widened to 12 Indian languages. Decisions: own colour wave logo, splash in three languages (full only on the first open), model freed after 10 s, a checked online catalog, NPU later. `main` waits until these are done.
+- 2026-12-19 — #88 code: Telegram-style empty boxes (hint as text, no cursor) are checked via getSurroundingText and get the insert; copied text no longer sensitive. 89 JVM tests. Stays open for the phone.
