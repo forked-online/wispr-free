@@ -6,7 +6,7 @@ import kotlin.math.log10
 import kotlin.math.sqrt
 
 /** 120 s, the same limit as MAX_RECORDING_SECS in wispr-core. */
-private const val MAX_BYTES = 120 * SAMPLE_RATE * BYTES_PER_SAMPLE
+private const val MAX_SECONDS = 120
 
 /** 50 ms per read, so the level meter updates 20 times a second. */
 private const val READ_SAMPLES = SAMPLE_RATE / 20
@@ -32,7 +32,10 @@ class Recording(
     private val sourceFactory: () -> PcmSource,
     private val listener: Listener,
     private val log: (String) -> Unit = {},
+    maxSeconds: Int = MAX_SECONDS,
 ) {
+    private val maxBytes = maxSeconds.coerceIn(1, MAX_SECONDS) * SAMPLE_RATE * BYTES_PER_SAMPLE
+
     /**
      * Called on the recording thread. After [onCapReached] or [onFailed] the microphone is already
      * released. At most one of them is called; one already on its way can still arrive after
@@ -50,7 +53,7 @@ class Recording(
 
     // Guarded by `this`.
     private var stopping = false
-    private var audio: ByteArray? = ByteArray(MAX_BYTES)
+    private var audio: ByteArray? = ByteArray(maxBytes)
     private var length = 0
 
     fun start() = Thread(::run, "wispr-recording").start()
@@ -119,12 +122,12 @@ class Recording(
     private fun append(samples: ShortArray, count: Int): End? {
         val target = audio
         if (stopping || target == null) return End.STOPPED
-        for (i in 0 until minOf(count, (MAX_BYTES - length) / BYTES_PER_SAMPLE)) {
+        for (i in 0 until minOf(count, (maxBytes - length) / BYTES_PER_SAMPLE)) {
             val sample = samples[i].toInt()
             target[length++] = sample.toByte()
             target[length++] = (sample shr 8).toByte()
         }
-        return if (length == MAX_BYTES) End.CAP else null
+        return if (length == maxBytes) End.CAP else null
     }
 
     @Synchronized

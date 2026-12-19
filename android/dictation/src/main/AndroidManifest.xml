@@ -18,5 +18,10 @@
                 android:name="android.accessibilityservice"
                 android:resource="@xml/dictation_accessibility_service" />
         </service>
+        <!-- Compare on your phone (#93): one short-lived process per model. -->
+        <service
+            android:name=".compare.CompareService"
+            android:exported="false"
+            android:process=":compare" />
     </application>
 </manifest>
