@@ -139,7 +139,6 @@ fn map_error(error: CoreError) -> BindError {
         | CoreError::Cancelled
         | CoreError::Http(_)
         | CoreError::Truncated { .. }
-        | CoreError::ModelInUse(_)
         | CoreError::UnknownModel(_) => BindError::Failed {
             detail: error.to_string(),
         },

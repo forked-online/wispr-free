@@ -132,6 +132,33 @@ class EngineHolderTest {
         assertEquals(listOf("load m1", "close m1", "load m1"), log)
     }
 
+    @Test fun deletingTheActiveModelReleasesTheLoadedEngine() {
+        transcribe()
+        active = null
+        assertEquals(TranscriptionResult.NoModel, transcribe(ByteArray(4) { 7 }))
+        assertEquals(listOf("load m1", "close m1"), log)
+        active = "m1"
+        assertEquals(TranscriptionResult.Text("ok"), transcribe())
+        assertEquals(listOf("load m1", "close m1", "load m1"), log)
+    }
+
+    @Test fun warmUpWithNoActiveModelReleasesTheLoadedEngine() {
+        transcribe()
+        active = null
+        holder.warmUp()
+        assertEquals(TranscriptionResult.NoModel, transcribe())
+        assertEquals(listOf("load m1", "close m1"), log)
+    }
+
+    @Test fun tapAfterDeletionReleasesTheLoadedEngine() {
+        val closed = CountDownLatch(1)
+        onClose = { closed.countDown() }
+        transcribe()
+        active = null
+        assertFalse(holder.hasActiveModel())
+        assertTrue(closed.await(2, TimeUnit.SECONDS))
+    }
+
     @Test fun closeErrorDoesNotEscapeTheWorker() {
         val escaped = CopyOnWriteArrayList<Throwable>()
         val previous = Thread.getDefaultUncaughtExceptionHandler()

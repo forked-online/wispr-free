@@ -22,7 +22,7 @@ const press = (name: string, button: string | RegExp) => fireEvent.click(card(na
 describe("the model library", () => {
   it("shows what each model is and the actions its state allows", async () => {
     await openModels({ [LITE]: "active", [STANDARD]: "ready" });
-    expect(buttons("Light")).toEqual([]);
+    expect(buttons("Light")).toEqual(["Delete"]);
     expect(card("Light").getByText("In use")).toBeTruthy();
     expect(card("Light").getByText("Best for your phone")).toBeTruthy();
     expect(buttons("Balanced")).toEqual(["Use this one", "Delete"]);
@@ -31,6 +31,42 @@ describe("the model library", () => {
       expect(card("Most accurate").getByText(text)).toBeTruthy();
     }
     expect(screen.getByText(/44 MB used/)).toBeTruthy();
+  });
+
+  it("asks before deleting the active model and does not switch to another", async () => {
+    const phone = await openModels({ [LITE]: "active", [STANDARD]: "ready" });
+    let used = 44243206;
+    vi.mocked(api.storageUsed).mockImplementation(async () => used);
+    vi.mocked(api.deleteModel).mockImplementation(async (id) => {
+      phone.setState(id, "notDownloaded");
+      used = 0;
+    });
+    press("Light", "Delete");
+    expect(card("Light").getByText(/stops dictation until you choose another model/)).toBeTruthy();
+    expect(card("Light").getByText(/frees 44 MB/)).toBeTruthy();
+    expect(api.deleteModel).not.toHaveBeenCalled();
+    press("Light", "Keep it");
+    expect(buttons("Light")).toEqual(["Delete"]);
+    press("Light", "Delete");
+    press("Light", "Delete model");
+    await waitFor(() => expect(buttons("Light")).toEqual(["Download"]));
+    expect(api.deleteModel).toHaveBeenCalledWith(LITE);
+    expect(card("Balanced").getByText("On your phone")).toBeTruthy();
+    expect(card("Balanced").queryByText("In use")).toBeNull();
+    await waitFor(() => expect(screen.getByText(/0 MB used/)).toBeTruthy());
+    fireEvent.click(screen.getByRole("button", { name: "Back" }));
+    expect(await screen.findByRole("heading", { level: 1, name: "No speech model yet" })).toBeTruthy();
+  });
+
+  it("deletes the only model on the phone", async () => {
+    const phone = await openModels({ [LITE]: "active" });
+    vi.mocked(api.deleteModel).mockImplementation(async (id) => phone.setState(id, "notDownloaded"));
+    press("Light", "Delete");
+    press("Light", "Delete model");
+    await waitFor(() => expect(buttons("Light")).toEqual(["Download"]));
+    fireEvent.click(screen.getByRole("button", { name: "Back" }));
+    expect(await screen.findByRole("heading", { level: 1, name: "No speech model yet" })).toBeTruthy();
+    expect(screen.getByRole("button", { name: "Choose a model" })).toBeTruthy();
   });
 
   it("falls back to the id for a model it has no words for", () => {
@@ -142,9 +178,9 @@ describe("the model library", () => {
 
   it("explains a failed delete", async () => {
     await openModels({ [LITE]: "active", [STANDARD]: "ready" });
-    vi.mocked(api.deleteModel).mockRejectedValue({ kind: "modelInUse", message: "in use" });
+    vi.mocked(api.deleteModel).mockRejectedValue({ kind: "internal", message: "disk busy" });
     press("Balanced", "Delete");
     press("Balanced", "Delete model");
-    expect(await card("Balanced").findByText(/Switch to another one first/)).toBeTruthy();
+    expect(await card("Balanced").findByText(/went wrong/)).toBeTruthy();
   });
 });

@@ -63,12 +63,17 @@ class EngineHolder(
     @Volatile private var stopped = false
 
     /** Only checks files, so the main thread can call it. */
-    fun hasActiveModel() = activeModel() != null
+    fun hasActiveModel(): Boolean {
+        val model = activeModel()
+        if (model == null) enqueue(::closeEngine)
+        return model != null
+    }
 
     /** Loads the model while the user is still speaking. [transcribe] reports any failure. */
     fun warmUp() = enqueue {
         cancelScheduledRelease()
-        activeModel()?.let(::engineFor)
+        val model = activeModel()
+        if (model == null) closeEngine() else engineFor(model)
     }
 
     /** [audio] runs on the worker thread and may wait for the recording to end. Null is a failure. */
@@ -102,7 +107,10 @@ class EngineHolder(
             val model = activeModel()
             when {
                 stopped || bytes == null -> TranscriptionResult.Failed(IllegalStateException("no audio"))
-                model == null -> TranscriptionResult.NoModel
+                model == null -> {
+                    closeEngine()
+                    TranscriptionResult.NoModel
+                }
                 else -> {
                     val current = engineFor(model)
                     TranscriptionResult.Text(timed("transcribe") { current.transcribe(bytes) })

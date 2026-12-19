@@ -4,7 +4,7 @@ For the maintainer's idea of a large catalog that users test on their own phone.
 
 - **The NPU is not used.** `crates/wispr-core/src/sherpa.rs` sets `provider = "cpu"`, with up to 4 threads (`crates/wispr-android/src/lib.rs`).
 - **Recommendation:** Parakeet 0.6B has `recommend_min_ram_bytes: null`, so it is never recommended. The maintainer found it good and fast on an iQOO Neo 10R (Snapdragon 8s Gen 3). Not measured.
-- **Delete:** works for downloaded models that are not in use. `ModelStore::delete` refuses the active one, so a user with one model sees no Delete button.
+- **Delete:** every downloaded model has a Delete button, also the active one (#92). Deleting the active clears `active-model.json`; the dictation service closes the loaded engine and asks for a model on the next use.
 - **sherpa-onnx 2.0.4** (our pinned version) has config structs for NeMo transducer, Whisper, Canary, SenseVoice, Moonshine, Omnilingual CTC, Qwen3-ASR, Cohere Transcribe, FunASR-Nano and others. We map only NeMo transducer and Moonshine v2. None of the others has been run by us.
 
 | Candidate | Languages (model card) | License | Size |

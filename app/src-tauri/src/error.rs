@@ -16,7 +16,6 @@ pub(crate) enum ErrorKind {
     Storage,
     Cancelled,
     Busy,
-    ModelInUse,
     NotInstalled,
     UnknownModel,
     /// The desktop build has no such feature.

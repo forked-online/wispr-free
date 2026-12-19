@@ -123,6 +123,18 @@ class DictationControllerTest {
     @Test fun engineError() = assertEndsWith(NoticeKind.TRANSCRIPTION_FAILED) { error("engine") }
     @Test fun modelDeletedMeanwhile() = assertEndsWith(NoticeKind.NEEDS_MODEL) { throw BindException.ModelNotInstalled() }
 
+    @Test fun activeModelDeletedDuringRecordingFailsWithNeedsModel() {
+        startRecording()
+        runUntil { log.any { it.startsWith("load model=m1") } }
+        model = null
+        confirm()
+        runUntil { controller.state.phase == Phase.Ready }
+        assertEquals(listOf(NoticeKind.NEEDS_MODEL), notices)
+        assertTrue(copied.isEmpty())
+        assertEquals("", box.now!!.text)
+        assertTrue(closed.await(2, TimeUnit.SECONDS))
+    }
+
     @Test fun withoutPermissionOpensTheApp() {
         permission = false
         assertOpensApp(NoticeKind.NEEDS_MICROPHONE)
