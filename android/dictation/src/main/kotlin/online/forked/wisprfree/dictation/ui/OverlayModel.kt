@@ -1,5 +1,6 @@
 package online.forked.wisprfree.dictation.ui
 
+import android.view.HapticFeedbackConstants
 import kotlin.math.abs
 import kotlin.math.ceil
 import kotlin.math.cos
@@ -223,3 +224,14 @@ fun pillColumn(
 fun pillAt(x: Float, y: Float, pills: List<Pill>, density: Float): Int? =
     pills.indexOfLast { abs(x - it.x) <= it.width / 2 + 6 * density && abs(y - it.y) <= 23 * density }
         .takeIf { it >= 0 }
+
+/** A touch moment on the floating icon that gets one haptic pulse. */
+enum class HapticMoment { TOUCH, MENU_OPENED, OPTION_CHANGED, PICKED }
+
+/** The [HapticFeedbackConstants] pulse for [moment]; SEGMENT_TICK needs API 34. */
+fun hapticFor(moment: HapticMoment, sdk: Int): Int = when (moment) {
+    HapticMoment.TOUCH -> HapticFeedbackConstants.VIRTUAL_KEY
+    HapticMoment.MENU_OPENED -> HapticFeedbackConstants.LONG_PRESS
+    HapticMoment.OPTION_CHANGED -> if (sdk >= 34) HapticFeedbackConstants.SEGMENT_TICK else HapticFeedbackConstants.CLOCK_TICK
+    HapticMoment.PICKED -> HapticFeedbackConstants.CONFIRM
+}
