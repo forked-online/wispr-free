@@ -79,3 +79,81 @@ jobs:
   android:
     name: Android
     uses: ./.github/workflows/android.yml
+
+  # Every green push to develop replaces the "test" pre-release with a build signed by the
+  # release key, so the phone can update from GitHub. Skips (green) until signing is set up.
+  # The key is only here. No npm, Gradle or Cargo code runs in this job.
+  test-build:
+    name: Test build
+    if: github.event_name == 'push' && github.ref == 'refs/heads/develop'
+    needs: [rust, web, android]
+    runs-on: ubuntu-latest
+    permissions:
+      contents: write
+    concurrency:
+      group: test-build
+      cancel-in-progress: false
+    steps:
+      # Only "true" or "false" reaches this step, never a secret.
+      - name: Check that signing is set up
+        id: signing
+        env:
+          HAS_KEY: ${{ secrets.ANDROID_KEYSTORE_BASE64 != '' && secrets.ANDROID_KEYSTORE_PASSWORD != '' && secrets.ANDROID_KEY_ALIAS != '' && vars.ANDROID_CERT_SHA256 != '' }}
+        run: |
+          echo "ready=$HAS_KEY" >> "$GITHUB_OUTPUT"
+          [[ $HAS_KEY == true ]] || echo "::notice::Signing is not set up yet (docs/release.md), so no test build was published."
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        if: steps.signing.outputs.ready == 'true'
+        with:
+          persist-credentials: false
+      - name: Install Android SDK packages
+        if: steps.signing.outputs.ready == 'true'
+        run: '"$ANDROID_HOME/cmdline-tools/latest/bin/sdkmanager" "build-tools;36.0.0" "ndk;28.2.13676358"'
+      - uses: actions/download-artifact@634f93cb2916e3fdff6788551b99b062d0335ce0 # v5.0.0
+        if: steps.signing.outputs.ready == 'true'
+        with:
+          name: wispr-free-android-unsigned
+          path: unsigned
+      - name: Sign the APK
+        if: steps.signing.outputs.ready == 'true'
+        env:
+          ANDROID_KEYSTORE_BASE64: ${{ secrets.ANDROID_KEYSTORE_BASE64 }}
+          ANDROID_KEYSTORE_PASSWORD: ${{ secrets.ANDROID_KEYSTORE_PASSWORD }}
+          ANDROID_KEY_ALIAS: ${{ secrets.ANDROID_KEY_ALIAS }}
+        run: |
+          umask 077
+          printf '%s' "$ANDROID_KEYSTORE_BASE64" | base64 --decode > "$RUNNER_TEMP/release.keystore"
+          mkdir test
+          scripts/release.sh sign "$RUNNER_TEMP/release.keystore" \
+            unsigned/app-universal-release-unsigned.apk test/wispr-free-test-arm64.apk
+      - name: Delete the key
+        if: always()
+        run: rm -f "$RUNNER_TEMP/release.keystore"
+      - name: Check the signed APK
+        if: steps.signing.outputs.ready == 'true'
+        env:
+          ANDROID_CERT_SHA256: ${{ vars.ANDROID_CERT_SHA256 }}
+        run: |
+          scripts/release.sh verify test/wispr-free-test-arm64.apk
+          scripts/check-apk.sh test/wispr-free-test-arm64.apk
+          (cd test && sha256sum -- *.apk > SHA256SUMS)
+      - name: Replace the test pre-release
+        if: steps.signing.outputs.ready == 'true'
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          {
+            echo "Test build of \`develop\` at ${GITHUB_SHA::7}. Not a stable release: nobody has checked it on a phone."
+            echo
+            echo "It is signed with the same key as the stable releases, so it installs over them and over earlier test builds."
+            echo
+            echo '```'
+            cat test/SHA256SUMS
+            echo '```'
+          } > notes.md
+          if gh release view test >/dev/null 2>&1; then
+            gh release delete test --cleanup-tag --yes
+          fi
+          gh release create test --prerelease --latest=false --target "$GITHUB_SHA" \
+            --title "Test build (develop ${GITHUB_SHA::7})" --notes-file notes.md \
+            test/wispr-free-test-arm64.apk test/SHA256SUMS

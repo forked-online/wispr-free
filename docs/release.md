@@ -59,6 +59,14 @@ Android only installs an update that is signed with the same key. If you lose th
 
 If the workflow fails, nothing is published. If the problem was only a setting, run it again. If the code has to change, use a new version number. Delete an old draft before you run the workflow again for the same tag.
 
+## Test builds
+
+Every push to `develop` that passes CI replaces the **`test`** pre-release with `wispr-free-test-arm64.apk` and its `SHA256SUMS`. It is signed with the release key, so it installs over a stable release and over the previous test build. It shares the version number of the next release, which Android accepts as an update. Nobody has checked a test build on a phone. GitHub never marks it as the latest release.
+
+Download: `https://github.com/forked-online/wispr-free/releases/download/test/wispr-free-test-arm64.apk`.
+
+Until the signing secrets above exist, the `Test build` job skips and CI stays green. A phone that has a build signed with the debug key must uninstall it once, which deletes the app's models and settings.
+
 ## Version numbers
 
 Use three plain numbers, like `1.2.3`. Android compares a whole number, the `versionCode`, and refuses to go back to a lower one. Tauri works it out:
