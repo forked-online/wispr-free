@@ -12,7 +12,7 @@ Wispr Free is a free dictation app for Android. Tap a text box, tap the floating
 - **Tested:** with automated tests, on a laptop, and by hand on one phone.
 - **Not done yet:** the full phone checklist, and measuring speed and memory use on a phone. See the [known gaps](docs/agent-context/KNOWN-GAPS.md).
 
-The first release will be an APK file on GitHub. F-Droid and Google Play may follow. The [install guide](docs/install.md) is ready for that day.
+The first release will be an APK file on GitHub. Every release is signed by the certificate with SHA-256 fingerprint `E5:7A:09:3E:5E:FF:B1:95:70:02:A9:F5:54:EC:6C:F2:BC:A0:AD:62:A0:0D:87:92:62:6A:C7:05:66:6B:C8:C1`. F-Droid and Google Play may follow. The [install guide](docs/install.md) is ready for that day.
 
 ## Speech models
 
