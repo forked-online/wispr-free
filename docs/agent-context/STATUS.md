@@ -14,12 +14,11 @@
 - Only the user can: test on the iQOO, create the release key, approve a merge to `main`, publish a release.
 
 ## Next step
-Proposed stable release scope and gates are in the [v0.1.0 release-readiness plan](plans/2026-12-20-v0-1-0-release-readiness.md). The next evidence needed is the iQOO device pass.
+**v0.1.0 is public** (2026-12-22): https://github.com/forked-online/wispr-free/releases/tag/v0.1.0. Every green `develop` push refreshes the signed `test` pre-release ([release.md](../release.md#test-builds)).
 
-1. **Now:** test the model picker on the iQOO using `~/Downloads/wispr-free-test.apk`. In a text field, hold the floating icon, pick another downloaded model, then dictate. Repeat with AI writing off and with the bubble in a corner. [Model picker plan](plans/2026-12-20-model-switch-logos.md).
-2. With the phone on USB: `device-test.md` (core path, measurements, `scripts/device-tests.sh`), then fix what comes up and close the phone issues.
-3. Final model thresholds (#27, KNOWN-GAPS), then the signing key (#46) and the first release (`docs/release.md`); both are the user's.
-4. After the release: F-Droid (#50), AI chip support (#95).
+1. **Now:** the maintainer's next feature, built incrementally from `develop`, through Issue, then Spec, then PR. A parked draft: [Polish or Generate the selected text](plans/2026-12-20-rewrite-selected-text.md). It is not committed yet and has three open questions.
+2. Phone checks still open: haptics (#117), the `device-test.md` checklist and measurements (#47, #27), soak (#11).
+3. Later: F-Droid (#50), AI chip support (#95). The phone is a Neo 10 (Snapdragon 8s Gen 4), not the Neo 10R the NPU research assumed.
 
 ## Ledger
 - 2026-12-20 — The maintainer approved the public [contribution workflow](../../CONTRIBUTING.md) and its agent entry point. Issues capture the problem, specs capture approved scope and acceptance, and PRs carry verification. The templates and Code of Conduct ship through the normal stable promotion.
@@ -86,3 +85,4 @@ Proposed stable release scope and gates are in the [v0.1.0 release-readiness pla
 - 2026-12-20 — #117 hold-menu haptics on `feature/hold-haptics`: light tick on touch, firm buzz when the menu opens, tick per option, confirm on pick; log line `hold menu fired=runnable|release` for the "opens on lift" report. 151 JVM tests green. Test APK `~/Downloads/wispr-free-test.apk` (sha256 194887fe…a946). Device check pending.
 - 2026-12-20 — Test builds: the new `Test build` job in `ci.yml` replaces the `test` pre-release on each green `develop` push, signed with the release key (docs/release.md#test-builds). It skips until #46 signing secrets exist. Maintainer wizard for the key: `~/.claude/projects/-home-vixyz-Workspace-Projects-forked-online-wispr-free/ship-scripts/setup-release-key.sh`.
 - 2026-12-22 — Release prep for v0.1.0: the maintainer reports the app works as expected on the phone. The phone is an **iQOO Neo 10** (Snapdragon 8s Gen 4, OriginOS 6, from its About phone screen), not the Neo 10R the earlier notes named; the docs are corrected and research files carry a correction note. `tested-devices.txt` has `0.1.0: iQOO Neo 10, OriginOS 6` (no Android version given). README, install guide and landing page now point to `releases/latest`. Next feature waits until v0.1.0 is on `main`; the selected-text spec is parked.
+- 2026-12-22 — **v0.1.0 published.** Chain: #121 (release prep) → #122 (develop → main, merge commit `0e6a751`) → tag `v0.1.0` → Release workflow draft → checked locally (sha256 `84f991bf…fd14` matches SHA256SUMS; signer `e57a093e…bc8c1`; `check-apk.sh` ok; versionCode 1000) → published as Latest. Closed #46, #48. The first `develop` Android build after #120 failed twice: Gradle could not resolve the Kotlin plugin 2.2.10 on GitHub runners, though it resolved locally. A debug rerun on 2026-12-22 passed; treated as a transient runner/repository outage.
