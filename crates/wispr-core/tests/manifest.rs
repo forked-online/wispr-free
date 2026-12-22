@@ -515,3 +515,46 @@ fn bundled_models_all_have_an_icon_and_a_name() {
         ]
     );
 }
+
+fn whisper_entry() -> serde_json::Value {
+    entry(
+        "whisper-tiny-en",
+        serde_json::json!({
+            "type": "whisper",
+            "encoder": "tiny.en-encoder.int8.onnx",
+            "decoder": "tiny.en-decoder.int8.onnx",
+            "tokens": "tiny.en-tokens.txt"
+        }),
+        ["tiny.en-encoder.int8.onnx", "tiny.en-decoder.int8.onnx", "tiny.en-tokens.txt"]
+            .into_iter()
+            .map(|name| file(name, &format!("https://huggingface.co/example/model/resolve/0123456789abcdef0123456789abcdef01234567/{name}"), 1024))
+            .collect(),
+    )
+}
+
+#[test]
+fn parses_and_round_trips_whisper_engine() {
+    let parsed = ModelManifest::parse(&manifest_with(whisper_entry())).expect("whisper parses");
+    let Engine::Whisper {
+        encoder,
+        decoder,
+        tokens,
+    } = parsed.models()[0].engine()
+    else {
+        panic!("parsed as {:?}", parsed.models()[0].engine());
+    };
+    assert_eq!(encoder.as_str(), "tiny.en-encoder.int8.onnx");
+    assert_eq!(decoder.as_str(), "tiny.en-decoder.int8.onnx");
+    assert_eq!(tokens.as_str(), "tiny.en-tokens.txt");
+    let reparsed = ModelManifest::parse(&parsed.to_json().expect("serialize")).expect("round trip");
+    assert_eq!(reparsed, parsed);
+
+    let mut missing_file = whisper_entry();
+    missing_file["engine"]["decoder"] = serde_json::json!("other.onnx");
+    let error = ModelManifest::parse(&manifest_with(missing_file)).expect_err("role without file");
+    assert!(error.to_string().contains("engine"), "{error}");
+
+    let mut unsafe_name = whisper_entry();
+    unsafe_name["engine"]["encoder"] = serde_json::json!("../encoder.onnx");
+    assert!(ModelManifest::parse(&manifest_with(unsafe_name)).is_err());
+}

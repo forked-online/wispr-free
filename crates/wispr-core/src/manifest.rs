@@ -66,6 +66,11 @@ pub enum Engine {
         model: SafeFileName,
         tokens: SafeFileName,
     },
+    Whisper {
+        encoder: SafeFileName,
+        decoder: SafeFileName,
+        tokens: SafeFileName,
+    },
 }
 
 /// `Testing` models are offered but never recommended; the maintainer still judges them on a phone.
@@ -401,6 +406,11 @@ enum RawEngine {
         model: String,
         tokens: String,
     },
+    Whisper {
+        encoder: String,
+        decoder: String,
+        tokens: String,
+    },
 }
 #[derive(Deserialize)]
 #[serde(deny_unknown_fields)]
@@ -572,6 +582,15 @@ fn validate_entry(entry: RawEntry) -> Result<ModelEntry> {
             model: SafeFileName::try_from(model)?,
             tokens: SafeFileName::try_from(tokens)?,
         },
+        RawEngine::Whisper {
+            encoder,
+            decoder,
+            tokens,
+        } => Engine::Whisper {
+            encoder: SafeFileName::try_from(encoder)?,
+            decoder: SafeFileName::try_from(decoder)?,
+            tokens: SafeFileName::try_from(tokens)?,
+        },
     };
     let roles: Vec<&SafeFileName> = match &engine {
         Engine::NemoTransducer {
@@ -582,9 +601,14 @@ fn validate_entry(entry: RawEntry) -> Result<ModelEntry> {
         } => vec![encoder, decoder, joiner, tokens],
         Engine::MoonshineV2 {
             encoder,
-            merged_decoder,
+            merged_decoder: decoder,
             tokens,
-        } => vec![encoder, merged_decoder, tokens],
+        }
+        | Engine::Whisper {
+            encoder,
+            decoder,
+            tokens,
+        } => vec![encoder, decoder, tokens],
         Engine::NemoCtc { model, tokens } | Engine::OmnilingualCtc { model, tokens } => {
             vec![model, tokens]
         }

@@ -117,6 +117,7 @@ const ENGINES: Record<string, string> = {
   "moonshine-v2": "Moonshine v2",
   "nemo-ctc": "NeMo CTC",
   "omnilingual-ctc": "Omnilingual CTC",
+  whisper: "Whisper",
 };
 export const engineName = (engine: string): string => ENGINES[engine] ?? engine;
 
@@ -128,7 +129,6 @@ const HF_PROBLEMS: Record<HfProblem, string> = {
   private: "That model is private. Only public models can be added.",
   gated: "That model asks you to accept terms on Hugging Face first. Only open models can be added.",
   noCommit: "Hugging Face didn’t say which version to download. Try again later.",
-  whisper: "This looks like a Whisper model: coming in the next update.",
   moonshineV1: "This looks like Moonshine v1. Moonshine v1 is not supported; try a Moonshine v2 model.",
   noEngine: "This repo holds no speech model we can run.",
   severalModels: "This repo holds several models; link to one folder.",

@@ -28,8 +28,6 @@ pub enum Problem {
     Gated,
     #[error("Hugging Face named no commit")]
     NoCommit,
-    #[error("a Whisper model")]
-    Whisper,
     #[error("a Moonshine v1 model")]
     MoonshineV1,
     #[error("no speech model this app can run")]
@@ -54,7 +52,6 @@ impl Problem {
             Self::Private => "private",
             Self::Gated => "gated",
             Self::NoCommit => "noCommit",
-            Self::Whisper => "whisper",
             Self::MoonshineV1 => "moonshineV1",
             Self::NoEngine => "noEngine",
             Self::SeveralModels => "severalModels",
@@ -259,7 +256,6 @@ pub fn parse_revision(json: &str) -> Result<RepoInfo, Problem> {
 
 enum Found {
     Model(serde_json::Value, Vec<String>),
-    Whisper,
     MoonshineV1,
     Nothing,
 }
@@ -287,11 +283,6 @@ pub fn detect(repo: &str, files: &[RepoFile], dir: Option<&str>) -> Result<Detec
     let Some((folder, engine, names)) = models.next() else {
         return Err(
             if found
-                .iter()
-                .any(|(_, found)| matches!(found, Found::Whisper))
-            {
-                Problem::Whisper
-            } else if found
                 .iter()
                 .any(|(_, found)| matches!(found, Found::MoonshineV1))
             {
@@ -392,12 +383,20 @@ fn classify(repo: &str, names: &[&str]) -> Found {
             );
         }
     }
-    let any = |test: &dyn Fn(&str) -> bool| names.iter().any(|name| test(name));
-    if any(&|n| n.contains("-encoder") && n.ends_with(".onnx"))
-        && any(&|n| n.contains("-decoder") && n.ends_with(".onnx"))
-        && any(&|n| n.ends_with("-tokens.txt"))
-    {
-        return Found::Whisper;
+    // sherpa-onnx Whisper: <prefix>-encoder, <prefix>-decoder and <prefix>-tokens.txt.
+    for tokens in names.iter().copied() {
+        let Some(prefix) = tokens.strip_suffix("-tokens.txt") else {
+            continue;
+        };
+        if let (Some(encoder), Some(decoder)) = (
+            pick(&format!("{prefix}-encoder."), ".onnx"),
+            pick(&format!("{prefix}-decoder."), ".onnx"),
+        ) {
+            return Found::Model(
+                serde_json::json!({"type": "whisper", "encoder": encoder, "decoder": decoder, "tokens": tokens}),
+                with_data(&[encoder, decoder, tokens]),
+            );
+        }
     }
     if has("preprocess.onnx") && pick("encode", ".onnx").is_some() {
         return Found::MoonshineV1;
@@ -782,8 +781,65 @@ mod tests {
     }
 
     #[test]
-    fn whisper_and_moonshine_v1_are_named_but_refused() {
-        assert_eq!(detect(WHISPER, &tree(WHISPER), None), Err(Problem::Whisper));
+    fn detects_whisper_in_the_real_tree_preferring_int8() {
+        let whisper = detect(WHISPER, &tree(WHISPER), None).expect("whisper");
+        assert_eq!(
+            whisper.engine,
+            serde_json::json!({
+                "type": "whisper",
+                "encoder": "tiny.en-encoder.int8.onnx",
+                "decoder": "tiny.en-decoder.int8.onnx",
+                "tokens": "tiny.en-tokens.txt"
+            })
+        );
+        assert_eq!(
+            names(&whisper),
+            [
+                "tiny.en-decoder.int8.onnx",
+                "tiny.en-encoder.int8.onnx",
+                "tiny.en-tokens.txt"
+            ]
+        );
+        let mut whisper = whisper;
+        for file in &mut whisper.files {
+            file.sha256.get_or_insert_with(|| "1".repeat(64));
+        }
+        let info = RepoInfo {
+            sha: HI_SHA.into(),
+            license: None,
+            languages: vec!["en".into()],
+        };
+        let entry = build_entry(&link("csukuangfj", WHISPER, "main", None), &info, &whisper)
+            .expect("entry");
+        assert!(matches!(entry.engine(), Engine::Whisper { .. }));
+    }
+
+    #[test]
+    fn whisper_files_must_share_one_prefix() {
+        let file = |path: &str| RepoFile {
+            path: path.into(),
+            size: 10,
+            sha256: Some("0".repeat(64)),
+        };
+        let mixed = [
+            file("tiny.en-encoder.onnx"),
+            file("base-decoder.onnx"),
+            file("tiny.en-tokens.txt"),
+        ];
+        assert_eq!(detect("x", &mixed, None), Err(Problem::NoEngine));
+        let float = [
+            file("base-encoder.onnx"),
+            file("base-decoder.onnx"),
+            file("base-tokens.txt"),
+        ];
+        assert_eq!(
+            detect("x", &float, None).expect("float whisper").engine["encoder"],
+            "base-encoder.onnx"
+        );
+    }
+
+    #[test]
+    fn moonshine_v1_is_named_but_refused() {
         assert_eq!(detect(MOON1, &tree(MOON1), None), Err(Problem::MoonshineV1));
         let readme = [RepoFile {
             path: "README.md".into(),
