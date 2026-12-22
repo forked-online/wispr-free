@@ -173,12 +173,12 @@ function AddFromHuggingFace({ setup, download, refresh, ramAvailableBytes }: Pro
   return (
     <>
       <form aria-label="Add from Hugging Face" onSubmit={(event) => void check(event)}>
-        <label>
-          Hugging Face link
-          <input type="text" inputMode="url" autoCapitalize="none" spellCheck={false} value={link} placeholder="https://huggingface.co/owner/model"
-            onChange={(event) => setLink(event.target.value)} />
-        </label>
-        <p className="fine">{HF_PRIVACY}</p>
+        <div className="field-group">
+          <label htmlFor="hf-link">Hugging Face link</label>
+          <input id="hf-link" type="text" inputMode="url" autoCapitalize="none" spellCheck={false} value={link}
+            placeholder="https://huggingface.co/owner/model" onChange={(event) => setLink(event.target.value)} />
+          <p className="fine">{HF_PRIVACY}</p>
+        </div>
         <button type="submit" className="btn go" disabled={state.phase === "checking" || link.trim() === ""}>Check</button>
         {state.phase === "checking" && <p role="status">Checking the link…</p>}
         {state.phase === "problem" && <p role="status" className="fine">{state.text}</p>}

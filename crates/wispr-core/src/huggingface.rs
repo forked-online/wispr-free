@@ -437,6 +437,17 @@ pub fn verify_prefetched(bytes: &[u8], expected: u64) -> Result<String, Problem>
         .collect())
 }
 
+/// The repo name without the "sherpa-onnx-" prefix most such repos share, cut to 40 characters
+/// and never ending on a separator.
+fn display_name(repo: &str) -> String {
+    let name = repo
+        .strip_prefix("sherpa-onnx-")
+        .filter(|rest| !rest.is_empty())
+        .unwrap_or(repo);
+    let cut: String = name.chars().take(MAX_NAME_CHARS).collect();
+    cut.trim_end_matches(['-', '_', '.']).to_owned()
+}
+
 /// The list entry for a detected model whose files all have their sha256.
 pub fn build_entry(
     link: &Link,
@@ -469,7 +480,7 @@ pub fn build_entry(
         "id": model_id(&link.repo)?.as_str(),
         "tier": "standard",
         "status": "testing",
-        "name": link.repo.chars().take(MAX_NAME_CHARS).collect::<String>(),
+        "name": display_name(&link.repo),
         "languages": languages,
         "license": info.license.as_deref().unwrap_or("unknown"),
         "attribution": format!("{}/{} on Hugging Face", link.owner, link.repo),
@@ -836,7 +847,8 @@ mod tests {
         );
         assert_eq!(entry.languages(), ["und"]);
         assert_eq!(entry.license(), "unknown");
-        assert_eq!(entry.name(), Some("sherpa-onnx-indicconformer-hi-ctc-int8"));
+        // The common "sherpa-onnx-" prefix says nothing about the model.
+        assert_eq!(entry.name(), Some("indicconformer-hi-ctc-int8"));
         assert_eq!(
             entry.attribution(),
             format!("daxpatel235/{HI} on Hugging Face")
@@ -858,6 +870,19 @@ mod tests {
         let entry = build_entry(&link("o", &"x".repeat(50), "main", None), &long, &detected)
             .expect("entry");
         assert_eq!(entry.name().map(|n| n.chars().count()), Some(40));
+        // Cut at 40 characters, a name never ends on a separator.
+        let cut = build_entry(
+            &link(
+                "o",
+                &format!("{}-{}", "a".repeat(39), "b".repeat(5)),
+                "main",
+                None,
+            ),
+            &long,
+            &detected,
+        )
+        .expect("entry");
+        assert_eq!(cut.name(), Some("a".repeat(39).as_str()));
         assert_eq!(
             (entry.languages(), entry.license()),
             (&["hi".to_owned()][..], "mit")

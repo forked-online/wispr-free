@@ -83,7 +83,7 @@ A pure function of the file list, with unit tests from the real trees above. Pre
 | Field | Value |
 |---|---|
 | `id` | `hf-` + the repo name lowercased, with every other character mapped to `-`, collapsed, cut to 64 bytes and valid as a `ModelId`. If that id is already installed → "already added". |
-| `name` | The repo name, cut to `MAX_NAME_CHARS` (40). |
+| `name` | The repo name without a leading `sherpa-onnx-`, cut to `MAX_NAME_CHARS` (40), with trailing `-` `_` `.` trimmed (review change 2026-12-23: the plain cut showed "sherpa-onnx-nemo-parakeet-tdt-0.6b-v3-"). |
 | `tier` | `standard` |
 | `status` | `testing`, so it is never "Best for your phone" *(default)*. |
 | `icon` | none |
