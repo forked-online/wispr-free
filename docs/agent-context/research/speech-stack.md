@@ -1,5 +1,7 @@
 # Research — on-device speech stack (sherpa-onnx, Rust, Android-first)
 
+> **Correction (2026-12-22):** the test phone is an **iQOO Neo 10** (Snapdragon 8s Gen 4, 12 GB RAM, OriginOS 6), seen in its About phone screen. This file researched the **Neo 10R** (Snapdragon 8s Gen 3 / SM8635); its device-specific facts do not apply. The chip matters for NPU work (#95).
+
 Researched 2026-11-23. Evidence tags: **VERIFIED** = read in a primary source this session (repo source, release API, HF API/model card, crates.io API, or measured locally); **SUPPORTED** = secondary source only; **UNVERIFIED** = memory/inference, needs checking. "Measured locally" = downloaded the artifact and inspected it on this machine (no ASR inference was run).
 
 ## TL;DR
