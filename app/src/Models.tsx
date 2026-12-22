@@ -175,7 +175,7 @@ function ModelCard({ model, setup, download, refresh, ramAvailableBytes }: Props
         <div><dt>Language</dt><dd>{languageNames(model)}</dd></div>
         <div><dt>License</dt><dd>{model.license}</dd></div>
       </dl>
-      {!need.measured && <p className="fine">{MEASURE_HINT}</p>}
+      {!need.measured && downloaded && <p className="fine">{MEASURE_HINT}</p>}
       {need.warn && ramAvailableBytes !== null && <p className="fine">{memoryWarning(ramAvailableBytes, need)}</p>}
       {model.measuredMs !== undefined && <p className="fine">{seconds(model.measuredMs)} on your phone</p>}
 

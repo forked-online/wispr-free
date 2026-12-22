@@ -416,7 +416,9 @@ describe("what each model needs", () => {
     expect(card("Most accurate").getByText("661 MB")).toBeTruthy();
     expect(card("Most accurate").getByText("727 MB")).toBeTruthy();
     expect(card("Most accurate").getByText("at least 661 MB")).toBeTruthy();
-    expect(card("Most accurate").getByText("Compare models to measure it")).toBeTruthy();
+    // Compare runs only downloaded models, so only they get the hint.
+    expect(card("Most accurate").queryByText("Compare models to measure it")).toBeNull();
+    expect(card("Light").getByText("Compare models to measure it")).toBeTruthy();
   });
 
   it("shows the measured peak, and warns when free RAM is lower", async () => {
