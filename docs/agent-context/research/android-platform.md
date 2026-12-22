@@ -1,5 +1,7 @@
 # Android platform research: AccessibilityService dictation bubble
 
+> **Correction (2026-12-22):** the test phone is an **iQOO Neo 10** (Snapdragon 8s Gen 4, 12 GB RAM, OriginOS 6), seen in its About phone screen. This file researched the **Neo 10R** (Snapdragon 8s Gen 3 / SM8635); its device-specific facts do not apply. The chip matters for NPU work (#95).
+
 Researched 2026-11-23. Scope: Wispr Free Android MVP. An AccessibilityService shows a mic bubble over a focused editor in another app, records PCM in memory, runs ASR on the device, then revalidates the field and inserts text (or falls back to Copy). The app never sends anything by itself.
 
 Tags:

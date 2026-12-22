@@ -4,7 +4,7 @@
 
 Resumable from this file alone. Read first: `STATUS.md`, then `decisions/0001`–`0005`. Product scope: `/PRODUCT.md`. Evidence: `research/*.md`.
 
-**MVP done =** on the iQOO Neo 10R, a user installs the signed APK from GitHub Releases, completes onboarding, downloads the recommended model, and dictates into WhatsApp, Gmail and Chrome through the floating bubble. Text inserts at the cursor or the user gets Copy. Everything runs offline after the model download, and the BENCH pass bar holds.
+**MVP done =** on the iQOO Neo 10, a user installs the signed APK from GitHub Releases, completes onboarding, downloads the recommended model, and dictates into WhatsApp, Gmail and Chrome through the floating bubble. Text inserts at the cursor or the user gets Copy. Everything runs offline after the model download, and the BENCH pass bar holds.
 
 ## Steer: invariants no ticket may break
 1. Never write into a field other than the snapshotted one; never send/submit (0004).
@@ -43,7 +43,7 @@ P1 and P2 run in parallel. Gate 1 failing means stop and re-plan with the user: 
 - **Done:** CI green on an empty-but-real skeleton; `cargo test` runs one real test.
 
 ### P1 — Device spikes (throwaway, `spikes/android-a11y/`, plain Kotlin project, never shipped)
-Run on the iQOO Neo 10R. First record `getprop ro.build.version.release`, `ro.soc.model`, `ro.product.cpu.abi` and the page size into `research/device-iqoo-neo-10r.md`. Exact steps and pass criteria are in `research/android-platform.md` (table at its end) and `research/tauri-architecture.md`.
+Run on the iQOO Neo 10. First record `getprop ro.build.version.release`, `ro.soc.model`, `ro.product.cpu.abi` and the page size into `research/device-iqoo-neo-10.md`. Exact steps and pass criteria are in `research/android-platform.md` (table at its end) and `research/tauri-architecture.md`.
 
 | Spike | Question | Blocks |
 |---|---|---|
@@ -56,7 +56,7 @@ Run on the iQOO Neo 10R. First record `getprop ro.build.version.release`, `ro.so
 | AP-S9 | Password / banking / sensitive fields get no bubble | P4 |
 | SOAK | Service survives 6 h idle + a reboot with and without the vivo whitelist steps (`research/distribution-device.md` checklist) | Gate 1 |
 
-**Gate 1 = go** if (AP-S1 or AP-S2) and AP-S7 pass, at least one insertion path works in WhatsApp and Gmail, and the service survives SOAK with the whitelist steps. Record results plus the dumpsys output in `research/device-iqoo-neo-10r.md` and update decisions 0002/0004.
+**Gate 1 = go** if (AP-S1 or AP-S2) and AP-S7 pass, at least one insertion path works in WhatsApp and Gmail, and the service survives SOAK with the whitelist steps. Record results plus the dumpsys output in `research/device-iqoo-neo-10.md` and update decisions 0002/0004.
 
 ### P2 — `wispr-core` (Rust, TDD, desktop `cargo test`)
 Shared fixtures in `crates/wispr-core/tests/fixtures/*.json` are platform-neutral so desktop can reuse them later.
@@ -90,7 +90,7 @@ A `wispr-bench` binary (in `crates/wispr-core/examples/`) built for `aarch64-lin
 - P4.4 Capture: `AudioRecord(VOICE_RECOGNITION)`, plus an FGS only if Gate 1 said so; the mic is released on every exit path.
 - P4.5 Insertion executor: applies `decide()` via `InputMethod.commitText` → `SET_TEXT`(String) + `SET_SELECTION` → automatic clipboard copy + fallback sheet with Copy.
 - P4.6 Testbed app `spikes/android-a11y/testbed/` (debug only): EditText, Compose TextField, WebView textarea/contenteditable, password field. Instrumented tests drive real insertion end to end on device.
-- **Done:** instrumented suite green on the iQOO; manual WhatsApp/Gmail/Chrome pass recorded in `research/device-iqoo-neo-10r.md`.
+- **Done:** instrumented suite green on the iQOO; manual WhatsApp/Gmail/Chrome pass recorded in `research/device-iqoo-neo-10.md`.
 
 ### P5 — Tauri app (React, main process)
 - P5.1 Onboarding: why accessibility is needed (prominent disclosure + consent, Play-ready wording), "Allow restricted settings" guidance per the AP-S8 result, the vivo whitelist checklist (`research/distribution-device.md`), mic permission on first use.

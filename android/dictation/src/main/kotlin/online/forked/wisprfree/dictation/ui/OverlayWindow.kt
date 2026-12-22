@@ -9,13 +9,13 @@ import android.graphics.PixelFormat
 import android.graphics.drawable.Drawable
 import android.graphics.drawable.GradientDrawable
 import android.graphics.drawable.InsetDrawable
+import android.os.Build
 import android.os.SystemClock
 import android.os.Handler
 import android.os.Looper
 import android.text.method.ScrollingMovementMethod
 import android.util.Log
 import android.view.Gravity
-import android.view.HapticFeedbackConstants
 import android.view.LayoutInflater
 import android.view.MotionEvent
 import android.view.View
@@ -44,7 +44,8 @@ import online.forked.wisprfree.dictation.session.classifyGesture
 class OverlayWindow(service: AccessibilityService, private val actions: Actions) {
     interface Actions {
         fun start()
-        fun hold()
+        /** Returns whether the menu opened. */
+        fun hold(): Boolean
         fun chooseMode(mode: RewriteMode)
         fun closeMenu()
 
@@ -256,11 +257,28 @@ class OverlayWindow(service: AccessibilityService, private val actions: Actions)
         private val hold = Runnable {
             if (!dragging) {
                 holdFired = true
-                actions.hold()
+                opened("runnable")
             }
         }
 
+        private var view: View? = null
+
+        private fun buzz(moment: HapticMoment) {
+            view?.performHapticFeedback(hapticFor(moment, Build.VERSION.SDK_INT))
+        }
+
+        private fun opened(fired: String) {
+            val open = actions.hold()
+            Log.i("WisprFree", "hold menu fired=$fired elapsedMs=${SystemClock.uptimeMillis() - downAt} opened=$open")
+            if (open) buzz(HapticMoment.MENU_OPENED)
+        }
+
+        private fun release(event: MotionEvent) {
+            if (menu.release(event.rawX, event.rawY)) buzz(HapticMoment.PICKED)
+        }
+
         override fun onTouch(view: View, event: MotionEvent): Boolean {
+            this.view = view
             when (event.actionMasked) {
                 MotionEvent.ACTION_DOWN -> {
                     snapAnimator?.cancel()
@@ -275,12 +293,13 @@ class OverlayWindow(service: AccessibilityService, private val actions: Actions)
                     holdFired = false
                     downAt = SystemClock.uptimeMillis()
                     handler.postDelayed(hold, 400L)
+                    buzz(HapticMoment.TOUCH)
                 }
                 MotionEvent.ACTION_MOVE -> {
                     val movedX = event.rawX - downX
                     val moved = event.rawY - downY
                     if (holdFired) {
-                        if (menu.hover(event.rawX, event.rawY)) view.performHapticFeedback(HapticFeedbackConstants.CLOCK_TICK)
+                        if (menu.hover(event.rawX, event.rawY)) buzz(HapticMoment.OPTION_CHANGED)
                         return true
                     }
                     if (abs(movedX) > slop || abs(moved) > slop) {
@@ -306,12 +325,12 @@ class OverlayWindow(service: AccessibilityService, private val actions: Actions)
                 MotionEvent.ACTION_UP -> {
                     handler.removeCallbacks(hold)
                     if (dragging) snapToSide()
-                    else if (holdFired) menu.release(event.rawX, event.rawY)
+                    else if (holdFired) release(event)
                     else when (classifyGesture(SystemClock.uptimeMillis() - downAt, false)) {
                         GestureAction.TAP -> view.performClick()
                         GestureAction.HOLD_MENU -> {
-                            actions.hold()
-                            menu.release(event.rawX, event.rawY)
+                            opened("release")
+                            release(event)
                         }
                         GestureAction.DRAG -> Unit
                     }

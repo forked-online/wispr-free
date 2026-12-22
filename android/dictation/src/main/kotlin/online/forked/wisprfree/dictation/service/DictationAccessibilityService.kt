@@ -198,7 +198,7 @@ class DictationAccessibilityService : AccessibilityService() {
 
     private inner class OverlayActions : OverlayWindow.Actions {
         override fun start() { controller?.onTap() }
-        override fun hold() { controller?.onHold() }
+        override fun hold() = controller?.onHold() ?: false
         override fun chooseMode(mode: RewriteMode) { controller?.chooseMode(mode) }
         override fun closeMenu() { controller?.closeMenu() }
         override fun profiles() = ai.profiles()

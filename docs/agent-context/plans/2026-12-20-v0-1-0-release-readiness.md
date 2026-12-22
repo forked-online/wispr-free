@@ -12,7 +12,7 @@ Use the current feature set for the first GitHub release. Fix release-blocking r
 
 ## Gate 1. Device smoke test and soak
 
-1. On the unlocked iQOO Neo 10R, start with the current debug-signed APK and the [device checklist](../device-test.md). Record the APK commit, device and OS, and each pass or fail. Use test text in Notes, WhatsApp, Telegram, Gmail and Chrome.
+1. On the unlocked iQOO Neo 10, start with the current debug-signed APK and the [device checklist](../device-test.md). Record the APK commit, device and OS, and each pass or fail. Use test text in Notes, WhatsApp, Telegram, Gmail and Chrome.
 2. Verify onboarding, return from Settings, microphone permission, model download and failure recovery, offline dictation, cancel, focus changes, edited drafts, and password and sensitive fields. Check that the mic indicator goes away. Run the instrumented insertion suite over USB with the maintainer.
 3. Check the recent features explicitly. Switch a downloaded model by tap and by slide, with AI writing both on and off, then dictate. Compare at least two installed models and try cancel. Refresh Catalog online and offline. Exercise Generate and Polish with a configured provider and with the network off.
 4. Run the iQOO idle and reboot soak in [#11](https://github.com/forked-online/wispr-free/issues/11). Record any crash or loss of dictation, and collect the device facts in [#1](https://github.com/forked-online/wispr-free/issues/1).

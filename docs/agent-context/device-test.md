@@ -1,4 +1,4 @@
-# First test on the iQOO Neo 10R
+# First test on the iQOO Neo 10
 
 **2026-12-18:** the user tried the test APK on a phone and reported that it was good, with improvements to follow. No step below has a recorded result yet. Record each result here with the date. "Agent" steps need the phone on USB with USB debugging on.
 

@@ -148,18 +148,22 @@ internal class MenuWindow(private val context: Context, private val windows: Win
         return target != null
     }
 
-    /** The finger left the screen: pick what is under it, or keep the menu open for a tap. */
-    fun release(rawX: Float, rawY: Float) {
-        if (!attached) return
+    /**
+     * The finger left the screen: pick what is under it, or keep the menu open for a tap.
+     * True when it lifted on an option or pill.
+     */
+    fun release(rawX: Float, rawY: Float): Boolean {
+        if (!attached) return false
         val target = targetAt(rawX, rawY)
         when {
             target == null -> setHot(null)
-            target >= choices.size -> return pillActions[target - choices.size]()
-            choices[target] is MenuChoice.Mode -> return choose(target)
+            target >= choices.size -> return true.also { pillActions[target - choices.size]() }
+            choices[target] is MenuChoice.Mode -> return true.also { choose(target) }
             else -> openPicker(target)
         }
         params.flags = TOUCHABLE
         window("update") { windows.updateViewLayout(root, params) }
+        return target != null
     }
 
     fun dismiss() {

@@ -87,6 +87,20 @@ class DictationControllerTest {
         assertEquals(listOf("Ready", "Choosing"), phases)
     }
 
+    @Test fun onHoldReportsWhetherTheMenuOpened() {
+        controller.dispatch(Event.FieldFocused(1))
+        controller.onTap()
+        assertTrue(controller.state.phase is Phase.Recording)
+        assertFalse(controller.onHold())
+        assertTrue(controller.state.phase is Phase.Recording)
+    }
+
+    @Test fun onHoldReturnsTrueWhenTheMenuOpens() {
+        controller.dispatch(Event.FieldFocused(1))
+        assertTrue(controller.onHold())
+        assertEquals(Phase.Choosing, controller.state.phase)
+    }
+
     @Test fun chooseModelActivatesItAndReturnsToReadyWithoutRecording() {
         fakeAi.enabled = false
         controller.dispatch(Event.FieldFocused(1))

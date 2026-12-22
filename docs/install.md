@@ -1,12 +1,10 @@
 # Install Wispr Free
 
-> **There is no release yet.** You can't download the app today. So far only the maintainer has tried it on a phone. This guide is ready for the first release.
-
 You need a phone with Android 13 or newer and a 64-bit ARM processor. The catalog includes English models and experimental Hindi, Tamil, and multilingual models marked **Testing**.
 
 ## 1. Download
 
-Open the [releases page](https://github.com/forked-online/wispr-free/releases) on your phone. Under the newest version, tap the file that ends in `-arm64.apk`.
+Open the [latest release](https://github.com/forked-online/wispr-free/releases/latest) on your phone and tap the file that ends in `-arm64.apk`. Skip anything marked **Pre-release**: the `test` build there is for testing only.
 
 Only download Wispr Free from that page.
 
@@ -28,7 +26,15 @@ Compare it with the code in the release notes. Capital letters don't matter. If 
 apksigner verify --print-certs wispr-free-*-arm64.apk
 ```
 
-Compare the "certificate SHA-256 digest" with the fingerprint in the release notes. Your phone checks the signer too: it refuses an update that someone else signed.
+Compare the "certificate SHA-256 digest" with the fingerprint in the release notes. It must be:
+
+```
+E5:7A:09:3E:5E:FF:B1:95:70:02:A9:F5:54:EC:6C:F2:BC:A0:AD:62:A0:0D:87:92:62:6A:C7:05:66:6B:C8:C1
+```
+
+`apksigner` prints it in lower case without colons. Both forms are the same fingerprint.
+
+Your phone checks the signer too: it refuses an update that someone else signed.
 
 ## 3. Install
 

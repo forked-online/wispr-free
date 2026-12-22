@@ -1,5 +1,6 @@
 package online.forked.wisprfree.dictation.ui
 
+import android.view.HapticFeedbackConstants
 import online.forked.wisprfree.dictation.session.InsertProblem
 import online.forked.wisprfree.dictation.session.Phase
 import online.forked.wisprfree.dictation.session.RewriteMode
@@ -240,5 +241,13 @@ class OverlayModelTest {
         assertEquals("", modelNote(ModelChoice("a", "A", null, testing = false, measuredMs = null, active = false), "Testing"))
         assertEquals("Ma", monogram("Many languages"))
         assertEquals("x", monogram(" x"))
+    }
+
+    @Test fun eachHapticMomentHasItsPulse() {
+        assertEquals(HapticFeedbackConstants.VIRTUAL_KEY, hapticFor(HapticMoment.TOUCH, 34))
+        assertEquals(HapticFeedbackConstants.LONG_PRESS, hapticFor(HapticMoment.MENU_OPENED, 34))
+        assertEquals(HapticFeedbackConstants.CONFIRM, hapticFor(HapticMoment.PICKED, 33))
+        assertEquals(HapticFeedbackConstants.CLOCK_TICK, hapticFor(HapticMoment.OPTION_CHANGED, 33))
+        assertEquals(HapticFeedbackConstants.SEGMENT_TICK, hapticFor(HapticMoment.OPTION_CHANGED, 34))
     }
 }

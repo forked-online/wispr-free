@@ -77,10 +77,11 @@ class DictationController(
         start(RewriteMode.Stt)
     }
 
-    /** Opens the hold menu; with AI writing off it offers speech to text and the model. */
-    fun onHold() {
-        if (stopped || savingModel || (state.phase != Phase.Ready && state.phase !is Phase.Inserted)) return
+    /** Opens the hold menu (with AI writing off: speech to text and the model). True when it opened. */
+    fun onHold(): Boolean {
+        if (stopped || savingModel || (state.phase != Phase.Ready && state.phase !is Phase.Inserted)) return false
         dispatch(Event.Hold)
+        return state.phase == Phase.Choosing
     }
 
     fun closeMenu() {
