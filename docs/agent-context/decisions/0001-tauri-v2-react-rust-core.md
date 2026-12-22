@@ -7,4 +7,4 @@
 - **Known consequences (to verify in research/):**
   - The dictation loop runs from the AccessibilityService, which can be alive without the Tauri WebView, so Kotlin → Rust is a direct JNI/UniFFI call, not Tauri IPC.
   - iOS cannot host this UX (no cross-app overlay/insertion; keyboard extensions cannot use the mic). iOS = separate keyboard product, out of MVP.
-- **Unchanged:** the first on-device spike (bubble mic + safe insertion on iQOO Neo 10R) is stack-independent and comes first.
+- **Unchanged:** the first on-device spike (bubble mic + safe insertion on iQOO Neo 10) is stack-independent and comes first.

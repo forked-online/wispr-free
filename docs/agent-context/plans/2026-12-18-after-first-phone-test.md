@@ -74,4 +74,4 @@ scripts/check-apk.sh ~/Downloads/wispr-free-test.apk
 - Prototype: `prototypes/model-catalog.html` (made-up numbers). Facts and candidates: `research/model-catalog.md`.
 
 ## What the user said about the first test
-The app was "so good", and "Most accurate" was good and fast on their iQOO Neo 10R. It runs on the CPU, not the NPU. Nothing was measured, and no step of `device-test.md` has a recorded result.
+The app was "so good", and "Most accurate" was good and fast on their iQOO Neo 10. It runs on the CPU, not the NPU. Nothing was measured, and no step of `device-test.md` has a recorded result.

@@ -1,5 +1,7 @@
 # Distribution, licensing and test-device research: Wispr Free
 
+> **Correction (2026-12-22):** the test phone is an **iQOO Neo 10** (Snapdragon 8s Gen 4, 12 GB RAM, OriginOS 6), seen in its About phone screen. This file researched the **Neo 10R** (Snapdragon 8s Gen 3 / SM8635); its device-specific facts do not apply. The chip matters for NPU work (#95).
+
 Researched 2026-11-23. Scope: release path (GitHub, then F-Droid/IzzyOnDroid, then Play, desktop later), licensing for a GPL-3.0 Tauri v2 + Kotlin app using sherpa-onnx, runtime model downloads, the iQOO Neo 10R test device, and the trademark facts.
 
 **Evidence labels**

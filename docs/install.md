@@ -1,12 +1,10 @@
 # Install Wispr Free
 
-> **There is no release yet.** You can't download the app today. So far only the maintainer has tried it on a phone. This guide is ready for the first release.
-
 You need a phone with Android 13 or newer and a 64-bit ARM processor. The catalog includes English models and experimental Hindi, Tamil, and multilingual models marked **Testing**.
 
 ## 1. Download
 
-Open the [releases page](https://github.com/forked-online/wispr-free/releases) on your phone. Under the newest version, tap the file that ends in `-arm64.apk`.
+Open the [latest release](https://github.com/forked-online/wispr-free/releases/latest) on your phone and tap the file that ends in `-arm64.apk`. Skip anything marked **Pre-release**: the `test` build there is for testing only.
 
 Only download Wispr Free from that page.
 
