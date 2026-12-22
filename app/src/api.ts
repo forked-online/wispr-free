@@ -42,6 +42,22 @@ export interface ApiError {
   message: string;
 }
 
+/** What Check found on Hugging Face; Download then takes `model.id`. */
+export interface HfPreview {
+  model: ModelView;
+  /** `<owner>/<repo>` */
+  repo: string;
+  /** The engine type, as in models.json. */
+  engine: string;
+  files: { name: string; sizeBytes: number }[];
+}
+
+export type HfProblem =
+  | "badLink" | "notFound" | "private" | "gated" | "noCommit" | "whisper" | "moonshineV1" | "noEngine"
+  | "severalModels" | "tooLarge" | "offline" | "alreadyAdded" | "badResponse";
+
+export type HfCheck = { preview: HfPreview } | { problem: HfProblem };
+
 export interface DownloadProgress {
   id: string;
   doneBytes: number;
@@ -142,6 +158,8 @@ export const activateModel = (id: string): Promise<void> => call("activate_model
 export const deleteModel = (id: string): Promise<void> => call("delete_model", { id });
 /** Asks GitHub for a newer model list. Only when the user opens the catalog or taps Refresh. */
 export const refreshCatalog = (): Promise<void> => call("refresh_catalog");
+/** Asks Hugging Face about a link. Only when the user taps Check. */
+export const checkHfModel = (link: string): Promise<HfCheck> => call("check_hf_model", { link });
 export const storageUsed = (): Promise<number> => call("storage_used");
 /** Starts recording one sentence, at most 15 s, kept in memory on the phone. */
 export const compareRecord = (): Promise<void> => call("compare_record");

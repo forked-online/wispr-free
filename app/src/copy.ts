@@ -1,4 +1,4 @@
-import type { AiKeyErrorKind, AiProfile, AiProvider, ApiError, ModelView } from "./api";
+import type { AiKeyErrorKind, AiProfile, AiProvider, ApiError, HfProblem, ModelView } from "./api";
 import type { DownloadOutcome } from "./actions";
 import { spaceNeeded, type MemoryNeed } from "./setup";
 
@@ -51,7 +51,8 @@ export const modelInfo = (model: ModelView): ModelInfo =>
   ?? { name: model.id, exactName: model.id, description: "" };
 
 const languages = new Intl.DisplayNames("en", { type: "language" });
-export const languageName = (code: string): string => languages.of(code) ?? code;
+/** "und" is BCP-47 for a language nobody stated, as for most models added from Hugging Face. */
+export const languageName = (code: string): string => code === "und" ? "Unknown language" : languages.of(code) ?? code;
 export const languageNames = (model: ModelView): string => model.languages.map(languageName).join(", ");
 
 /** Counts in thousands, like Android's own storage screen. */
@@ -107,6 +108,36 @@ export function downloadText(outcome: DownloadOutcome, model: ModelView, active:
       return active ? `${ERRORS[outcome]} ${modelInfo(active).name} still works.` : ERRORS[outcome];
   }
 }
+
+/** A model the user added from Hugging Face; its id is made by huggingface.rs. */
+export const isUserModel = (model: ModelView): boolean => model.id.startsWith("hf-") && !model.inCatalog;
+
+const ENGINES: Record<string, string> = {
+  "nemo-transducer": "NeMo transducer",
+  "moonshine-v2": "Moonshine v2",
+  "nemo-ctc": "NeMo CTC",
+  "omnilingual-ctc": "Omnilingual CTC",
+};
+export const engineName = (engine: string): string => ENGINES[engine] ?? engine;
+
+export const HF_PRIVACY = "Checking contacts Hugging Face; it sees your IP address, as with any website.";
+
+const HF_PROBLEMS: Record<HfProblem, string> = {
+  badLink: "That isn’t a Hugging Face model link. Paste one like https://huggingface.co/owner/model.",
+  notFound: "We couldn’t find that model on Hugging Face. Check the link.",
+  private: "That model is private. Only public models can be added.",
+  gated: "That model asks you to accept terms on Hugging Face first. Only open models can be added.",
+  noCommit: "Hugging Face didn’t say which version to download. Try again later.",
+  whisper: "This looks like a Whisper model: coming in the next update.",
+  moonshineV1: "This looks like Moonshine v1. Moonshine v1 is not supported; try a Moonshine v2 model.",
+  noEngine: "This repo holds no speech model we can run.",
+  severalModels: "This repo holds several models; link to one folder.",
+  tooLarge: "Its files are too large for the app (more than 2 GB).",
+  offline: "We couldn’t reach Hugging Face. Check your internet connection, then try again.",
+  alreadyAdded: "You already added this model. It’s in My models.",
+  badResponse: "Hugging Face sent an answer we couldn’t use. Try again later.",
+};
+export const hfProblemText = (problem: HfProblem): string => HF_PROBLEMS[problem];
 
 export const AI_MAX_NAME_CHARS = 40;
 export const AI_MAX_PROMPT_CHARS = 4000;

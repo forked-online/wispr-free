@@ -1,11 +1,12 @@
-import { useEffect, useRef, useState } from "react";
+import { useEffect, useRef, useState, type FormEvent, type ReactNode } from "react";
 import { useAction, type Download } from "./actions";
 import {
-  activateModel, compareCancel, compareRecord, compareRun, deleteModel, keepScreenOn, refreshCatalog, systemStatus,
-  type CompareRow, type CompareRun, type ModelView, type SystemStatus,
+  activateModel, checkHfModel, compareCancel, compareRecord, compareRun, deleteModel, keepScreenOn, refreshCatalog,
+  systemStatus, toApiError, type CompareRow, type CompareRun, type HfPreview, type ModelView, type SystemStatus,
 } from "./api";
 import {
-  formatBytes, languageName, languageNames, MEASURE_HINT, memoryText, memoryWarning, modelInfo, ramText, UNKNOWN,
+  engineName, errorText, formatBytes, HF_PRIVACY, hfProblemText, isUserModel, languageName, languageNames,
+  MEASURE_HINT, memoryText, memoryWarning, modelInfo, ramText, UNKNOWN,
 } from "./copy";
 import { memoryNeed, spaceNeeded, type Setup } from "./setup";
 import { BackButton, DownloadProgress, DownloadResult, Notice, Title } from "./ui";
@@ -81,6 +82,10 @@ export function Models({ setup, download, refresh, onBack }: Props & { onBack: (
           )}
         </>
       )}
+      {tab === "mine" && (
+        <AddFromHuggingFace setup={setup} download={download} refresh={refresh}
+          ramAvailableBytes={status.ramAvailableBytes} />
+      )}
       {tab === "mine" && mine.length === 0 && <p>No models on your phone yet. Get one from the Catalog.</p>}
       {tab === "compare" ? <Compare setup={setup} models={mine} refresh={refresh} /> : (
         <div className="cards">
@@ -134,8 +139,77 @@ function ResourcePanel({ status, storageBytes }: { status: SystemStatus; storage
   );
 }
 
-function ModelCard({ model, setup, download, refresh, ramAvailableBytes }: Props & {
-  model: ModelView; ramAvailableBytes: number | null;
+type HfState =
+  | { phase: "idle" }
+  | { phase: "checking" }
+  | { phase: "preview"; preview: HfPreview }
+  | { phase: "problem"; text: string };
+
+/** Hugging Face is contacted only when the user taps Check. */
+function AddFromHuggingFace({ setup, download, refresh, ramAvailableBytes }: Props & { ramAvailableBytes: number | null }) {
+  const [open, setOpen] = useState(false);
+  const [link, setLink] = useState("");
+  const [state, setState] = useState<HfState>({ phase: "idle" });
+  // Once downloaded, the model shows in My models like any other.
+  const installed = state.phase === "preview"
+    && setup.models.some((model) => model.id === state.preview.model.id && model.state !== "notDownloaded");
+
+  async function check(event: FormEvent) {
+    event.preventDefault();
+    setState({ phase: "checking" });
+    try {
+      const answer = await checkHfModel(link.trim());
+      setState("preview" in answer ? { phase: "preview", preview: answer.preview }
+        : { phase: "problem", text: hfProblemText(answer.problem) });
+    } catch (reason: unknown) {
+      console.error(reason);
+      setState({ phase: "problem", text: errorText(toApiError(reason)) });
+    }
+  }
+
+  if (!open) {
+    return <button type="button" className="btn" onClick={() => setOpen(true)}>Add from Hugging Face</button>;
+  }
+  return (
+    <>
+      <form aria-label="Add from Hugging Face" onSubmit={(event) => void check(event)}>
+        <div className="field-group">
+          <label htmlFor="hf-link">Hugging Face link</label>
+          <input id="hf-link" type="text" inputMode="url" autoCapitalize="none" spellCheck={false} value={link}
+            placeholder="https://huggingface.co/owner/model" onChange={(event) => setLink(event.target.value)} />
+          <p className="fine">{HF_PRIVACY}</p>
+        </div>
+        <button type="submit" className="btn go" disabled={state.phase === "checking" || link.trim() === ""}>Check</button>
+        {state.phase === "checking" && <p role="status">Checking the link…</p>}
+        {state.phase === "problem" && <p role="status" className="fine">{state.text}</p>}
+      </form>
+      {state.phase === "preview" && !installed && (
+        <div className="cards">
+          <ModelCard model={state.preview.model} setup={setup} download={download} refresh={refresh}
+            ramAvailableBytes={ramAvailableBytes}>
+            <dl className="facts">
+              <div><dt>From</dt><dd>{state.preview.repo}</dd></div>
+              <div><dt>Engine</dt><dd>{engineName(state.preview.engine)}</dd></div>
+              <div>
+                <dt>Files</dt>
+                <dd>
+                  <ul>
+                    {state.preview.files.map((file) => (
+                      <li key={file.name}><span>{file.name}</span> · {formatBytes(file.sizeBytes)}</li>
+                    ))}
+                  </ul>
+                </dd>
+              </div>
+            </dl>
+          </ModelCard>
+        </div>
+      )}
+    </>
+  );
+}
+
+function ModelCard({ model, setup, download, refresh, ramAvailableBytes, children }: Props & {
+  model: ModelView; ramAvailableBytes: number | null; children?: ReactNode;
 }) {
   const { name, exactName, description } = modelInfo(model);
   const need = memoryNeed(model, ramAvailableBytes);
@@ -164,6 +238,7 @@ function ModelCard({ model, setup, download, refresh, ramAvailableBytes }: Props
         {model.state === "ready" && <span className="badge">On your phone</span>}
         {model.recommended && <span className="badge best">Best for your phone</span>}
         {model.status === "testing" && <span className="badge testing">Testing</span>}
+        {isUserModel(model) && <span className="badge">Added by you</span>}
       </p>
       <h2 id={titleId} ref={heading} tabIndex={-1}>{name}</h2>
       <p className="exact">{exactName}</p>
@@ -175,6 +250,7 @@ function ModelCard({ model, setup, download, refresh, ramAvailableBytes }: Props
         <div><dt>Language</dt><dd>{languageNames(model)}</dd></div>
         <div><dt>License</dt><dd>{model.license}</dd></div>
       </dl>
+      {children}
       {!need.measured && downloaded && <p className="fine">{MEASURE_HINT}</p>}
       {need.warn && ramAvailableBytes !== null && <p className="fine">{memoryWarning(ramAvailableBytes, need)}</p>}
       {model.measuredMs !== undefined && <p className="fine">{seconds(model.measuredMs)} on your phone</p>}

@@ -1,9 +1,9 @@
 import { act, fireEvent, render, screen, waitFor, within } from "@testing-library/react";
 import { describe, expect, it, vi } from "vitest";
 import * as api from "./api";
-import type { ApiError, ModelState, SystemStatus } from "./api";
+import type { ApiError, HfPreview, ModelState, ModelView, SystemStatus } from "./api";
 import App from "./App";
-import { modelInfo } from "./copy";
+import { languageName, modelInfo } from "./copy";
 import { fakePhone, HIGH, LITE, STANDARD } from "./testing";
 
 vi.mock("./api", { spy: true });
@@ -431,5 +431,96 @@ describe("what each model needs", () => {
     expect(card("Most accurate").getByText(
       "Your phone has 300 MB free; this model needs about 661 MB. It may be slow or close other apps.",
     )).toBeTruthy();
+  });
+});
+
+describe("adding a model from Hugging Face", () => {
+  const user: ModelView = {
+    id: "hf-sherpa-onnx-nemo-parakeet-tdt-0-6b-v3-int8", tier: "standard", status: "testing",
+    name: "sherpa-onnx-nemo-parakeet-tdt-0.6b-v3-int8", languages: ["und"], license: "unknown",
+    attribution: "csukuangfj/sherpa-onnx-nemo-parakeet-tdt-0.6b-v3-int8 on Hugging Face",
+    sizeBytes: 671607391, state: "notDownloaded", recommended: false, inCatalog: false,
+  };
+  const preview: HfPreview = {
+    model: user, repo: "csukuangfj/sherpa-onnx-nemo-parakeet-tdt-0.6b-v3-int8", engine: "nemo-transducer",
+    files: [
+      { name: "decoder.int8.onnx", sizeBytes: 11845274 }, { name: "encoder.int8.onnx", sizeBytes: 653312901 },
+      { name: "joiner.int8.onnx", sizeBytes: 6355277 }, { name: "tokens.txt", sizeBytes: 93939 },
+    ],
+  };
+  const LINK = "https://huggingface.co/csukuangfj/sherpa-onnx-nemo-parakeet-tdt-0.6b-v3-int8";
+
+  async function openForm() {
+    const phone = await openModels();
+    fireEvent.click(screen.getByRole("tab", { name: "My models" }));
+    fireEvent.click(screen.getByRole("button", { name: "Add from Hugging Face" }));
+    return phone;
+  }
+  const form = () => within(screen.getByRole("form", { name: "Add from Hugging Face" }));
+  const checkLink = (link: string) => {
+    fireEvent.change(form().getByLabelText("Hugging Face link"), { target: { value: link } });
+    fireEvent.click(form().getByRole("button", { name: "Check" }));
+  };
+
+  it("contacts Hugging Face only on Check, then previews the model and downloads it by its id", async () => {
+    let answer: (value: { preview: HfPreview }) => void = () => {};
+    await openForm();
+    vi.mocked(api.checkHfModel).mockImplementation(() => new Promise((resolve) => { answer = resolve; }));
+    expect(form().getByText(/Checking contacts Hugging Face; it sees your IP address/)).toBeTruthy();
+    expect(api.checkHfModel).not.toHaveBeenCalled();
+    checkLink(LINK);
+    expect(api.checkHfModel).toHaveBeenCalledWith(LINK);
+    expect(form().getByRole("status").textContent).toMatch(/Checking/);
+    expect((form().getByRole("button", { name: "Check" }) as HTMLButtonElement).disabled).toBe(true);
+    await act(async () => answer({ preview }));
+    const name = "sherpa-onnx-nemo-parakeet-tdt-0.6b-v3-int8";
+    for (const text of ["Added by you", "Testing", "Unknown language", "unknown", "672 MB", "NeMo transducer",
+      preview.repo, "encoder.int8.onnx", "tokens.txt"]) {
+      expect(card(name).getAllByText(text).length).toBeGreaterThan(0);
+    }
+    expect(card(name).queryByText("Best for your phone")).toBeNull();
+    press(name, /^Download/);
+    await waitFor(() => expect(api.downloadModel).toHaveBeenCalledWith(user.id));
+  });
+
+  it.each([
+    ["notFound", /couldn’t find that model/i],
+    ["private", /private/i],
+    ["gated", /asks you to accept terms/i],
+    ["whisper", /Whisper model: coming in the next update/],
+    ["moonshineV1", /Moonshine v1 is not supported/],
+    ["noEngine", /no speech model we can run/i],
+    ["severalModels", /several models; link to one folder/],
+    ["tooLarge", /too large/i],
+    ["offline", /couldn’t reach Hugging Face/i],
+    ["alreadyAdded", /already added/i],
+    ["badLink", /isn’t a Hugging Face model link/i],
+  ] as const)("says why %s can't be added", async (problem, words) => {
+    await openForm();
+    vi.mocked(api.checkHfModel).mockResolvedValue({ problem });
+    checkLink("o/r");
+    expect(await form().findByText(words)).toBeTruthy();
+    expect(screen.queryByText("Added by you")).toBeNull();
+  });
+
+  it("explains an app failure during the check", async () => {
+    await openForm();
+    vi.mocked(api.checkHfModel).mockRejectedValue({ kind: "internal", message: "x" });
+    checkLink("o/r");
+    expect(await form().findByText(/Something went wrong in the app/)).toBeTruthy();
+  });
+
+  it("marks a downloaded user model as added by you, but not a model the list dropped", async () => {
+    const phone = fakePhone(undefined, { [LITE]: "active" });
+    phone.models = [
+      ...phone.models.map((model) => (model.id === LITE ? { ...model, inCatalog: false } : model)),
+      { ...user, state: "ready" },
+    ];
+    render(<App />);
+    fireEvent.click(await screen.findByRole("button", { name: "See all models" }));
+    fireEvent.click(await screen.findByRole("tab", { name: "My models" }));
+    expect(card(user.name!).getByText("Added by you")).toBeTruthy();
+    expect(card("Light").queryByText("Added by you")).toBeNull();
+    expect(languageName("und")).toBe("Unknown language");
   });
 });

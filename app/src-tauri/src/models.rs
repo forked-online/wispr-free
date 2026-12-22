@@ -1,10 +1,12 @@
 use serde::Serialize;
+use std::collections::HashMap;
 use std::io::Read;
 use std::path::PathBuf;
 use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::{Arc, Mutex, MutexGuard};
 use std::time::{Duration, Instant};
 use tauri::{AppHandle, Emitter, State};
+use wispr_core::huggingface::{self, Problem};
 use wispr_core::manifest::{ModelEntry, ModelId, ModelManifest, Status, Tier};
 use wispr_core::store::ModelStore;
 use wispr_core::{catalog, download};
@@ -65,6 +67,8 @@ pub struct ModelsState {
     root: PathBuf,
     catalog: Arc<Mutex<ModelManifest>>,
     downloads: Arc<DownloadSlot>,
+    /// Entries checked from Hugging Face, kept until downloaded or the app quits.
+    pending: Arc<Mutex<HashMap<ModelId, ModelEntry>>>,
 }
 
 impl ModelsState {
@@ -83,6 +87,7 @@ impl ModelsState {
             downloads: Arc::new(DownloadSlot {
                 cancellation: Mutex::new(None),
             }),
+            pending: Arc::new(Mutex::new(HashMap::new())),
         })
     }
 }
@@ -303,6 +308,8 @@ fn activate_if_none(store: &ModelStore, manifest: &ModelManifest, id: &ModelId) 
     Ok(())
 }
 
+/// The old path, by listed id; the tests of activation after a download go through it.
+#[cfg(test)]
 fn download_and_activate<F>(
     store: &ModelStore,
     manifest: &ModelManifest,
@@ -317,8 +324,144 @@ where
         .iter()
         .find(|entry| entry.id() == id)
         .ok_or_else(|| CoreError::UnknownModel(id.to_string()))?;
+    download_entry_and_activate(store, manifest, &Mutex::default(), entry, download)
+}
+
+/// What Check found: the model as the list would show it, its engine and its files.
+#[derive(Clone, Debug, Eq, PartialEq, Serialize)]
+#[serde(rename_all = "camelCase")]
+pub struct HfPreview {
+    model: ModelView,
+    repo: String,
+    engine: String,
+    files: Vec<HfFile>,
+}
+
+#[derive(Clone, Debug, Eq, PartialEq, Serialize)]
+#[serde(rename_all = "camelCase")]
+struct HfFile {
+    name: String,
+    size_bytes: u64,
+}
+
+/// Either a preview, or the reason the link can't be added (`Problem::kind`).
+#[derive(Clone, Debug, Eq, PartialEq, Serialize)]
+#[serde(untagged)]
+pub enum HfCheck {
+    Ready { preview: Box<HfPreview> },
+    Refused { problem: &'static str },
+}
+
+fn hf_preview(entry: &ModelEntry) -> CoreResult<HfPreview> {
+    let engine = serde_json::to_value(entry.engine())
+        .map_err(|error| CoreError::InvalidManifest(error.to_string()))?;
+    Ok(HfPreview {
+        model: ModelView {
+            id: entry.id().to_string(),
+            tier: entry.tier(),
+            status: entry.status(),
+            name: entry.name().map(str::to_owned),
+            languages: entry.languages().to_vec(),
+            license: entry.license().to_owned(),
+            attribution: entry.attribution().to_owned(),
+            size_bytes: size_bytes(entry).ok_or(CoreError::TooLarge { limit: u64::MAX })?,
+            state: ModelState::NotDownloaded,
+            recommended: false,
+            in_catalog: false,
+            measured_ms: None,
+            peak_bytes: None,
+        },
+        repo: entry
+            .attribution()
+            .strip_suffix(" on Hugging Face")
+            .unwrap_or(entry.attribution())
+            .to_owned(),
+        engine: engine["type"].as_str().unwrap_or_default().to_owned(),
+        files: entry
+            .files()
+            .iter()
+            .map(|file| HfFile {
+                name: file.name().as_str().to_owned(),
+                size_bytes: file.size_bytes(),
+            })
+            .collect(),
+    })
+}
+
+/// Checks `link` and keeps the entry for `download_model`. A refusal is an answer, not an error.
+fn check_hf_model_at(
+    root: &std::path::Path,
+    manifest: &ModelManifest,
+    pending: &Mutex<HashMap<ModelId, ModelEntry>>,
+    link: &str,
+    check: impl FnOnce(&str, &dyn Fn(&ModelId) -> bool) -> Result<ModelEntry, Problem>,
+) -> CoreResult<HfCheck> {
+    let store = ModelStore::new(root);
+    let installed = |id: &ModelId| {
+        store.entry(manifest, id).is_some() || manifest.models().iter().any(|m| m.id() == id)
+    };
+    match check(link, &installed) {
+        Ok(entry) => {
+            let preview = Box::new(hf_preview(&entry)?);
+            lock(pending).insert(entry.id().clone(), entry);
+            Ok(HfCheck::Ready { preview })
+        }
+        Err(problem) => {
+            eprintln!("Hugging Face link refused: {problem}");
+            Ok(HfCheck::Refused {
+                problem: problem.kind(),
+            })
+        }
+    }
+}
+
+/// A listed model, or one checked from Hugging Face since the app started.
+fn requested_entry(
+    manifest: &ModelManifest,
+    pending: &Mutex<HashMap<ModelId, ModelEntry>>,
+    raw: &str,
+) -> ApiResult<ModelEntry> {
+    let listed = manifest
+        .models()
+        .iter()
+        .find(|entry| entry.id().as_str() == raw);
+    listed
+        .cloned()
+        .or_else(|| {
+            lock(pending)
+                .values()
+                .find(|entry| entry.id().as_str() == raw)
+                .cloned()
+        })
+        .ok_or_else(|| ApiError {
+            kind: ErrorKind::UnknownModel,
+            message: "the model is neither listed nor checked".into(),
+        })
+}
+
+/// Like `download_and_activate`, for an entry that may come from Hugging Face; a downloaded
+/// entry is no longer pending.
+fn download_entry_and_activate<F>(
+    store: &ModelStore,
+    manifest: &ModelManifest,
+    pending: &Mutex<HashMap<ModelId, ModelEntry>>,
+    entry: &ModelEntry,
+    download: F,
+) -> CoreResult<()>
+where
+    F: FnOnce(&ModelEntry, &std::path::Path) -> CoreResult<()>,
+{
     download(entry, &store.models_dir())?;
-    activate_if_none(store, manifest, id)
+    lock(pending).remove(entry.id());
+    activate_if_none(store, manifest, entry.id())
+}
+
+/// Only when the user taps Check: asks Hugging Face about the link.
+#[tauri::command]
+pub async fn check_hf_model(state: State<'_, ModelsState>, link: String) -> ApiResult<HfCheck> {
+    let (root, manifest) = (state.root.clone(), state.catalog());
+    let pending = state.pending.clone();
+    blocking(move || check_hf_model_at(&root, &manifest, &pending, &link, huggingface::check)).await
 }
 
 #[tauri::command]
@@ -394,7 +537,9 @@ pub async fn download_model(
     id: String,
 ) -> ApiResult<()> {
     let manifest = state.catalog();
-    let id = known_id(&manifest, &id)?;
+    let entry = requested_entry(&manifest, &state.pending, &id)?;
+    let id = entry.id().clone();
+    let pending = state.pending.clone();
     let store = ModelStore::new(&state.root);
     let lease = DownloadLease::acquire(state.downloads.clone())?;
     blocking(move || {
@@ -416,7 +561,7 @@ pub async fn download_model(
                 eprintln!("Could not report download progress: {error}");
             }
         };
-        download_and_activate(&store, &manifest, &id, |entry, models_dir| {
+        download_entry_and_activate(&store, &manifest, &pending, &entry, |entry, models_dir| {
             download::download_model(entry, models_dir, &mut on_progress, &is_cancelled)
         })
     })
@@ -833,5 +978,132 @@ mod tests {
             }
         }));
         assert!(DownloadLease::acquire(slot).is_ok());
+    }
+
+    fn hf_entry(bytes: &[u8]) -> ModelEntry {
+        let size = u64::try_from(bytes.len()).expect("size");
+        let digest = huggingface::verify_prefetched(bytes, size).expect("sha256");
+        let files = ["model.onnx", "tokens.txt"].map(|name| serde_json::json!({"name": name,
+            "url": format!("https://huggingface.co/o/user-model/resolve/0123456789abcdef0123456789abcdef01234567/{name}"),
+            "sha256": digest, "size_bytes": bytes.len()}));
+        ModelEntry::parse(&serde_json::json!({
+            "id": "hf-user-model", "tier": "standard", "status": "testing", "name": "user-model",
+            "languages": ["und"], "license": "unknown", "attribution": "o/user-model on Hugging Face",
+            "recommend_min_ram_bytes": null,
+            "engine": {"type":"nemo-ctc", "model":"model.onnx", "tokens":"tokens.txt"},
+            "files": files
+        }).to_string()).expect("user entry")
+    }
+
+    #[test]
+    fn a_checked_model_downloads_through_the_download_path_and_is_a_user_model() {
+        let root = tempfile::tempdir().expect("temp dir");
+        let manifest = small_manifest();
+        let pending = Mutex::new(HashMap::new());
+        let checked = check_hf_model_at(
+            root.path(),
+            &manifest,
+            &pending,
+            "o/user-model",
+            |link, installed| {
+                assert_eq!(link, "o/user-model");
+                let entry = hf_entry(b"data");
+                assert!(!installed(entry.id()));
+                Ok(entry)
+            },
+        )
+        .expect("check");
+        let json = serde_json::to_value(&checked).expect("json");
+        assert_eq!(json["preview"]["model"]["id"], "hf-user-model");
+        assert_eq!(json["preview"]["model"]["inCatalog"], false);
+        assert_eq!(json["preview"]["model"]["state"], "notDownloaded");
+        assert_eq!(json["preview"]["model"]["name"], "user-model");
+        assert_eq!(json["preview"]["model"]["sizeBytes"], 8);
+        assert_eq!(json["preview"]["repo"], "o/user-model");
+        assert_eq!(json["preview"]["engine"], "nemo-ctc");
+        assert_eq!(
+            json["preview"]["files"],
+            serde_json::json!([{"name":"model.onnx","sizeBytes":4},{"name":"tokens.txt","sizeBytes":4}])
+        );
+
+        let entry = requested_entry(&manifest, &pending, "hf-user-model").expect("pending entry");
+        let store = ModelStore::new(root.path());
+        download_entry_and_activate(&store, &manifest, &pending, &entry, |entry, models_dir| {
+            download::download_with_opener(entry, models_dir, &mut |_, _| {}, &|| false, |_| {
+                Ok((Box::new(std::io::Cursor::new(b"data".to_vec())), Some(4)))
+            })
+        })
+        .expect("download");
+        assert!(
+            lock(&pending).is_empty(),
+            "a downloaded entry is no longer pending"
+        );
+        let views = list_models_at(root.path(), &manifest, 0).expect("views");
+        let user = views
+            .iter()
+            .find(|view| view.id == "hf-user-model")
+            .expect("listed");
+        assert_eq!(
+            (user.state.clone(), user.in_catalog),
+            (ModelState::Active, false)
+        );
+        // Compare runs any installed model, listed or not.
+        let state = ModelsState {
+            root: root.path().to_path_buf(),
+            catalog: Arc::new(Mutex::new(manifest.clone())),
+            downloads: Arc::new(DownloadSlot {
+                cancellation: Mutex::new(None),
+            }),
+            pending: Arc::new(pending),
+        };
+        assert_eq!(
+            state
+                .installed_ids(&["hf-user-model".into()])
+                .expect("compare ids"),
+            ["hf-user-model"]
+        );
+        let again = check_hf_model_at(
+            root.path(),
+            &manifest,
+            &state.pending,
+            "o/user-model",
+            |_, installed| {
+                assert!(installed(
+                    &ModelId::try_from("hf-user-model".to_owned()).expect("id")
+                ));
+                Err(Problem::AlreadyAdded)
+            },
+        )
+        .expect("check");
+        assert_eq!(
+            serde_json::to_value(again).expect("json"),
+            serde_json::json!({"problem":"alreadyAdded"})
+        );
+    }
+
+    #[test]
+    fn a_refused_link_keeps_nothing_and_unknown_ids_stay_unknown() {
+        let root = tempfile::tempdir().expect("temp dir");
+        let manifest = small_manifest();
+        let pending = Mutex::new(HashMap::new());
+        let refused = check_hf_model_at(root.path(), &manifest, &pending, "x", |_, _| {
+            Err(Problem::Whisper)
+        })
+        .expect("check");
+        assert_eq!(refused, HfCheck::Refused { problem: "whisper" });
+        assert!(lock(&pending).is_empty());
+        assert_eq!(
+            requested_entry(&manifest, &pending, "hf-user-model")
+                .expect_err("not checked")
+                .kind,
+            ErrorKind::UnknownModel
+        );
+        assert_eq!(
+            requested_entry(&manifest, &pending, "small-lite")
+                .expect("listed")
+                .id()
+                .as_str(),
+            "small-lite"
+        );
     }
 }

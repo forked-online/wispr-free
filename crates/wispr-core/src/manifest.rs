@@ -4,7 +4,7 @@ use std::collections::HashSet;
 use std::fmt;
 
 pub(crate) const MAX_MANIFEST_BYTES: usize = 1024 * 1024;
-const MAX_FILE_BYTES: u64 = 2 * 1024 * 1024 * 1024;
+pub(crate) const MAX_FILE_BYTES: u64 = 2 * 1024 * 1024 * 1024;
 
 #[derive(Clone, Copy, Debug, Deserialize, Eq, Hash, PartialEq, Serialize)]
 #[serde(rename_all = "lowercase")]
@@ -631,7 +631,7 @@ fn invalid(field: &str, reason: &str) -> CoreError {
     CoreError::InvalidManifest(format!("{field}: {reason}"))
 }
 
-fn valid_language_tag(language: &str) -> bool {
+pub(crate) fn valid_language_tag(language: &str) -> bool {
     let mut subtags = language.split('-');
     let Some(primary) = subtags.next() else {
         return false;
@@ -644,7 +644,7 @@ fn valid_language_tag(language: &str) -> bool {
         })
 }
 
-fn is_lower_hex(value: &str) -> bool {
+pub(crate) fn is_lower_hex(value: &str) -> bool {
     value
         .bytes()
         .all(|b| b.is_ascii_digit() || (b'a'..=b'f').contains(&b))

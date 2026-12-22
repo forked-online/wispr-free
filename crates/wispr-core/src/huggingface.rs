@@ -1,0 +1,1067 @@
+//! Adding a speech model from a Hugging Face link (#127). Only huggingface.co, pinned to the
+//! commit Hugging Face names for the link; the result is an ordinary `ModelEntry`, checked like
+//! a list entry, that the existing download installs.
+use crate::manifest::{
+    is_lower_hex, valid_language_tag, ModelEntry, ModelId, MAX_FILE_BYTES, MAX_MANIFEST_BYTES,
+};
+use serde::Deserialize;
+use sha2::{Digest, Sha256};
+use std::collections::BTreeMap;
+use std::time::Duration;
+
+const HOST: &str = "https://huggingface.co";
+const TIMEOUT: Duration = Duration::from_secs(15);
+/// Small files Hugging Face gives no sha256 for (`tokens.txt`) are fetched at Check, up to this.
+pub const MAX_PREFETCH_BYTES: u64 = 4 * 1024 * 1024;
+const MAX_NAME_CHARS: usize = 40;
+
+/// Why a link can't be added. `kind` is the word the UI picks its message by.
+#[derive(Debug, PartialEq, Eq, thiserror::Error)]
+pub enum Problem {
+    #[error("not a Hugging Face model link")]
+    BadLink,
+    #[error("repository not found")]
+    NotFound,
+    #[error("repository is private")]
+    Private,
+    #[error("repository is gated")]
+    Gated,
+    #[error("Hugging Face named no commit")]
+    NoCommit,
+    #[error("a Whisper model")]
+    Whisper,
+    #[error("a Moonshine v1 model")]
+    MoonshineV1,
+    #[error("no speech model this app can run")]
+    NoEngine,
+    #[error("several models in different folders")]
+    SeveralModels,
+    #[error("files too large")]
+    TooLarge,
+    #[error("couldn't reach Hugging Face: {0}")]
+    Offline(String),
+    #[error("model already added")]
+    AlreadyAdded,
+    #[error("unexpected answer from Hugging Face: {0}")]
+    BadResponse(String),
+}
+
+impl Problem {
+    pub fn kind(&self) -> &'static str {
+        match self {
+            Self::BadLink => "badLink",
+            Self::NotFound => "notFound",
+            Self::Private => "private",
+            Self::Gated => "gated",
+            Self::NoCommit => "noCommit",
+            Self::Whisper => "whisper",
+            Self::MoonshineV1 => "moonshineV1",
+            Self::NoEngine => "noEngine",
+            Self::SeveralModels => "severalModels",
+            Self::TooLarge => "tooLarge",
+            Self::Offline(_) => "offline",
+            Self::AlreadyAdded => "alreadyAdded",
+            Self::BadResponse(_) => "badResponse",
+        }
+    }
+}
+
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct Link {
+    pub owner: String,
+    pub repo: String,
+    pub revision: String,
+    /// The one subfolder the link points into; `None` for the root or the whole repo.
+    pub dir: Option<String>,
+}
+
+/// A file of the repo tree. `sha256` is known only for LFS files.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct RepoFile {
+    pub path: String,
+    pub size: u64,
+    pub sha256: Option<String>,
+}
+
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct RepoInfo {
+    /// The 40-hex commit every file is pinned to.
+    pub sha: String,
+    pub license: Option<String>,
+    pub languages: Vec<String>,
+}
+
+/// The files of one model and its engine, as the `engine` object of a list entry.
+#[derive(Clone, Debug, PartialEq)]
+pub struct Detected {
+    pub engine: serde_json::Value,
+    pub files: Vec<RepoFile>,
+}
+
+/// `https://huggingface.co/<owner>/<repo>[/tree/<rev>[/<dir>] | /blob/<rev>/[<dir>/]<file>]`,
+/// or a bare `<owner>/<repo>`. Query and fragment are ignored.
+pub fn parse_link(link: &str) -> Result<Link, Problem> {
+    let link = link.trim();
+    let link = link.split(['?', '#']).next().unwrap_or(link);
+    let (path, bare) = match link.strip_prefix("https://huggingface.co/") {
+        Some(path) => (path.strip_suffix('/').unwrap_or(path), false),
+        None => (link, true),
+    };
+    let segments: Vec<&str> = path.split('/').collect();
+    if !segments.iter().all(|segment| plain_segment(segment)) {
+        return Err(Problem::BadLink);
+    }
+    let (owner, repo, revision, dir) = match segments.as_slice() {
+        [owner, repo] => (owner, repo, "main", None),
+        _ if bare => return Err(Problem::BadLink),
+        [owner, repo, "tree", revision] | [owner, repo, "blob", revision, _] => {
+            (owner, repo, *revision, None)
+        }
+        [owner, repo, "tree", revision, dir] | [owner, repo, "blob", revision, dir, _] => {
+            (owner, repo, *revision, Some((*dir).to_owned()))
+        }
+        _ => return Err(Problem::BadLink),
+    };
+    if !valid_name(owner) || !valid_name(repo) {
+        return Err(Problem::BadLink);
+    }
+    Ok(Link {
+        owner: (*owner).to_owned(),
+        repo: (*repo).to_owned(),
+        revision: revision.to_owned(),
+        dir,
+    })
+}
+
+/// No '%', so nothing can be decoded into a traversal later, and no empty or dot segments.
+fn plain_segment(segment: &str) -> bool {
+    !matches!(segment, "" | "." | "..")
+        && segment
+            .bytes()
+            .all(|b| b.is_ascii_alphanumeric() || matches!(b, b'.' | b'_' | b'-'))
+}
+
+/// `[A-Za-z0-9][A-Za-z0-9._-]{0,95}`
+fn valid_name(name: &str) -> bool {
+    name.len() <= 96
+        && name
+            .bytes()
+            .next()
+            .is_some_and(|b| b.is_ascii_alphanumeric())
+        && plain_segment(name)
+}
+
+#[derive(Deserialize)]
+struct RawTreeItem {
+    #[serde(rename = "type")]
+    kind: String,
+    path: String,
+    #[serde(default)]
+    size: u64,
+    #[serde(default)]
+    lfs: Option<RawLfs>,
+}
+
+#[derive(Deserialize)]
+struct RawLfs {
+    oid: String,
+    size: u64,
+}
+
+/// The files of `GET /api/models/<owner>/<repo>/tree/<sha>?recursive=true`.
+pub fn parse_tree(json: &str) -> Result<Vec<RepoFile>, Problem> {
+    let items: Vec<RawTreeItem> = serde_json::from_str(json).map_err(bad_response)?;
+    Ok(items
+        .into_iter()
+        .filter(|item| item.kind == "file")
+        .map(|item| match item.lfs {
+            Some(lfs) => RepoFile {
+                path: item.path,
+                size: lfs.size,
+                sha256: Some(lfs.oid),
+            },
+            None => RepoFile {
+                path: item.path,
+                size: item.size,
+                sha256: None,
+            },
+        })
+        .collect())
+}
+
+#[derive(Deserialize)]
+struct RawRevision {
+    #[serde(default)]
+    sha: Option<String>,
+    #[serde(default)]
+    private: bool,
+    /// `false`, or "auto" / "manual".
+    #[serde(default)]
+    gated: serde_json::Value,
+    #[serde(default)]
+    disabled: bool,
+    #[serde(default, rename = "cardData")]
+    card: Option<RawCard>,
+}
+
+#[derive(Default, Deserialize)]
+struct RawCard {
+    #[serde(default)]
+    license: serde_json::Value,
+    /// A string or a list of strings.
+    #[serde(default)]
+    language: serde_json::Value,
+}
+
+/// `GET /api/models/<owner>/<repo>/revision/<rev>`.
+pub fn parse_revision(json: &str) -> Result<RepoInfo, Problem> {
+    let raw: RawRevision = serde_json::from_str(json).map_err(bad_response)?;
+    if raw.disabled {
+        return Err(Problem::NotFound);
+    }
+    if raw.private {
+        return Err(Problem::Private);
+    }
+    if !matches!(
+        raw.gated,
+        serde_json::Value::Null | serde_json::Value::Bool(false)
+    ) {
+        return Err(Problem::Gated);
+    }
+    let sha = raw
+        .sha
+        .filter(|sha| sha.len() == 40 && is_lower_hex(sha))
+        .ok_or(Problem::NoCommit)?;
+    let card = raw.card.unwrap_or_default();
+    let license = card
+        .license
+        .as_str()
+        .map(str::trim)
+        .filter(|license| !license.is_empty())
+        .map(str::to_owned);
+    let tags: Vec<&str> = match &card.language {
+        serde_json::Value::String(tag) => vec![tag.as_str()],
+        serde_json::Value::Array(tags) => tags.iter().filter_map(|t| t.as_str()).collect(),
+        _ => Vec::new(),
+    };
+    let mut languages: Vec<String> = Vec::new();
+    for tag in tags.into_iter().filter(|tag| valid_language_tag(tag)) {
+        if !languages.iter().any(|known| known == tag) {
+            languages.push(tag.to_owned());
+        }
+    }
+    Ok(RepoInfo {
+        sha,
+        license,
+        languages,
+    })
+}
+
+enum Found {
+    Model(serde_json::Value, Vec<String>),
+    Whisper,
+    MoonshineV1,
+    Nothing,
+}
+
+/// The one model in `dir`, or in the only folder (root or one subfolder) that holds one.
+pub fn detect(repo: &str, files: &[RepoFile], dir: Option<&str>) -> Result<Detected, Problem> {
+    let mut folders: BTreeMap<Option<&str>, Vec<&str>> = BTreeMap::new();
+    for file in files {
+        let (folder, name) = match file.path.split_once('/') {
+            Some((folder, name)) if !name.contains('/') => (Some(folder), name),
+            Some(_) => continue,
+            None => (None, file.path.as_str()),
+        };
+        folders.entry(folder).or_default().push(name);
+    }
+    let found: Vec<(Option<&str>, Found)> = folders
+        .into_iter()
+        .filter(|(folder, _)| dir.is_none() || *folder == dir)
+        .map(|(folder, names)| (folder, classify(repo, &names)))
+        .collect();
+    let mut models = found.iter().filter_map(|(folder, found)| match found {
+        Found::Model(engine, names) => Some((folder, engine, names)),
+        _ => None,
+    });
+    let Some((folder, engine, names)) = models.next() else {
+        return Err(
+            if found
+                .iter()
+                .any(|(_, found)| matches!(found, Found::Whisper))
+            {
+                Problem::Whisper
+            } else if found
+                .iter()
+                .any(|(_, found)| matches!(found, Found::MoonshineV1))
+            {
+                Problem::MoonshineV1
+            } else {
+                Problem::NoEngine
+            },
+        );
+    };
+    if models.next().is_some() {
+        return Err(Problem::SeveralModels);
+    }
+    let paths: Vec<String> = names
+        .iter()
+        .map(|name| folder.map_or_else(|| name.clone(), |folder| format!("{folder}/{name}")))
+        .collect();
+    let mut chosen: Vec<RepoFile> = files
+        .iter()
+        .filter(|file| paths.contains(&file.path))
+        .cloned()
+        .collect();
+    chosen.sort_by(|a, b| a.path.cmp(&b.path));
+    let mut total = 0u64;
+    for file in &chosen {
+        total = total.checked_add(file.size).ok_or(Problem::TooLarge)?;
+        if file.size > MAX_FILE_BYTES || total > MAX_FILE_BYTES {
+            return Err(Problem::TooLarge);
+        }
+    }
+    Ok(Detected {
+        engine: engine.clone(),
+        files: chosen,
+    })
+}
+
+fn classify(repo: &str, names: &[&str]) -> Found {
+    // The int8 variant when there is one, else the first by name.
+    let pick = |prefix: &str, suffix: &str| -> Option<&str> {
+        let mut candidates: Vec<&str> = names
+            .iter()
+            .copied()
+            .filter(|name| name.starts_with(prefix) && name.ends_with(suffix))
+            .collect();
+        candidates.sort_unstable();
+        candidates
+            .iter()
+            .find(|name| name.contains(".int8."))
+            .or(candidates.first())
+            .copied()
+    };
+    let has = |name: &str| names.contains(&name);
+    // An ONNX file may keep its weights beside it, as the float Parakeet does.
+    let with_data = |roles: &[&str]| -> Vec<String> {
+        let mut files: Vec<String> = roles.iter().map(|role| (*role).to_owned()).collect();
+        for role in roles {
+            let stem = role.strip_suffix(".onnx").unwrap_or(role);
+            for data in [
+                format!("{stem}.weights"),
+                format!("{role}.data"),
+                format!("{stem}.data"),
+            ] {
+                if has(&data) && !files.contains(&data) {
+                    files.push(data);
+                }
+            }
+        }
+        files
+    };
+    if has("tokens.txt") {
+        if let (Some(encoder), Some(decoder), Some(joiner)) = (
+            pick("encoder", ".onnx"),
+            pick("decoder", ".onnx"),
+            pick("joiner", ".onnx"),
+        ) {
+            return Found::Model(
+                serde_json::json!({"type": "nemo-transducer", "encoder": encoder, "decoder": decoder, "joiner": joiner, "tokens": "tokens.txt"}),
+                with_data(&[encoder, decoder, joiner, "tokens.txt"]),
+            );
+        }
+        if let (Some(encoder), Some(decoder)) = (
+            pick("encoder_model", ".ort"),
+            pick("decoder_model_merged", ".ort"),
+        ) {
+            return Found::Model(
+                serde_json::json!({"type": "moonshine-v2", "encoder": encoder, "merged_decoder": decoder, "tokens": "tokens.txt"}),
+                with_data(&[encoder, decoder, "tokens.txt"]),
+            );
+        }
+        if let Some(model) = pick("model", ".onnx") {
+            let kind = if repo.to_ascii_lowercase().contains("omnilingual") {
+                "omnilingual-ctc"
+            } else {
+                "nemo-ctc"
+            };
+            return Found::Model(
+                serde_json::json!({"type": kind, "model": model, "tokens": "tokens.txt"}),
+                with_data(&[model, "tokens.txt"]),
+            );
+        }
+    }
+    let any = |test: &dyn Fn(&str) -> bool| names.iter().any(|name| test(name));
+    if any(&|n| n.contains("-encoder") && n.ends_with(".onnx"))
+        && any(&|n| n.contains("-decoder") && n.ends_with(".onnx"))
+        && any(&|n| n.ends_with("-tokens.txt"))
+    {
+        return Found::Whisper;
+    }
+    if has("preprocess.onnx") && pick("encode", ".onnx").is_some() {
+        return Found::MoonshineV1;
+    }
+    Found::Nothing
+}
+
+/// `hf-` and the repo name, lowercased, every other character a single '-', at most 64 bytes.
+pub fn model_id(repo: &str) -> Result<ModelId, Problem> {
+    let mut id = String::from("hf-");
+    for c in repo.chars() {
+        let c = c.to_ascii_lowercase();
+        if c.is_ascii_lowercase() || c.is_ascii_digit() {
+            id.push(c);
+        } else if !id.ends_with('-') {
+            id.push('-');
+        }
+    }
+    id.truncate(64);
+    let id = id.trim_end_matches('-').to_owned();
+    ModelId::try_from(id).map_err(|_| Problem::BadLink)
+}
+
+/// The sha256 of a file fetched at Check; its size must be the one the tree gave.
+pub fn verify_prefetched(bytes: &[u8], expected: u64) -> Result<String, Problem> {
+    if expected > MAX_PREFETCH_BYTES {
+        return Err(Problem::TooLarge);
+    }
+    if u64::try_from(bytes.len()).ok() != Some(expected) {
+        return Err(Problem::BadResponse(
+            "file size differs from the tree".into(),
+        ));
+    }
+    Ok(Sha256::digest(bytes)
+        .iter()
+        .map(|byte| format!("{byte:02x}"))
+        .collect())
+}
+
+/// The repo name without the "sherpa-onnx-" prefix most such repos share, cut to 40 characters
+/// and never ending on a separator.
+fn display_name(repo: &str) -> String {
+    let name = repo
+        .strip_prefix("sherpa-onnx-")
+        .filter(|rest| !rest.is_empty())
+        .unwrap_or(repo);
+    let cut: String = name.chars().take(MAX_NAME_CHARS).collect();
+    cut.trim_end_matches(['-', '_', '.']).to_owned()
+}
+
+/// The list entry for a detected model whose files all have their sha256.
+pub fn build_entry(
+    link: &Link,
+    info: &RepoInfo,
+    detected: &Detected,
+) -> Result<ModelEntry, Problem> {
+    let files = detected
+        .files
+        .iter()
+        .map(|file| {
+            let sha256 = file
+                .sha256
+                .as_deref()
+                .ok_or_else(|| Problem::BadResponse(format!("no sha256 for {}", file.path)))?;
+            let name = file.path.rsplit('/').next().unwrap_or(&file.path);
+            Ok(serde_json::json!({
+                "name": name,
+                "url": format!("{HOST}/{}/{}/resolve/{}/{}", link.owner, link.repo, info.sha, file.path),
+                "sha256": sha256,
+                "size_bytes": file.size,
+            }))
+        })
+        .collect::<Result<Vec<_>, Problem>>()?;
+    let languages = if info.languages.is_empty() {
+        vec!["und".to_owned()]
+    } else {
+        info.languages.clone()
+    };
+    let entry = serde_json::json!({
+        "id": model_id(&link.repo)?.as_str(),
+        "tier": "standard",
+        "status": "testing",
+        "name": display_name(&link.repo),
+        "languages": languages,
+        "license": info.license.as_deref().unwrap_or("unknown"),
+        "attribution": format!("{}/{} on Hugging Face", link.owner, link.repo),
+        "recommend_min_ram_bytes": null,
+        "engine": detected.engine,
+        "files": files,
+    });
+    ModelEntry::parse(&entry.to_string()).map_err(|error| Problem::BadResponse(error.to_string()))
+}
+
+/// Asks Hugging Face about `link` and builds the entry to download. Only when the user taps
+/// Check: HTTPS only, 15 s per request, API answers at most 1 MiB and never redirected.
+pub fn check(link: &str, is_installed: &dyn Fn(&ModelId) -> bool) -> Result<ModelEntry, Problem> {
+    check_at(HOST, false, link, is_installed)
+}
+
+fn check_at(
+    base: &str,
+    allow_http: bool,
+    link: &str,
+    is_installed: &dyn Fn(&ModelId) -> bool,
+) -> Result<ModelEntry, Problem> {
+    let link = parse_link(link)?;
+    if is_installed(&model_id(&link.repo)?) {
+        return Err(Problem::AlreadyAdded);
+    }
+    let api_limit = u64::try_from(MAX_MANIFEST_BYTES).map_err(|_| Problem::TooLarge)?;
+    let api = agent(allow_http, 0);
+    let repo = format!("{base}/api/models/{}/{}", link.owner, link.repo);
+    let info = parse_revision(&text(get(
+        &api,
+        &format!("{repo}/revision/{}", link.revision),
+        api_limit,
+    )?)?)?;
+    let tree = parse_tree(&text(get(
+        &api,
+        &format!("{repo}/tree/{}?recursive=true", info.sha),
+        api_limit,
+    )?)?)?;
+    let mut detected = detect(&link.repo, &tree, link.dir.as_deref())?;
+    // `resolve` answers with a same-host redirect to the file.
+    let files = agent(allow_http, 5);
+    for file in detected
+        .files
+        .iter_mut()
+        .filter(|file| file.sha256.is_none())
+    {
+        if file.size > MAX_PREFETCH_BYTES {
+            return Err(Problem::TooLarge);
+        }
+        let url = format!(
+            "{base}/{}/{}/resolve/{}/{}",
+            link.owner, link.repo, info.sha, file.path
+        );
+        let bytes = get(&files, &url, MAX_PREFETCH_BYTES)?;
+        file.sha256 = Some(verify_prefetched(&bytes, file.size)?);
+    }
+    build_entry(&link, &info, &detected)
+}
+
+fn agent(allow_http: bool, max_redirects: u32) -> ureq::Agent {
+    ureq::Agent::config_builder()
+        .https_only(!allow_http)
+        .http_status_as_error(false)
+        .max_redirects(max_redirects)
+        .timeout_global(Some(TIMEOUT))
+        .build()
+        .into()
+}
+
+fn get(agent: &ureq::Agent, url: &str, limit: u64) -> Result<Vec<u8>, Problem> {
+    let response = agent.get(url).call().map_err(|error| transport(&error))?;
+    let status = response.status().as_u16();
+    // Hugging Face answers 401 for a repo that doesn't exist, as for a private one.
+    if matches!(status, 401 | 403 | 404) {
+        return Err(Problem::NotFound);
+    }
+    if !(200..=299).contains(&status) {
+        return Err(Problem::BadResponse(format!("status {status}")));
+    }
+    let too_large = || Problem::BadResponse(format!("answer exceeds {limit} bytes"));
+    let content_length = response
+        .headers()
+        .get("content-length")
+        .and_then(|value| value.to_str().ok())
+        .and_then(|value| value.trim().parse::<u64>().ok());
+    if content_length.is_some_and(|length| length > limit) {
+        return Err(too_large());
+    }
+    response
+        .into_body()
+        .into_with_config()
+        .limit(limit)
+        .read_to_vec()
+        .map_err(|error| match error {
+            ureq::Error::BodyExceedsLimit(_) => too_large(),
+            error => transport(&error),
+        })
+}
+
+fn text(bytes: Vec<u8>) -> Result<String, Problem> {
+    String::from_utf8(bytes).map_err(|_| Problem::BadResponse("answer is not UTF-8".into()))
+}
+
+fn bad_response(error: serde_json::Error) -> Problem {
+    Problem::BadResponse(error.to_string())
+}
+
+/// Never formats the ureq error itself, in line with `catalog.rs`.
+fn transport(error: &ureq::Error) -> Problem {
+    let cause = match error {
+        ureq::Error::Timeout(_) => "timed out",
+        ureq::Error::HostNotFound => "host not found",
+        ureq::Error::ConnectionFailed => "connection failed",
+        ureq::Error::Io(_) => "connection error",
+        ureq::Error::Tls(_) | ureq::Error::Rustls(_) => "secure connection failed",
+        ureq::Error::TooManyRedirects | ureq::Error::RedirectFailed => {
+            return Problem::BadResponse("redirect refused".into())
+        }
+        ureq::Error::RequireHttpsOnly(_) => "plain http refused",
+        _ => "request failed",
+    };
+    Problem::Offline(cause.into())
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::manifest::{Engine, Status, Tier};
+    use sha2::{Digest, Sha256};
+    use std::io::{Read, Write};
+    use std::net::TcpListener;
+    use std::thread;
+
+    const V3: &str = "sherpa-onnx-nemo-parakeet-tdt-0.6b-v3-int8";
+    const MOON2: &str = "sherpa-onnx-moonshine-tiny-en-quantized-2026-02-27";
+    const HI: &str = "sherpa-onnx-indicconformer-hi-ctc-int8";
+    const OMNI: &str = "sherpa-onnx-omnilingual-asr-1600-languages-300M-ctc-int8-2025-11-12";
+    const WHISPER: &str = "sherpa-onnx-whisper-tiny.en";
+    const MOON1: &str = "sherpa-onnx-moonshine-tiny-en-int8";
+    const V2_FLOAT: &str = "sherpa-onnx-nemo-parakeet-tdt-0.6b-v2";
+    const HI_SHA: &str = "a8ffc1367991f55519533c4f83f5bc383a7a35a4";
+
+    /// The real listings, saved from the Hugging Face API on 2026-12-23.
+    fn fixture(repo: &str, kind: &str) -> String {
+        let path = format!(
+            "{}/tests/fixtures/hf/{repo}.{kind}.json",
+            env!("CARGO_MANIFEST_DIR")
+        );
+        std::fs::read_to_string(path).expect("fixture")
+    }
+
+    fn tree(repo: &str) -> Vec<RepoFile> {
+        parse_tree(&fixture(repo, "tree")).expect("tree")
+    }
+
+    fn link(owner: &str, repo: &str, revision: &str, dir: Option<&str>) -> Link {
+        Link {
+            owner: owner.into(),
+            repo: repo.into(),
+            revision: revision.into(),
+            dir: dir.map(str::to_owned),
+        }
+    }
+
+    fn names(detected: &Detected) -> Vec<&str> {
+        detected.files.iter().map(|f| f.path.as_str()).collect()
+    }
+
+    #[test]
+    fn accepts_every_link_form() {
+        let cases = [
+            (
+                "https://huggingface.co/csukuangfj/sherpa-onnx-whisper-tiny.en",
+                link("csukuangfj", WHISPER, "main", None),
+            ),
+            (
+                "  https://huggingface.co/a/b/  ",
+                link("a", "b", "main", None),
+            ),
+            (
+                "https://huggingface.co/a/b?library=x#top",
+                link("a", "b", "main", None),
+            ),
+            (
+                "https://huggingface.co/a/b/tree/v1",
+                link("a", "b", "v1", None),
+            ),
+            (
+                "https://huggingface.co/a/b/tree/main/int8",
+                link("a", "b", "main", Some("int8")),
+            ),
+            (
+                "https://huggingface.co/a/b/blob/main/tokens.txt",
+                link("a", "b", "main", None),
+            ),
+            (
+                "https://huggingface.co/a/b/blob/0123abc/int8/model.onnx",
+                link("a", "b", "0123abc", Some("int8")),
+            ),
+            (
+                "Some-Owner/repo_1.x",
+                link("Some-Owner", "repo_1.x", "main", None),
+            ),
+        ];
+        for (text, expected) in cases {
+            assert_eq!(parse_link(text), Ok(expected), "{text}");
+        }
+    }
+
+    #[test]
+    fn refuses_traversal_percent_other_hosts_and_bad_names() {
+        let long = "a".repeat(97);
+        let cases = [
+            "",
+            "a",
+            "a/b/c",
+            "https://huggingface.co/a",
+            "https://huggingface.co/a/b/tree/main/../x",
+            "https://huggingface.co/a/b/tree/../x",
+            "https://huggingface.co/a/b/tree/main/%2e%2e",
+            "https://huggingface.co/a/b/tree/main/x/y",
+            "https://huggingface.co/a/b/resolve/main/x",
+            "https://huggingface.co/a//b",
+            "https://example.com/a/b",
+            "http://huggingface.co/a/b",
+            "https://huggingface.co.evil.com/a/b",
+            "huggingface.co/a/b",
+            "-a/b",
+            ".a/b",
+            "a/b c",
+            &format!("{long}/b"),
+        ];
+        for text in cases {
+            assert_eq!(parse_link(text), Err(Problem::BadLink), "{text}");
+        }
+    }
+
+    #[test]
+    fn detects_the_four_engines_in_the_real_trees() {
+        let v3 = detect(V3, &tree(V3), None).expect("transducer");
+        assert_eq!(v3.engine["type"], "nemo-transducer");
+        assert_eq!(v3.engine["encoder"], "encoder.int8.onnx");
+        assert_eq!(v3.engine["joiner"], "joiner.int8.onnx");
+        assert_eq!(
+            names(&v3),
+            [
+                "decoder.int8.onnx",
+                "encoder.int8.onnx",
+                "joiner.int8.onnx",
+                "tokens.txt"
+            ]
+        );
+        let moon = detect(MOON2, &tree(MOON2), None).expect("moonshine v2");
+        assert_eq!(moon.engine["type"], "moonshine-v2");
+        assert_eq!(moon.engine["merged_decoder"], "decoder_model_merged.ort");
+        assert_eq!(names(&moon).len(), 3);
+        let hi = detect(HI, &tree(HI), None).expect("ctc");
+        assert_eq!(
+            hi.engine,
+            serde_json::json!({"type":"nemo-ctc","model":"model.int8.onnx","tokens":"tokens.txt"})
+        );
+        let omni = detect(OMNI, &tree(OMNI), None).expect("omnilingual");
+        assert_eq!(omni.engine["type"], "omnilingual-ctc");
+        let tokens = hi
+            .files
+            .iter()
+            .find(|f| f.path == "tokens.txt")
+            .expect("tokens");
+        assert_eq!(
+            (tokens.size, tokens.sha256.as_deref()),
+            (2700, None),
+            "not LFS"
+        );
+        let model = hi
+            .files
+            .iter()
+            .find(|f| f.path == "model.int8.onnx")
+            .expect("model");
+        assert_eq!(
+            model.sha256.as_deref(),
+            Some("00da0b531b40ca5e85047d228be4737d3d2b2a7c3b02cb47b43c74a512a7db3e")
+        );
+    }
+
+    #[test]
+    fn prefers_int8_when_float_files_sit_beside_them() {
+        let mut files = tree(V3);
+        for name in ["encoder.onnx", "decoder.onnx", "joiner.onnx"] {
+            files.push(RepoFile {
+                path: name.into(),
+                size: 10,
+                sha256: Some("0".repeat(64)),
+            });
+        }
+        let detected = detect(V3, &files, None).expect("transducer");
+        assert_eq!(detected.engine["decoder"], "decoder.int8.onnx");
+        assert!(names(&detected).iter().all(|n| !n.ends_with("r.onnx")));
+    }
+
+    #[test]
+    fn whisper_and_moonshine_v1_are_named_but_refused() {
+        assert_eq!(detect(WHISPER, &tree(WHISPER), None), Err(Problem::Whisper));
+        assert_eq!(detect(MOON1, &tree(MOON1), None), Err(Problem::MoonshineV1));
+        let readme = [RepoFile {
+            path: "README.md".into(),
+            size: 1,
+            sha256: None,
+        }];
+        assert_eq!(detect("x", &readme, None), Err(Problem::NoEngine));
+    }
+
+    #[test]
+    fn the_float_model_with_external_weights_is_too_large() {
+        assert_eq!(
+            detect(V2_FLOAT, &tree(V2_FLOAT), None),
+            Err(Problem::TooLarge)
+        );
+    }
+
+    #[test]
+    fn models_in_two_folders_need_a_folder_link() {
+        let mut files = tree(V3);
+        files.extend(tree(MOON2).into_iter().map(|mut f| {
+            f.path = format!("moon/{}", f.path);
+            f
+        }));
+        assert_eq!(detect(V3, &files, None), Err(Problem::SeveralModels));
+        let moon = detect(V3, &files, Some("moon")).expect("one folder");
+        assert_eq!(moon.engine["type"], "moonshine-v2");
+        assert!(names(&moon).iter().all(|n| n.starts_with("moon/")));
+        assert_eq!(detect(V3, &files, Some("none")), Err(Problem::NoEngine));
+    }
+
+    #[test]
+    fn ids_are_slugs_of_the_repo_name() {
+        let id = |repo: &str| model_id(repo).expect("id").to_string();
+        assert_eq!(id(V3), "hf-sherpa-onnx-nemo-parakeet-tdt-0-6b-v3-int8");
+        assert_eq!(id("A..B__c-"), "hf-a-b-c");
+        let long = id(&format!("{}-{}", "a".repeat(59), "b".repeat(30)));
+        assert!(long.len() <= 64 && !long.ends_with('-'), "{long}");
+    }
+
+    #[test]
+    fn entries_fall_back_to_und_and_unknown_and_are_testing() {
+        let info = RepoInfo {
+            sha: HI_SHA.into(),
+            license: None,
+            languages: Vec::new(),
+        };
+        let mut detected = detect(HI, &tree(HI), None).expect("ctc");
+        for file in &mut detected.files {
+            file.sha256.get_or_insert_with(|| "1".repeat(64));
+        }
+        let entry =
+            build_entry(&link("daxpatel235", HI, "main", None), &info, &detected).expect("entry");
+        assert_eq!(
+            entry.id().as_str(),
+            "hf-sherpa-onnx-indicconformer-hi-ctc-int8"
+        );
+        assert_eq!(
+            (entry.status(), entry.tier()),
+            (Status::Testing, Tier::Standard)
+        );
+        assert_eq!(entry.languages(), ["und"]);
+        assert_eq!(entry.license(), "unknown");
+        // The common "sherpa-onnx-" prefix says nothing about the model.
+        assert_eq!(entry.name(), Some("indicconformer-hi-ctc-int8"));
+        assert_eq!(
+            entry.attribution(),
+            format!("daxpatel235/{HI} on Hugging Face")
+        );
+        assert_eq!(entry.recommend_min_ram_bytes(), None);
+        assert!(matches!(entry.engine(), Engine::NemoCtc { .. }));
+        assert_eq!(
+            entry.files()[0].url().as_str(),
+            format!("https://huggingface.co/daxpatel235/{HI}/resolve/{HI_SHA}/model.int8.onnx")
+        );
+        let card = parse_revision(&fixture(V3, "revision")).expect("revision");
+        assert_eq!(card.license.as_deref(), Some("cc-by-4.0"));
+        assert!(card.languages.contains(&"en".to_owned()) && card.languages.len() == 25);
+        let long = RepoInfo {
+            sha: HI_SHA.into(),
+            license: Some("mit".into()),
+            languages: vec!["hi".into()],
+        };
+        let entry = build_entry(&link("o", &"x".repeat(50), "main", None), &long, &detected)
+            .expect("entry");
+        assert_eq!(entry.name().map(|n| n.chars().count()), Some(40));
+        // Cut at 40 characters, a name never ends on a separator.
+        let cut = build_entry(
+            &link(
+                "o",
+                &format!("{}-{}", "a".repeat(39), "b".repeat(5)),
+                "main",
+                None,
+            ),
+            &long,
+            &detected,
+        )
+        .expect("entry");
+        assert_eq!(cut.name(), Some("a".repeat(39).as_str()));
+        assert_eq!(
+            (entry.languages(), entry.license()),
+            (&["hi".to_owned()][..], "mit")
+        );
+    }
+
+    #[test]
+    fn revision_refuses_private_gated_and_missing_commits_and_drops_bad_tags() {
+        let sha = format!("\"sha\":\"{HI_SHA}\"");
+        let parse = |body: String| parse_revision(&body);
+        assert_eq!(
+            parse(format!("{{{sha},\"private\":true}}")),
+            Err(Problem::Private)
+        );
+        assert_eq!(
+            parse(format!("{{{sha},\"gated\":\"manual\"}}")),
+            Err(Problem::Gated)
+        );
+        assert_eq!(
+            parse(format!("{{{sha},\"disabled\":true}}")),
+            Err(Problem::NotFound)
+        );
+        assert_eq!(parse("{\"private\":false}".into()), Err(Problem::NoCommit));
+        assert_eq!(parse("{\"sha\":\"main\"}".into()), Err(Problem::NoCommit));
+        let info = parse(format!(
+            "{{{sha},\"gated\":false,\"cardData\":{{\"language\":\"multilingual\",\"license\":\" \"}}}}"
+        ))
+        .expect("public");
+        assert_eq!((info.languages.len(), info.license), (0, None));
+    }
+
+    #[test]
+    fn prefetched_files_must_match_the_tree_size_and_stay_small() {
+        let digest = verify_prefetched(b"abc", 3).expect("hash");
+        assert_eq!(
+            digest,
+            "ba7816bf8f01cfea414140de5dae2223b00361a396177a9cb410ff61f20015ad"
+        );
+        assert!(matches!(
+            verify_prefetched(b"abc", 4),
+            Err(Problem::BadResponse(_))
+        ));
+        assert_eq!(
+            verify_prefetched(b"", MAX_PREFETCH_BYTES + 1),
+            Err(Problem::TooLarge)
+        );
+    }
+
+    /// Serves each request by the first route whose path prefix matches; 404 otherwise.
+    fn serve(routes: Vec<(String, String, Vec<u8>)>) -> String {
+        let listener = TcpListener::bind("127.0.0.1:0").expect("listener");
+        let address = listener.local_addr().expect("address");
+        thread::spawn(move || {
+            for stream in listener.incoming() {
+                let mut stream = stream.expect("accept");
+                let mut request = [0u8; 4096];
+                let read = stream.read(&mut request).expect("request");
+                let request = String::from_utf8_lossy(&request[..read]);
+                let path = request.split(' ').nth(1).unwrap_or("").to_owned();
+                let (head, body) = routes
+                    .iter()
+                    .find(|(prefix, _, _)| path.starts_with(prefix.as_str()))
+                    .map(|(_, head, body)| (head.clone(), body.clone()))
+                    .unwrap_or_else(|| (status("404 Not Found", 0), Vec::new()));
+                stream.write_all(head.as_bytes()).expect("head");
+                let _ = stream.write_all(&body);
+            }
+        });
+        format!("http://{address}")
+    }
+
+    fn status(line: &str, length: usize) -> String {
+        format!("HTTP/1.1 {line}\r\nContent-Length: {length}\r\nConnection: close\r\n\r\n")
+    }
+
+    fn ok(prefix: &str, body: Vec<u8>) -> (String, String, Vec<u8>) {
+        (prefix.into(), status("200 OK", body.len()), body)
+    }
+
+    const API: &str = "/api/models/daxpatel235/sherpa-onnx-indicconformer-hi-ctc-int8";
+    const LINK: &str = "https://huggingface.co/daxpatel235/sherpa-onnx-indicconformer-hi-ctc-int8";
+
+    fn nothing_installed(_: &ModelId) -> bool {
+        false
+    }
+
+    #[test]
+    fn checks_revision_then_tree_then_prefetches_tokens() {
+        let tokens = vec![b't'; 2700];
+        let resolve = format!("/daxpatel235/{HI}/resolve/{HI_SHA}/tokens.txt");
+        let base = serve(vec![
+            ok(&format!("{API}/revision/main"), fixture(HI, "revision").into_bytes()),
+            ok(&format!("{API}/tree/{HI_SHA}?recursive=true"), fixture(HI, "tree").into_bytes()),
+            (resolve, "HTTP/1.1 307 Temporary Redirect\r\nLocation: /cache/tokens.txt\r\nContent-Length: 0\r\nConnection: close\r\n\r\n".into(), Vec::new()),
+            ok("/cache/tokens.txt", tokens.clone()),
+        ]);
+        let entry = check_at(&base, true, LINK, &nothing_installed).expect("entry");
+        assert_eq!(
+            entry.id().as_str(),
+            "hf-sherpa-onnx-indicconformer-hi-ctc-int8"
+        );
+        assert_eq!(
+            (entry.languages(), entry.license()),
+            (&["hi".to_owned()][..], "mit")
+        );
+        let tokens_file = entry
+            .files()
+            .iter()
+            .find(|f| f.name().as_str() == "tokens.txt")
+            .expect("tokens");
+        let digest: String = Sha256::digest(&tokens)
+            .iter()
+            .map(|b| format!("{b:02x}"))
+            .collect();
+        assert_eq!(tokens_file.sha256().as_str(), digest);
+        assert_eq!(tokens_file.size_bytes(), 2700);
+    }
+
+    #[test]
+    fn refuses_private_gated_missing_oversized_and_redirected_answers() {
+        let revision =
+            |body: String| serve(vec![ok(&format!("{API}/revision/main"), body.into_bytes())]);
+        let check = |base: String| check_at(&base, true, LINK, &nothing_installed);
+        assert_eq!(
+            check(revision(format!(
+                "{{\"sha\":\"{HI_SHA}\",\"private\":true}}"
+            ))),
+            Err(Problem::Private)
+        );
+        assert_eq!(
+            check(revision(format!(
+                "{{\"sha\":\"{HI_SHA}\",\"gated\":\"auto\"}}"
+            ))),
+            Err(Problem::Gated)
+        );
+        assert_eq!(check(serve(Vec::new())), Err(Problem::NotFound));
+        let unauthorized = serve(vec![(
+            API.into(),
+            status("401 Unauthorized", 0),
+            Vec::new(),
+        )]);
+        assert_eq!(check(unauthorized), Err(Problem::NotFound));
+        assert!(matches!(
+            check(revision(" ".repeat(1024 * 1024 + 1))),
+            Err(Problem::BadResponse(_))
+        ));
+        let redirect = serve(vec![(
+            API.into(),
+            "HTTP/1.1 302 Found\r\nLocation: /elsewhere\r\nContent-Length: 0\r\nConnection: close\r\n\r\n".into(),
+            Vec::new(),
+        )]);
+        assert!(matches!(check(redirect), Err(Problem::BadResponse(_))));
+        assert!(matches!(
+            check_at(&serve(Vec::new()), false, LINK, &nothing_installed),
+            Err(Problem::Offline(_))
+        ));
+        let closed = TcpListener::bind("127.0.0.1:0").expect("listener");
+        let offline = format!("http://{}", closed.local_addr().expect("address"));
+        drop(closed);
+        assert!(matches!(check(offline), Err(Problem::Offline(_))));
+    }
+
+    #[test]
+    fn an_installed_id_is_refused_before_any_network() {
+        let closed = TcpListener::bind("127.0.0.1:0").expect("listener");
+        let offline = format!("http://{}", closed.local_addr().expect("address"));
+        drop(closed);
+        assert_eq!(
+            check_at(&offline, true, LINK, &|_| true),
+            Err(Problem::AlreadyAdded)
+        );
+        assert_eq!(
+            check_at(&offline, true, "bad link", &|_| true),
+            Err(Problem::BadLink)
+        );
+    }
+
+    #[test]
+    fn the_real_api_is_huggingface_over_https() {
+        assert_eq!(HOST, "https://huggingface.co");
+    }
+}
