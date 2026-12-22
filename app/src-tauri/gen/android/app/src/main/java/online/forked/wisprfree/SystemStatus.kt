@@ -21,7 +21,9 @@ internal fun statusFields(
   manufacturer: String,
   androidVersion: Int,
   freeBytes: Long,
-): Map<String, Any> = mapOf(
+  /** VmRSS summed over the app's processes; null when none could be read. */
+  appRamBytes: Long?,
+): Map<String, Any?> = mapOf(
   "platform" to "android",
   "accessibilityEnabled" to accessibilityEnabled,
   "microphone" to microphone,
@@ -29,4 +31,5 @@ internal fun statusFields(
   "vendor" to manufacturer.lowercase(),
   "androidVersion" to androidVersion,
   "freeBytes" to freeBytes,
+  "appRamBytes" to appRamBytes,
 )

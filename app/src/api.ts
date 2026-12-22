@@ -22,6 +22,8 @@ export interface ModelView {
   inCatalog: boolean;
   /** Transcription time from the last "Compare on your phone"; absent until measured. */
   measuredMs?: number;
+  /** Peak memory from the last "Compare on your phone"; absent until measured or when not reported. */
+  peakBytes?: number;
 }
 
 /** One model's result in "Compare on your phone". The text is shown, never saved. */
@@ -103,6 +105,12 @@ export interface SystemStatus {
   androidVersion: number;
   /** null on desktop: unknown. */
   freeBytes: number | null;
+  /** From /proc/meminfo; null when it can't be read. */
+  ramTotalBytes: number | null;
+  /** null when unreadable, or on kernels without MemAvailable. */
+  ramAvailableBytes: number | null;
+  /** All of the app's processes together. null on desktop, or when none could be read. */
+  appRamBytes: number | null;
 }
 
 export function isApiError(value: unknown): value is ApiError {

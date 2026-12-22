@@ -1,11 +1,13 @@
 import { useEffect, useRef, useState } from "react";
 import { useAction, type Download } from "./actions";
 import {
-  activateModel, compareCancel, compareRecord, compareRun, deleteModel, keepScreenOn, refreshCatalog,
-  type CompareRow, type CompareRun, type ModelView,
+  activateModel, compareCancel, compareRecord, compareRun, deleteModel, keepScreenOn, refreshCatalog, systemStatus,
+  type CompareRow, type CompareRun, type ModelView, type SystemStatus,
 } from "./api";
-import { formatBytes, languageName, languageNames, modelInfo } from "./copy";
-import type { Setup } from "./setup";
+import {
+  formatBytes, languageName, languageNames, MEASURE_HINT, memoryText, memoryWarning, modelInfo, ramText, UNKNOWN,
+} from "./copy";
+import { memoryNeed, spaceNeeded, type Setup } from "./setup";
 import { BackButton, DownloadProgress, DownloadResult, Notice, Title } from "./ui";
 
 interface Props {
@@ -17,10 +19,11 @@ interface Props {
 const TABS = [["mine", "My models"], ["catalog", "Catalog"], ["compare", "Compare"]] as const;
 /** The same limit as COMPARE_MAX_SECONDS in SystemPlugin.kt. */
 const COMPARE_MAX_MS = 15_000;
+const RESOURCES_POLL_MS = 3_000;
 type Tab = (typeof TABS)[number][0];
 
 export function Models({ setup, download, refresh, onBack }: Props & { onBack: () => void }) {
-  const { freeBytes } = setup.status;
+  const status = useLiveStatus(setup.status);
   const [tab, setTab] = useState<Tab>("catalog");
   const [language, setLanguage] = useState<string | null>(null);
   const [refreshFailed, setRefreshFailed] = useState(false);
@@ -54,10 +57,7 @@ export function Models({ setup, download, refresh, onBack }: Props & { onBack: (
       <header className="top"><BackButton onClick={onBack} /></header>
       <Title>Speech models</Title>
       <p className="lead">A speech model turns your voice into text, right on your phone. Keep one or several.</p>
-      <p className="storage">
-        <b>{formatBytes(setup.storageBytes)} used</b>
-        {freeBytes !== null && <span>{formatBytes(freeBytes)} free on your phone</span>}
-      </p>
+      <ResourcePanel status={status} storageBytes={setup.storageBytes} />
       <div className="chips" role="tablist" aria-label="Models">
         {TABS.map(([id, label]) => (
           <button key={id} type="button" role="tab" className="chip" aria-selected={tab === id}
@@ -85,7 +85,8 @@ export function Models({ setup, download, refresh, onBack }: Props & { onBack: (
       {tab === "compare" ? <Compare setup={setup} models={mine} refresh={refresh} /> : (
         <div className="cards">
           {shown.map((model) => (
-            <ModelCard key={model.id} model={model} setup={setup} download={download} refresh={refresh} />
+            <ModelCard key={model.id} model={model} setup={setup} download={download} refresh={refresh}
+              ramAvailableBytes={status.ramAvailableBytes} />
           ))}
         </div>
       )}
@@ -93,8 +94,51 @@ export function Models({ setup, download, refresh, onBack }: Props & { onBack: (
   );
 }
 
-function ModelCard({ model, setup, download, refresh }: Props & { model: ModelView }) {
+/** The status, asked again every 3 s while the screen is open; a slow answer skips ticks. */
+function useLiveStatus(initial: SystemStatus): SystemStatus {
+  const [status, setStatus] = useState(initial);
+  useEffect(() => {
+    let open = true;
+    let asking = false;
+    const timer = window.setInterval(() => {
+      if (asking) return;
+      asking = true;
+      systemStatus()
+        .then((next) => { if (open) setStatus(next); })
+        .catch((reason: unknown) => console.error(reason))
+        .finally(() => { asking = false; });
+    }, RESOURCES_POLL_MS);
+    return () => {
+      open = false;
+      window.clearInterval(timer);
+    };
+  }, []);
+  return status;
+}
+
+function ResourcePanel({ status, storageBytes }: { status: SystemStatus; storageBytes: number }) {
+  return (
+    <section className="storage" aria-label="Phone resources">
+      <dl className="facts">
+        <div><dt>Memory</dt><dd>{ramText(status.ramAvailableBytes, status.ramTotalBytes)}</dd></div>
+        <div><dt>Wispr Free uses</dt><dd>{status.appRamBytes === null ? UNKNOWN : formatBytes(status.appRamBytes)}</dd></div>
+        <div>
+          <dt>Storage</dt>
+          <dd>
+            <b>{formatBytes(storageBytes)} used</b>
+            {status.freeBytes !== null && <span> · {formatBytes(status.freeBytes)} free on your phone</span>}
+          </dd>
+        </div>
+      </dl>
+    </section>
+  );
+}
+
+function ModelCard({ model, setup, download, refresh, ramAvailableBytes }: Props & {
+  model: ModelView; ramAvailableBytes: number | null;
+}) {
   const { name, exactName, description } = modelInfo(model);
+  const need = memoryNeed(model, ramAvailableBytes);
   const action = useAction(refresh);
   const [confirming, setConfirming] = useState(false);
   const heading = useRef<HTMLHeadingElement>(null);
@@ -125,10 +169,14 @@ function ModelCard({ model, setup, download, refresh }: Props & { model: ModelVi
       <p className="exact">{exactName}</p>
       <p>{description}</p>
       <dl className="facts">
-        <div><dt>Size</dt><dd>{formatBytes(model.sizeBytes)}</dd></div>
+        <div><dt>Download</dt><dd>{formatBytes(model.sizeBytes)}</dd></div>
+        <div><dt>Disk</dt><dd>{formatBytes(spaceNeeded(model))}</dd></div>
+        <div><dt>Memory</dt><dd>{memoryText(need)}</dd></div>
         <div><dt>Language</dt><dd>{languageNames(model)}</dd></div>
         <div><dt>License</dt><dd>{model.license}</dd></div>
       </dl>
+      {!need.measured && downloaded && <p className="fine">{MEASURE_HINT}</p>}
+      {need.warn && ramAvailableBytes !== null && <p className="fine">{memoryWarning(ramAvailableBytes, need)}</p>}
       {model.measuredMs !== undefined && <p className="fine">{seconds(model.measuredMs)} on your phone</p>}
 
       {running && <DownloadProgress running={running} name={name} onCancel={() => void download.cancel()} />}

@@ -1,6 +1,6 @@
 import type { AiKeyErrorKind, AiProfile, AiProvider, ApiError, ModelView } from "./api";
 import type { DownloadOutcome } from "./actions";
-import { spaceNeeded } from "./setup";
+import { spaceNeeded, type MemoryNeed } from "./setup";
 
 interface ModelInfo {
   name: string;
@@ -57,6 +57,20 @@ export const languageNames = (model: ModelView): string => model.languages.map(l
 /** Counts in thousands, like Android's own storage screen. */
 export const formatBytes = (bytes: number): string =>
   bytes >= 1e9 ? `${(bytes / 1e9).toFixed(1)} GB` : `${Math.round(bytes / 1e6)} MB`;
+
+export const UNKNOWN = "unknown";
+
+export const ramText = (available: number | null, total: number | null): string =>
+  available !== null && total !== null ? `${formatBytes(available)} free of ${formatBytes(total)}`
+    : total !== null ? `${formatBytes(total)} in total` : UNKNOWN;
+
+export const memoryText = (need: MemoryNeed): string =>
+  need.measured ? `about ${formatBytes(need.bytes)}, measured on your phone` : `at least ${formatBytes(need.bytes)}`;
+
+export const MEASURE_HINT = "Compare models to measure it";
+
+export const memoryWarning = (available: number, need: MemoryNeed): string =>
+  `Your phone has ${formatBytes(available)} free; this model needs about ${formatBytes(need.bytes)}. It may be slow or close other apps.`;
 
 const ERRORS: Record<ApiError["kind"], string> = {
   network: "We couldn’t get the file. Check your internet connection, then try again.",
