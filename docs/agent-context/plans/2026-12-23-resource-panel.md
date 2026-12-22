@@ -1,6 +1,6 @@
 # Resource panel on the Models screen
 
-Issue: [#125](https://github.com/forked-online/wispr-free/issues/125), part of epic [#124](https://github.com/forked-online/wispr-free/issues/124). Owner: maintainer. Drafted 2026-12-23. Approval: **pending**.
+Issue: [#125](https://github.com/forked-online/wispr-free/issues/125), part of epic [#124](https://github.com/forked-online/wispr-free/issues/124). Owner: maintainer. Drafted 2026-12-23. Approval: **approved by the maintainer 2026-12-23**.
 
 ## WHAT
 
@@ -93,6 +93,6 @@ Red first, for each item:
   - The 4 existing engines first.
   - Panel only.
   - Resources first.
-- **Open, owner: maintainer:** approve this spec.
+- 2026-12-23: maintainer approved this spec ("Approved, go ahead").
 - **Unverified until the phone check:** that an app can read `/proc/<pid>/status` of its own `:dictation` process on OriginOS 6. Same uid, so expected yes. If not, the panel shows the main process only and labels it so.
 - Next: on approval, an Orca worker on agent-hub implements it on `feature/resource-panel` (Claude Opus 5.5, low effort). The laptop session reviews, checks and merges into `develop`.
