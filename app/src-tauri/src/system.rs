@@ -18,7 +18,28 @@ pub struct SystemStatus {
     android_version: u32,
     /// Free space for models. `None` on desktop, where reading it would need a dependency.
     free_bytes: Option<u64>,
+    /// From `/proc/meminfo`, filled in by Rust; `None` when it can't be read.
+    #[serde(default)]
+    ram_total_bytes: Option<u64>,
+    #[serde(default)]
+    ram_available_bytes: Option<u64>,
+    /// RAM all of the app's processes use now. Only Android reports it.
+    #[serde(default)]
+    app_ram_bytes: Option<u64>,
 }
+
+impl SystemStatus {
+    fn with_meminfo(self, meminfo: Option<&str>) -> Self {
+        let read = |key| meminfo.and_then(|text| crate::models::meminfo_bytes(text, key));
+        Self {
+            ram_total_bytes: read("MemTotal"),
+            ram_available_bytes: read("MemAvailable"),
+            ..self
+        }
+    }
+}
+
+static MEMINFO_WARNED: std::sync::Once = std::sync::Once::new();
 
 #[derive(Clone, Copy, Debug, Eq, PartialEq, Deserialize, Serialize)]
 #[serde(rename_all = "camelCase")]
@@ -75,7 +96,15 @@ pub struct AiKeyTestResult {
 
 #[tauri::command]
 pub async fn system_status(app: AppHandle) -> ApiResult<SystemStatus> {
-    platform::system_status(&app).await
+    let meminfo = crate::models::read_meminfo()
+        .inspect_err(|error| {
+            // Polled every 3 s by the Models screen: say it once.
+            MEMINFO_WARNED.call_once(|| eprintln!("Could not read /proc/meminfo: {error}"));
+        })
+        .ok();
+    Ok(platform::system_status(&app)
+        .await?
+        .with_meminfo(meminfo.as_deref()))
 }
 
 /// Shows the system dialog and returns after the user has answered.
@@ -235,6 +264,9 @@ pub(crate) mod platform {
             vendor: String::new(),
             android_version: 0,
             free_bytes: None,
+            ram_total_bytes: None,
+            ram_available_bytes: None,
+            app_ram_bytes: None,
         }
     }
 
@@ -310,10 +342,25 @@ mod tests {
             serde_json::from_value(fixture.clone()).expect("the answer Kotlin sends");
         assert_eq!(status.microphone, Microphone::NotAsked);
         assert_eq!(status.free_bytes, Some(52_613_349_376));
+        assert_eq!(status.app_ram_bytes, Some(312_475_648));
+        // Kotlin leaves the RAM of the whole phone to Rust, which reads /proc/meminfo.
+        let status = status.with_meminfo(Some("MemTotal: 2 kB\nMemAvailable: 1 kB\n"));
+        let mut expected = fixture;
+        expected["ramTotalBytes"] = json!(2048);
+        expected["ramAvailableBytes"] = json!(1024);
         assert_eq!(
             serde_json::to_value(status).expect("serialize status"),
-            fixture
+            expected
         );
+    }
+
+    #[test]
+    fn unreadable_meminfo_leaves_ram_unknown() {
+        let status = platform::desktop_status().with_meminfo(None);
+        assert_eq!(status.ram_total_bytes, None);
+        let status = platform::desktop_status().with_meminfo(Some("MemTotal: 2 kB\n"));
+        assert_eq!(status.ram_total_bytes, Some(2048));
+        assert_eq!(status.ram_available_bytes, None);
     }
 
     #[test]
@@ -343,6 +390,7 @@ mod tests {
             json!({
                 "platform": "desktop", "accessibilityEnabled": false, "microphone": "notAsked",
                 "batteryUnrestricted": true, "vendor": "", "androidVersion": 0, "freeBytes": null,
+                "ramTotalBytes": null, "ramAvailableBytes": null, "appRamBytes": null,
             })
         );
     }

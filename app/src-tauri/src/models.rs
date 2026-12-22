@@ -36,6 +36,9 @@ pub struct ModelView {
     /// Transcription time of the last "Compare on your phone" run, if any.
     #[serde(skip_serializing_if = "Option::is_none")]
     measured_ms: Option<u64>,
+    /// Peak memory of the last Compare run; absent when not measured or not reported.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    peak_bytes: Option<u64>,
 }
 
 #[derive(Clone, Debug, Eq, PartialEq, Serialize)]
@@ -117,15 +120,16 @@ fn lock<T>(mutex: &Mutex<T>) -> MutexGuard<'_, T> {
         .unwrap_or_else(std::sync::PoisonError::into_inner)
 }
 
-fn parse_mem_total(meminfo: &str) -> Option<u64> {
+/// One `<key>: <n> kB` value of `/proc/meminfo`, in bytes. `None` for a missing key, another
+/// unit, zero, overflow or a file larger than 64 KiB.
+pub(crate) fn meminfo_bytes(meminfo: &str, key: &str) -> Option<u64> {
     if meminfo.len() > 64 * 1024 {
         return None;
     }
-    let line = meminfo.lines().find(|line| line.starts_with("MemTotal:"))?;
-    let mut parts = line.split_ascii_whitespace();
-    if parts.next()? != "MemTotal:" {
-        return None;
-    }
+    let rest = meminfo
+        .lines()
+        .find_map(|line| line.strip_prefix(key)?.strip_prefix(':'))?;
+    let mut parts = rest.split_ascii_whitespace();
     let kib = parts.next()?.parse::<u64>().ok()?;
     if parts.next()? != "kB" || parts.next().is_some() || kib == 0 {
         return None;
@@ -133,13 +137,19 @@ fn parse_mem_total(meminfo: &str) -> Option<u64> {
     kib.checked_mul(1024)
 }
 
+/// The text of `/proc/meminfo`, read up to one byte past the parser's bound.
+pub(crate) fn read_meminfo() -> std::io::Result<String> {
+    let file = std::fs::File::open("/proc/meminfo")?;
+    let mut text = String::with_capacity(64 * 1024);
+    file.take(64 * 1024 + 1).read_to_string(&mut text)?;
+    Ok(text)
+}
+
 fn total_ram_bytes() -> u64 {
-    let meminfo = std::fs::File::open("/proc/meminfo").and_then(|file| {
-        let mut text = String::with_capacity(64 * 1024);
-        file.take(64 * 1024 + 1).read_to_string(&mut text)?;
-        Ok(text)
-    });
-    match meminfo.ok().and_then(|text| parse_mem_total(&text)) {
+    match read_meminfo()
+        .ok()
+        .and_then(|text| meminfo_bytes(&text, "MemTotal"))
+    {
         Some(bytes) => bytes,
         None => {
             eprintln!(
@@ -277,6 +287,10 @@ fn list_models_at(
                     .iter()
                     .find(|m| m.id == entry.id().as_str())
                     .map(|m| m.transcribe_ms),
+                peak_bytes: measured
+                    .iter()
+                    .find(|m| m.id == entry.id().as_str())
+                    .and_then(|m| m.peak_bytes),
             })
         })
         .collect()
@@ -464,11 +478,23 @@ mod tests {
 
     #[test]
     fn parses_linux_meminfo_in_kib_with_bounds() {
-        assert_eq!(parse_mem_total("MemTotal: 1234 kB\n"), Some(1_263_616));
-        assert_eq!(parse_mem_total("MemTotal: 0 kB\n"), None);
-        assert_eq!(parse_mem_total("MemTotal: 18446744073709551615 kB\n"), None);
-        assert_eq!(parse_mem_total("MemFree: 1234 kB\n"), None);
-        assert_eq!(parse_mem_total(&"x".repeat(65_537)), None);
+        let both = "MemTotal: 1234 kB\nMemFree: 1 kB\nMemAvailable: 1000 kB\n";
+        assert_eq!(meminfo_bytes(both, "MemTotal"), Some(1_263_616));
+        assert_eq!(meminfo_bytes(both, "MemAvailable"), Some(1_024_000));
+        assert_eq!(meminfo_bytes("MemTotal: 1234 kB\n", "MemAvailable"), None);
+        assert_eq!(
+            meminfo_bytes("MemAvailable: 1000 MB\n", "MemAvailable"),
+            None
+        );
+        assert_eq!(meminfo_bytes("MemAvailable: 0 kB\n", "MemAvailable"), None);
+        assert_eq!(meminfo_bytes("MemAvailableX: 1 kB\n", "MemAvailable"), None);
+        assert_eq!(meminfo_bytes("MemTotal: 0 kB\n", "MemTotal"), None);
+        assert_eq!(
+            meminfo_bytes("MemTotal: 18446744073709551615 kB\n", "MemTotal"),
+            None
+        );
+        assert_eq!(meminfo_bytes("MemFree: 1234 kB\n", "MemTotal"), None);
+        assert_eq!(meminfo_bytes(&"x".repeat(65_537), "MemTotal"), None);
     }
 
     #[test]
@@ -640,6 +666,8 @@ mod tests {
         .expect("record");
         let views = list_models_at(root.path(), &manifest, 0).expect("views");
         assert_eq!(views[0].measured_ms, Some(900));
+        assert_eq!(views[0].peak_bytes, Some(1));
+        assert_eq!(views[1].peak_bytes, None);
         assert!(views[0].recommended && !views[1].recommended);
         assert_eq!(
             serde_json::to_value(&views[0]).expect("json")["measuredMs"],
@@ -648,6 +676,14 @@ mod tests {
         assert!(serde_json::to_value(&views[1])
             .expect("json")
             .get("measuredMs")
+            .is_none());
+        assert_eq!(
+            serde_json::to_value(&views[0]).expect("json")["peakBytes"],
+            1
+        );
+        assert!(serde_json::to_value(&views[1])
+            .expect("json")
+            .get("peakBytes")
             .is_none());
     }
 

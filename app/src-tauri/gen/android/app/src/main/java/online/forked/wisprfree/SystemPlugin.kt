@@ -2,6 +2,7 @@ package online.forked.wisprfree
 
 import android.Manifest
 import android.app.Activity
+import android.app.ActivityManager
 import android.content.Intent
 import android.net.Uri
 import android.os.Build
@@ -19,6 +20,8 @@ import app.tauri.plugin.JSArray
 import app.tauri.plugin.JSObject
 import app.tauri.plugin.Plugin
 import app.tauri.plugin.PluginManager
+import java.io.File
+import java.io.IOException
 import java.util.concurrent.Executors
 import org.json.JSONObject
 import online.forked.wisprfree.core.listModels
@@ -28,11 +31,13 @@ import online.forked.wisprfree.dictation.compare.AndroidSharedPcm
 import online.forked.wisprfree.dictation.compare.CompareOutcome
 import online.forked.wisprfree.dictation.compare.CompareRun
 import online.forked.wisprfree.dictation.compare.ServiceModelRunner
+import online.forked.wisprfree.dictation.compare.residentBytes
 import online.forked.wisprfree.dictation.secrets.KeyVault
 import online.forked.wisprfree.dictation.service.DictationAccessibilityService
 
 private const val MICROPHONE = "microphone"
 private const val COMPARE_TAG = "WisprCompare"
+private const val STATUS_TAG = "WisprStatus"
 private const val COMPARE_MAX_SECONDS = 15
 private const val COMPARE_BYTES_PER_MS = 32 // 16 kHz mono PCM16
 
@@ -52,6 +57,8 @@ class SystemPlugin(private val firstActivity: Activity) : Plugin(firstActivity) 
   // Compare on your phone (#93). Touched on the main thread; the run itself on compareWorker.
   private var compareRecording: Recording? = null
   @Volatile private var compareRun: CompareRun? = null
+  // The Models screen asks for the status every 3 s: warn about unreadable processes once.
+  private var appRamWarned = false
   private val compareWorker = Executors.newSingleThreadExecutor { runnable ->
     Thread(runnable, "wispr-compare-run").apply { isDaemon = true }
   }
@@ -273,8 +280,30 @@ class SystemPlugin(private val firstActivity: Activity) : Plugin(firstActivity) 
       manufacturer = Build.MANUFACTURER,
       androidVersion = Build.VERSION.SDK_INT,
       freeBytes = activity.dataDir.usableSpace,
-    ).forEach { (key, value) -> status.put(key, value) }
+      appRamBytes = appRamBytes(),
+    ).forEach { (key, value) -> status.put(key, value ?: JSONObject.NULL) }
     invoke.resolve(status)
+  }
+
+  /**
+   * VmRSS of the main, :dictation and (during Compare) :compare processes. Not
+   * ActivityManager.getProcessMemoryInfo: since Android Q it repeats old data when called often.
+   */
+  private fun appRamBytes(): Long? {
+    val processes = activity.getSystemService(ActivityManager::class.java).runningAppProcesses.orEmpty()
+    val sizes = processes.mapNotNull { process ->
+      val bytes = try {
+        residentBytes(File("/proc/${process.pid}/status").readText())
+      } catch (error: IOException) {
+        null // gone mid-read, or hidden
+      }
+      if (bytes == null && !appRamWarned) {
+        appRamWarned = true
+        Log.w(STATUS_TAG, "could not read VmRSS of ${process.processName}")
+      }
+      bytes
+    }
+    return if (sizes.isEmpty()) null else sizes.sum()
   }
 
   // After each request Tauri saves in SharedPreferences whether Android would ask again, so a

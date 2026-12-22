@@ -30,7 +30,8 @@ export function fakePhone(status: Partial<SystemStatus> = {}, states: Record<str
   const phone = {
     status: {
       platform: "android", accessibilityEnabled: true, microphone: "granted", batteryUnrestricted: true,
-      vendor: "google", androidVersion: 36, freeBytes: 50e9, ...status,
+      vendor: "google", androidVersion: 36, freeBytes: 50e9,
+      ramTotalBytes: 8e9, ramAvailableBytes: 3e9, appRamBytes: 300e6, ...status,
     } satisfies SystemStatus as SystemStatus,
     models: (modelFixture as ModelView[]).map((model) => ({ ...model, state: states[model.id] ?? "notDownloaded" })),
     ai: cloneAi(aiProfilesFixture as AiSettings),

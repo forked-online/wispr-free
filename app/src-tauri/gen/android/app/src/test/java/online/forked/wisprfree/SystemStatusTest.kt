@@ -38,10 +38,26 @@ class SystemStatusTest {
       manufacturer = "Vivo",
       androidVersion = 36,
       freeBytes = 52613349376,
+      appRamBytes = 312475648,
     )
     val json = status.entries.joinToString(",", "{", "}") { (key, value) ->
       "\"$key\":" + if (value is String) "\"$value\"" else "$value"
     }
     assertEquals(File("../../../../fixtures/system-status.json").readText().trim(), json)
+  }
+
+  @Test
+  fun unknownAppRamIsSentAsNull() {
+    val status = statusFields(
+      accessibilityEnabled = true,
+      microphone = "granted",
+      batteryUnrestricted = true,
+      manufacturer = "vivo",
+      androidVersion = 36,
+      freeBytes = 1,
+      appRamBytes = null,
+    )
+    assertEquals(true, status.containsKey("appRamBytes"))
+    assertEquals(null, status["appRamBytes"])
   }
 }

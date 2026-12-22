@@ -49,8 +49,9 @@ const apiError = { kind: "checksum", message: "checksum mismatch" } satisfies Ap
 const progress = { id: "moonshine-tiny-en-v2", doneBytes: 30, totalBytes: 100 } satisfies DownloadProgress;
 const status = {
   platform: "android", accessibilityEnabled: true, microphone: "notAsked", batteryUnrestricted: false,
-  vendor: "vivo", androidVersion: 36, freeBytes: 52613349376,
-} satisfies SystemStatus;
+  vendor: "vivo", androidVersion: 36, freeBytes: 52613349376, appRamBytes: 312475648,
+  // Kotlin leaves the phone's RAM to Rust, which reads /proc/meminfo.
+} satisfies Omit<SystemStatus, "ramTotalBytes" | "ramAvailableBytes">;
 const defaultAi = {
   enabled: false,
   provider: "openrouter",

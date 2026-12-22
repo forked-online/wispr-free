@@ -367,3 +367,67 @@ describe("compare on your phone", () => {
     expect(card("Balanced").queryByText(/on your phone$/)).toBeNull();
   });
 });
+
+describe("the resource panel", () => {
+  const panel = () => within(screen.getByRole("region", { name: "Phone resources" }));
+
+  it("shows phone RAM, the app's RAM and storage", async () => {
+    await openModels({ [LITE]: "active" }, { ramTotalBytes: 8e9, ramAvailableBytes: 3.2e9, appRamBytes: 310e6 });
+    expect(panel().getByText("3.2 GB free of 8.0 GB")).toBeTruthy();
+    expect(panel().getByText("310 MB")).toBeTruthy();
+    expect(panel().getByText(/44 MB used/)).toBeTruthy();
+  });
+
+  it("says unknown instead of inventing numbers", async () => {
+    await openModels({ [LITE]: "active" }, { ramTotalBytes: null, ramAvailableBytes: null, appRamBytes: null });
+    expect(panel().getAllByText("unknown")).toHaveLength(2);
+  });
+
+  it("refreshes every 3 s, never overlapping, and stops when the screen closes", async () => {
+    vi.useFakeTimers({ toFake: ["setInterval", "clearInterval"] });
+    try {
+      const phone = await openModels({ [LITE]: "active" }, { appRamBytes: 310e6 });
+      const before = vi.mocked(api.systemStatus).mock.calls.length;
+      phone.status.appRamBytes = 420e6;
+      await act(async () => { vi.advanceTimersByTime(3000); });
+      expect(await panel().findByText("420 MB")).toBeTruthy();
+      expect(vi.mocked(api.systemStatus).mock.calls.length).toBe(before + 1);
+
+      let answer: (status: SystemStatus) => void = () => {};
+      vi.mocked(api.systemStatus).mockImplementation(() => new Promise((resolve) => { answer = resolve; }));
+      await act(async () => { vi.advanceTimersByTime(9000); });
+      expect(vi.mocked(api.systemStatus).mock.calls.length).toBe(before + 2);
+      await act(async () => answer({ ...phone.status, appRamBytes: 500e6 }));
+
+      fireEvent.click(screen.getByRole("button", { name: /back/i }));
+      await screen.findByRole("button", { name: "See all models" });
+      const closed = vi.mocked(api.systemStatus).mock.calls.length;
+      await act(async () => { vi.advanceTimersByTime(30_000); });
+      expect(vi.mocked(api.systemStatus).mock.calls.length).toBe(closed);
+    } finally {
+      vi.useRealTimers();
+    }
+  });
+});
+
+describe("what each model needs", () => {
+  it("shows download, disk and a memory floor until measured", async () => {
+    await openModels({ [LITE]: "active" });
+    expect(card("Most accurate").getByText("661 MB")).toBeTruthy();
+    expect(card("Most accurate").getByText("727 MB")).toBeTruthy();
+    expect(card("Most accurate").getByText("at least 661 MB")).toBeTruthy();
+    expect(card("Most accurate").getByText("Compare models to measure it")).toBeTruthy();
+  });
+
+  it("shows the measured peak, and warns when free RAM is lower", async () => {
+    const phone = fakePhone({ ramTotalBytes: 4e9, ramAvailableBytes: 300e6 }, { [LITE]: "active" });
+    phone.models = phone.models.map((model) => (model.id === LITE ? { ...model, peakBytes: 120e6 } : model));
+    render(<App />);
+    fireEvent.click(await screen.findByRole("button", { name: "See all models" }));
+    expect(await card("Light").findByText("about 120 MB, measured on your phone")).toBeTruthy();
+    expect(card("Light").queryByText(/may be slow/)).toBeNull();
+    expect(card("Most accurate").getByText(
+      "Your phone has 300 MB free; this model needs about 661 MB. It may be slow or close other apps.",
+    )).toBeTruthy();
+  });
+});
