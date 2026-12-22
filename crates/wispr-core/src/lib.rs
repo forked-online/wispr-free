@@ -8,6 +8,7 @@ pub mod catalog;
 pub mod compare;
 pub mod download;
 pub mod error;
+pub mod huggingface;
 pub mod insertion;
 pub mod install;
 pub mod manifest;

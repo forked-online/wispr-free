@@ -1,7 +1,7 @@
 import { beforeEach, describe, expect, it, vi } from "vitest";
 import { invoke } from "@tauri-apps/api/core";
 import {
-  activateModel, aiSettings, ApiError, cancelDownload, clearAiKey, deleteModel, deleteProfile, downloadModel,
+  activateModel, aiSettings, ApiError, cancelDownload, checkHfModel, clearAiKey, deleteModel, deleteProfile, downloadModel,
   hasAiKey, isApiError, keepScreenOn, listModels, onDownloadProgress, openSettings, requestMicrophone, saveAiKey,
   saveProfile, setActiveProfile, setAiEnabled, setAiProvider, storageUsed, systemStatus, testAiKey,
   type AiKeyTestResult, type AiSettings, type DownloadProgress, type ModelView, type SystemStatus,
@@ -102,6 +102,12 @@ describe("typed model API", () => {
     expect(vi.mocked(invoke).mock.calls.map(([command]) => command)).toEqual([
       "list_models", "download_model", "cancel_download", "activate_model", "delete_model", "storage_used",
     ]);
+  });
+
+  it("checks a Hugging Face link with the link as its argument", async () => {
+    vi.mocked(invoke).mockResolvedValue({ problem: "notFound" });
+    await expect(checkHfModel("o/r")).resolves.toEqual({ problem: "notFound" });
+    expect(invoke).toHaveBeenCalledWith("check_hf_model", { link: "o/r" });
   });
 
   it("keeps the shared contract fixtures type checked", () => {

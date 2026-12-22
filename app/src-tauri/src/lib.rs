@@ -28,6 +28,7 @@ pub fn run() {
             models::delete_model,
             models::storage_used,
             models::refresh_catalog,
+            models::check_hf_model,
             compare::compare_record,
             compare::compare_run,
             compare::compare_cancel,
