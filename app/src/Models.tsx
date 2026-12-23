@@ -7,7 +7,7 @@ import {
 import {
   engineName, errorText, formatBytes, HF_PRIVACY, hfProblemText, isUserModel, languageName, languageNames,
   MEASURE_HINT, memoryText, memoryWarning, modelInfo, ramText, UNKNOWN,
-  MODEL_CATALOG_TITLE, MODEL_HF_HELP, MODEL_HF_TITLE, MODEL_SEARCH_LABEL, MODEL_TAB_ADD,
+  MODEL_CATALOG_TITLE, MODEL_HF_HELP, MODEL_HF_TITLE, MODEL_SEARCH_ERROR, MODEL_SEARCH_LABEL, MODEL_TAB_ADD,
 } from "./copy";
 import { memoryNeed, spaceNeeded, type Setup } from "./setup";
 import { BackButton, DownloadProgress, DownloadResult, Notice, Title } from "./ui";
@@ -97,7 +97,7 @@ export function Models({ setup, download, refresh, onBack }: Props & { onBack: (
           </section>
         </>
       )}
-      {tab === "mine" && mine.length === 0 && <p>No models on your phone yet. Add one from Add a model.</p>}
+      {tab === "mine" && mine.length === 0 && <p>No models on your phone yet. Open Add a model to get one.</p>}
       {tab === "mine" && (
         <div className="cards">
           {mine.map((model) => (
@@ -163,6 +163,7 @@ type HfState =
 
 /** Hugging Face is contacted only when the user taps Check. */
 function AddFromHuggingFace({ setup, download, refresh, ramAvailableBytes }: Props & { ramAvailableBytes: number | null }) {
+  const search = useAction(refresh);
   const [link, setLink] = useState("");
   const [state, setState] = useState<HfState>({ phase: "idle" });
   // Once downloaded, the model shows in My models like any other.
@@ -186,7 +187,8 @@ function AddFromHuggingFace({ setup, download, refresh, ramAvailableBytes }: Pro
     <>
       <form aria-label="Add from Hugging Face" onSubmit={(event) => void check(event)}>
         <p className="fine">{MODEL_HF_HELP}</p>
-        <button type="button" className="btn" onClick={() => void openSettings("modelSearch")}>{MODEL_SEARCH_LABEL}</button>
+        <button type="button" className="btn" disabled={search.busy}
+          onClick={() => void search.run(() => openSettings("modelSearch"), () => MODEL_SEARCH_ERROR)}>{MODEL_SEARCH_LABEL}</button>
         <div className="field-group">
           <label htmlFor="hf-link">Hugging Face link</label>
           <input id="hf-link" type="text" inputMode="url" autoCapitalize="none" spellCheck={false} value={link}
@@ -197,6 +199,7 @@ function AddFromHuggingFace({ setup, download, refresh, ramAvailableBytes }: Pro
         {state.phase === "checking" && <p role="status">Checking the link…</p>}
         {state.phase === "problem" && <p role="status" className="fine">{state.text}</p>}
       </form>
+      <Notice>{search.problem}</Notice>
       {state.phase === "preview" && !installed && (
         <div className="cards">
           <ModelCard model={state.preview.model} setup={setup} download={download} refresh={refresh}
@@ -257,11 +260,10 @@ function ModelCard({ model, setup, download, refresh, ramAvailableBytes, childre
   return (
     <article className="card" aria-labelledby={titleId} data-active={model.state === "active"}>
       <details className="model-row" open={expanded || forcedOpen} onToggle={(event) => {
-        const next = event.currentTarget.open;
-        if (!next) setConfirming(false);
-        setExpanded(next);
+        setExpanded(event.currentTarget.open);
       }}>
-        <summary>
+        {/* A row can't be closed while its download or delete confirmation shows. */}
+        <summary onClick={(event) => { if (forcedOpen) event.preventDefault(); }}>
           <span className="row-head"><h2 id={titleId} ref={heading} tabIndex={-1}>{name}</h2>
             {model.state === "active" && <span className="badge on">In use</span>}
             {model.state === "ready" && <span className="badge">On your phone</span>}</span>

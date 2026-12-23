@@ -64,6 +64,15 @@ describe("compact Models screen", () => {
     await phone.progress({ id: STANDARD, doneBytes: 50, totalBytes: 100 });
     expect(row.open).toBe(true);
     expect(row.querySelector("summary")?.textContent).toContain("50% downloaded");
+    fireEvent.click(row.querySelector("summary")!);
+    expect(row.open).toBe(true);
+  });
+
+  it("says so when the browser doesn't open for the model search", async () => {
+    await openModels();
+    vi.mocked(api.openSettings).mockRejectedValueOnce({ kind: "platform", message: "no browser" });
+    fireEvent.click(screen.getByRole("button", { name: "Find models that work" }));
+    expect(await screen.findByText(/The browser didn’t open/)).toBeTruthy();
   });
 });
 

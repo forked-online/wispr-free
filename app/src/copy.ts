@@ -126,6 +126,7 @@ export const MODEL_TAB_ADD = "Add a model";
 export const MODEL_CATALOG_TITLE = "From our catalog";
 export const MODEL_HF_TITLE = "From Hugging Face";
 export const MODEL_SEARCH_LABEL = "Find models that work";
+export const MODEL_SEARCH_ERROR = "The browser didn’t open. Search Hugging Face for “sherpa-onnx” instead.";
 export const MODEL_HF_HELP = "Only sherpa-onnx speech models work here: NeMo transducer or CTC, Moonshine v2 and Whisper.";
 
 const HF_PROBLEMS: Record<HfProblem, string> = {
