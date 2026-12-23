@@ -32,6 +32,8 @@ pub enum Problem {
     MoonshineV1,
     #[error("no speech model this app can run")]
     NoEngine,
+    #[error("repository contains training weights, not a ready-to-run model")]
+    TrainingWeights,
     #[error("several models in different folders")]
     SeveralModels,
     #[error("files too large")]
@@ -54,6 +56,7 @@ impl Problem {
             Self::NoCommit => "noCommit",
             Self::MoonshineV1 => "moonshineV1",
             Self::NoEngine => "noEngine",
+            Self::TrainingWeights => "trainingWeights",
             Self::SeveralModels => "severalModels",
             Self::TooLarge => "tooLarge",
             Self::Offline(_) => "offline",
@@ -287,6 +290,12 @@ pub fn detect(repo: &str, files: &[RepoFile], dir: Option<&str>) -> Result<Detec
                 .any(|(_, found)| matches!(found, Found::MoonshineV1))
             {
                 Problem::MoonshineV1
+            } else if files.iter().any(|file| {
+                [".safetensors", ".bin", ".pt", ".pth", ".ckpt", ".nemo"]
+                    .iter()
+                    .any(|suffix| file.path.ends_with(suffix))
+            }) {
+                Problem::TrainingWeights
             } else {
                 Problem::NoEngine
             },
@@ -716,6 +725,25 @@ mod tests {
         for text in cases {
             assert_eq!(parse_link(text), Err(Problem::BadLink), "{text}");
         }
+    }
+
+    #[test]
+    fn identifies_training_weights_in_a_real_repo_tree() {
+        let files = parse_tree(&fixture("moondream-parakeet-ultra", "tree")).expect("tree");
+        assert_eq!(
+            detect("moondream/parakeet-ultra", &files, None),
+            Err(Problem::TrainingWeights)
+        );
+        assert_eq!(Problem::TrainingWeights.kind(), "trainingWeights");
+        let no_weights = [RepoFile {
+            path: "README.md".into(),
+            size: 12,
+            sha256: None,
+        }];
+        assert_eq!(
+            detect("example/no-weights", &no_weights, None),
+            Err(Problem::NoEngine)
+        );
     }
 
     #[test]

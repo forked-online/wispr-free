@@ -92,6 +92,10 @@ class SystemPlugin(private val firstActivity: Activity) : Plugin(firstActivity) 
         Uri.fromParts("package", activity.packageName, null)
       )
       "battery" -> Intent(Settings.ACTION_IGNORE_BATTERY_OPTIMIZATION_SETTINGS)
+      "modelSearch" -> Intent(
+        Intent.ACTION_VIEW,
+        Uri.parse("https://huggingface.co/models?other=sherpa-onnx&pipeline_tag=automatic-speech-recognition")
+      )
       else -> return invoke.reject("unknown settings target: $target")
     }
     // Throws when the phone has no such screen.

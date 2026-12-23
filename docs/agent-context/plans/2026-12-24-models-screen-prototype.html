@@ -1,0 +1,234 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Speech models — 3 layouts</title>
+<link rel="stylesheet" href="../../../app/src/style.css">
+<style>
+  body { background: #ccc6ba; }
+  @media (prefers-color-scheme: dark) { body { background: #000; } }
+  .wall { display: flex; gap: 2rem; padding: 2rem; overflow-x: auto; align-items: flex-start; }
+  .phone { flex: none; width: 390px; }
+  .phone > h1 { font: 800 1.1rem/1.3 Inter, system-ui, sans-serif; margin: 0 0 .3rem; }
+  .phone > p.why { margin: 0 0 .8rem; font-size: .85rem; color: var(--soft); min-height: 3.6em; }
+  .screen { height: 800px; overflow-y: auto; border: 10px solid #111; border-radius: 2.6rem; background: var(--bg); }
+  .screen .page { min-height: auto; padding: 1rem 1.25rem 2rem; }
+  h2.title { font-size: 2rem; font-weight: 900; letter-spacing: -.045em; line-height: 1; margin: 0; }
+  h3.sec { margin: .6rem 0 0; font-size: .8rem; font-weight: 800; text-transform: uppercase; letter-spacing: .06em; color: var(--soft); }
+  dl, dd, p, ul { margin: 0; } ul { padding: 0; list-style: none; }
+
+  /* shared bits */
+  .meter { height: 8px; border-radius: 4px; background: var(--line); overflow: hidden; }
+  .meter > i { display: block; height: 100%; background: var(--violet); }
+  .meter.warn > i { background: var(--rec); }
+  .row { display: grid; grid-template-columns: 1fr auto; align-items: center; gap: .2rem .8rem;
+         padding: .9rem 1rem; border: 2px solid var(--line); border-radius: 1.2rem; background: var(--card); }
+  .row[data-active="true"] { border-color: var(--violet); }
+  .row b { font-size: 1.05rem; font-weight: 800; }
+  .row .fine { grid-column: 1; }
+  details.row { display: block; }
+  details.row > summary { display: grid; grid-template-columns: 1fr auto; gap: .2rem .8rem; align-items: center; list-style: none; cursor: pointer; }
+  details.row > summary::-webkit-details-marker { display: none; }
+  details.row > summary::after { content: "⌄"; grid-row: 1 / span 2; grid-column: 2; font-size: 1.3rem; color: var(--soft); }
+  details.row[open] > summary::after { content: "⌃"; }
+  details .more { display: grid; gap: .8rem; padding-top: .9rem; }
+  .strip { display: flex; justify-content: space-between; gap: .6rem; font-size: .85rem; padding: .6rem .9rem;
+           border-radius: 1rem; background: var(--card); border: 2px solid var(--line); cursor: pointer; }
+  .strip b { font-weight: 800; }
+  .help { padding: .9rem 1rem; border-radius: 1.2rem; background: var(--card); border: 2px dashed var(--line); display: grid; gap: .6rem; }
+  .link-btn { color: var(--violet); font-weight: 800; text-decoration: none; }
+  @media (prefers-color-scheme: dark) { .link-btn { color: #9a83ff; } }
+  input[type=text] { width: 100%; min-height: 48px; padding: .5rem .9rem; border: 2px solid var(--line); border-radius: 1rem; background: var(--card); color: var(--fg); font: inherit; }
+  .hero { display: grid; gap: .8rem; padding: 1.2rem; border: 2px solid var(--violet); border-radius: 1.6rem; background: var(--card); }
+  .hero h4 { margin: 0; font-size: 1.6rem; font-weight: 900; letter-spacing: -.045em; line-height: 1; }
+  .gauge { display: grid; gap: .3rem; font-size: .85rem; }
+  .gauge div:first-child { display: flex; justify-content: space-between; }
+  .sheet { display: none; } .sheet.open { display: grid; gap: 1rem; }
+  .hide { display: none !important; }
+  .chip { cursor: pointer; }
+  /* On a phone: one layout per screen, swipe sideways between them. */
+  @media (max-width: 600px) {
+    .wall { padding: 0; gap: 0; scroll-snap-type: x mandatory; }
+    .phone { width: 100vw; scroll-snap-align: start; padding: .8rem .8rem 0; }
+    .screen { height: calc(100dvh - 7rem); border: 0; border-radius: 0; }
+  }
+</style>
+</head>
+<body>
+<div class="wall">
+
+<!-- ───────────── A: Compact rows ───────────── -->
+<section class="phone">
+  <h1>A · Compact rows</h1>
+  <p class="why">Same 3 tabs. Phone numbers fit on one line (tap to open). Each model is one row; tap it for details and buttons. "Add a model" opens one place for the Catalog and Hugging Face.</p>
+  <div class="screen"><main class="page" id="A">
+    <header class="top">‹</header>
+    <h2 class="title">Speech models</h2>
+    <details class="strip" style="display:block">
+      <summary style="display:flex;justify-content:space-between;list-style:none">
+        <span>Memory <b>4.1 GB free</b></span><span>App <b>412 MB</b></span><span>Disk <b>1.9 GB</b></span>
+      </summary>
+      <div style="display:grid;gap:.7rem;padding-top:.8rem">
+        <div class="gauge"><div><span>Memory</span><span>4.1 GB free of 11.6 GB</span></div><div class="meter"><i style="width:65%"></i></div></div>
+        <div class="gauge"><div><span>Wispr Free uses</span><span>412 MB</span></div><div class="meter"><i style="width:4%"></i></div></div>
+        <div class="gauge"><div><span>Storage</span><span>1.9 GB used · 88 GB free</span></div><div class="meter"><i style="width:2%"></i></div></div>
+      </div>
+    </details>
+    <div class="chips" role="tablist" style="margin:0">
+      <button class="chip" aria-selected="true" data-tab="mine">My models</button>
+      <button class="chip" data-tab="add">Add a model</button>
+      <button class="chip" data-tab="compare">Compare</button>
+    </div>
+
+    <div data-pane="mine" style="display:grid;gap:.7rem">
+      <details class="row" data-active="true" open>
+        <summary><b>Parakeet Ultra</b><span class="fine"><span class="badge on">In use</span> 630 MB · about 1.1 GB memory</span></summary>
+        <div class="more">
+          <p class="fine">mldecode/parakeet-ultra-onnx-int8 · Added by you · Testing</p>
+          <dl class="facts"><div><dt>Disk</dt><dd>630 MB</dd></div><div><dt>Memory</dt><dd>1.1 GB, measured</dd></div><div><dt>Speed</dt><dd>0.9 s</dd></div><div><dt>Languages</dt><dd>25</dd></div><div><dt>License</dt><dd>cc-by-4.0</dd></div></dl>
+          <button class="btn">Delete</button>
+        </div>
+      </details>
+      <details class="row">
+        <summary><b>Parakeet v3</b><span class="fine">On your phone · 670 MB · about 1.2 GB</span></summary>
+        <div class="more">
+          <dl class="facts"><div><dt>Disk</dt><dd>670 MB</dd></div><div><dt>Memory</dt><dd>1.2 GB</dd></div><div><dt>Languages</dt><dd>25</dd></div></dl>
+          <div class="pair"><button class="btn go">Use this one</button><button class="btn">Delete</button></div>
+        </div>
+      </details>
+      <details class="row">
+        <summary><b>Whisper base</b><span class="fine">On your phone · 160 MB · about 400 MB</span></summary>
+        <div class="more"><div class="pair"><button class="btn go">Use this one</button><button class="btn">Delete</button></div></div>
+      </details>
+    </div>
+
+    <div data-pane="add" class="hide" style="display:grid;gap:.9rem">
+      <h3 class="sec">From our catalog</h3>
+      <div class="chips" style="margin:0"><button class="chip" aria-pressed="true">All languages</button><button class="chip">English</button><button class="chip">Hindi</button></div>
+      <div class="row"><div><b>Moonshine tiny</b><p class="fine">English · 50 MB · about 150 MB</p></div><button class="btn go" style="min-height:40px;padding:.3rem 1rem">Get</button></div>
+      <div class="row"><div><b>Indic Conformer</b><p class="fine">Hindi · 120 MB · about 300 MB</p></div><button class="btn go" style="min-height:40px;padding:.3rem 1rem">Get</button></div>
+      <h3 class="sec">From Hugging Face</h3>
+      <div class="help">
+        <p class="fine">Only sherpa-onnx speech models work here: NeMo transducer or CTC, Moonshine v2 and Whisper.</p>
+        <a class="link-btn" href="https://huggingface.co/models?other=sherpa-onnx&pipeline_tag=automatic-speech-recognition" target="_blank">Find models that work ↗</a>
+        <input type="text" placeholder="Paste a Hugging Face link">
+        <button class="btn go">Check</button>
+      </div>
+    </div>
+
+    <div data-pane="compare" class="hide"><p class="fine">Compare stays as it is today.</p></div>
+  </main></div>
+</section>
+
+<!-- ───────────── B: Home + pages ───────────── -->
+<section class="phone">
+  <h1>B · In use first, the rest on their own pages</h1>
+  <p class="why">No tabs. The model you're using is on top, with memory bars. Your other models are short rows. Getting a model and Compare each open their own page.</p>
+  <div class="screen"><main class="page" id="B">
+    <div data-page="home" style="display:grid;gap:1rem">
+      <header class="top">‹</header>
+      <h2 class="title">Speech models</h2>
+      <div class="hero">
+        <span class="badge on" style="justify-self:start">In use</span>
+        <h4>Parakeet Ultra</h4>
+        <p class="fine">25 languages · Added by you · Testing</p>
+        <div class="gauge"><div><span>Phone memory</span><span>4.1 GB free of 11.6 GB</span></div><div class="meter"><i style="width:65%"></i></div></div>
+        <div class="gauge"><div><span>This model needs</span><span>about 1.1 GB (measured)</span></div><div class="meter"><i style="width:9%"></i></div></div>
+        <p class="fine">Storage: 1.9 GB used by models · 88 GB free</p>
+      </div>
+      <h3 class="sec">Also on your phone</h3>
+      <details class="row"><summary><b>Parakeet v3</b><span class="fine">670 MB · about 1.2 GB</span></summary>
+        <div class="more"><div class="pair"><button class="btn go">Use this one</button><button class="btn">Delete</button></div></div></details>
+      <details class="row"><summary><b>Whisper base</b><span class="fine">160 MB · about 400 MB</span></summary>
+        <div class="more"><div class="pair"><button class="btn go">Use this one</button><button class="btn">Delete</button></div></div></details>
+      <div class="pair" style="margin-top:.4rem"><button class="btn go" data-go="get">Get more models</button><button class="btn" data-go="compare">Compare</button></div>
+    </div>
+
+    <div data-page="get" class="hide" style="display:grid;gap:1rem">
+      <header class="top"><button class="back" data-go="home">‹</button> Speech models</header>
+      <h2 class="title">Get a model</h2>
+      <h3 class="sec">Ready for your phone</h3>
+      <div class="row"><div><b>Moonshine tiny</b><p class="fine">English · 50 MB · about 150 MB</p></div><button class="btn go" style="min-height:40px;padding:.3rem 1rem">Get</button></div>
+      <div class="row"><div><b>Indic Conformer</b><p class="fine">Hindi · 120 MB · about 300 MB</p></div><button class="btn go" style="min-height:40px;padding:.3rem 1rem">Get</button></div>
+      <h3 class="sec">Any model from Hugging Face</h3>
+      <div class="help">
+        <p class="fine">Only sherpa-onnx speech models work here: NeMo transducer or CTC, Moonshine v2 and Whisper.</p>
+        <a class="link-btn" href="https://huggingface.co/models?other=sherpa-onnx&pipeline_tag=automatic-speech-recognition" target="_blank">Find models that work ↗</a>
+        <input type="text" placeholder="Paste a Hugging Face link">
+        <button class="btn go">Check</button>
+      </div>
+    </div>
+
+    <div data-page="compare" class="hide" style="display:grid;gap:1rem">
+      <header class="top"><button class="back" data-go="home">‹</button> Speech models</header>
+      <h2 class="title">Compare</h2>
+      <p class="fine">Compare stays as it is today, on its own page.</p>
+    </div>
+  </main></div>
+</section>
+
+<!-- ───────────── C: Light trim ───────────── -->
+<section class="phone">
+  <h1>C · Same screen, less on each card</h1>
+  <p class="why">Smallest change. Phone numbers fold away. Cards show only the name, badges, size and the main button; everything else sits behind "Details". Hugging Face gets its own tab.</p>
+  <div class="screen"><main class="page" id="C">
+    <header class="top">‹</header>
+    <h2 class="title">Speech models</h2>
+    <details class="strip" style="display:block"><summary style="list-style:none">Phone resources · <b>4.1 GB memory free</b></summary>
+      <dl class="facts" style="padding-top:.6rem"><div><dt>Memory</dt><dd>4.1 of 11.6 GB free</dd></div><div><dt>Wispr Free uses</dt><dd>412 MB</dd></div><div><dt>Storage</dt><dd>1.9 GB · 88 GB free</dd></div></dl>
+    </details>
+    <div class="chips" role="tablist" style="margin:0">
+      <button class="chip" aria-selected="true" data-tab="mine">My models</button>
+      <button class="chip" data-tab="catalog">Catalog</button>
+      <button class="chip" data-tab="hf">Hugging Face</button>
+      <button class="chip" data-tab="compare">Compare</button>
+    </div>
+    <div data-pane="mine" class="cards">
+      <article class="card" data-active="true">
+        <p class="badges"><span class="badge on">In use</span><span class="badge testing">Testing</span></p>
+        <h2>Parakeet Ultra</h2>
+        <dl class="facts"><div><dt>Disk</dt><dd>630 MB</dd></div><div><dt>Memory</dt><dd>1.1 GB</dd></div></dl>
+        <details><summary class="fine">Details</summary><p class="fine" style="padding-top:.5rem">mldecode/parakeet-ultra-onnx-int8 · 25 languages · cc-by-4.0 · 0.9 s on your phone</p></details>
+        <button class="btn">Delete</button>
+      </article>
+      <article class="card">
+        <p class="badges"><span class="badge">On your phone</span></p>
+        <h2>Parakeet v3</h2>
+        <dl class="facts"><div><dt>Disk</dt><dd>670 MB</dd></div><div><dt>Memory</dt><dd>1.2 GB</dd></div></dl>
+        <details><summary class="fine">Details</summary><p class="fine" style="padding-top:.5rem">25 languages · cc-by-4.0</p></details>
+        <div class="pair"><button class="btn go">Use this one</button><button class="btn">Delete</button></div>
+      </article>
+    </div>
+    <div data-pane="catalog" class="hide cards"><p class="fine">Catalog cards, trimmed the same way.</p></div>
+    <div data-pane="hf" class="hide">
+      <div class="help">
+        <p class="fine">Only sherpa-onnx speech models work here: NeMo transducer or CTC, Moonshine v2 and Whisper.</p>
+        <a class="link-btn" href="https://huggingface.co/models?other=sherpa-onnx&pipeline_tag=automatic-speech-recognition" target="_blank">Find models that work ↗</a>
+        <input type="text" placeholder="Paste a Hugging Face link">
+        <button class="btn go">Check</button>
+      </div>
+    </div>
+    <div data-pane="compare" class="hide"><p class="fine">Compare stays as it is today.</p></div>
+  </main></div>
+</section>
+
+</div>
+<script>
+  for (const root of document.querySelectorAll("main.page")) {
+    root.addEventListener("click", (event) => {
+      const tab = event.target.closest("[data-tab]");
+      if (tab) {
+        for (const b of root.querySelectorAll("[data-tab]")) b.setAttribute("aria-selected", b === tab);
+        for (const p of root.querySelectorAll("[data-pane]")) p.classList.toggle("hide", p.dataset.pane !== tab.dataset.tab);
+      }
+      const go = event.target.closest("[data-go]");
+      if (go) {
+        for (const p of root.querySelectorAll("[data-page]")) p.classList.toggle("hide", p.dataset.page !== go.dataset.go);
+        root.parentElement.scrollTop = 0;
+      }
+    });
+  }
+</script>
+</body>
+</html>

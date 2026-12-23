@@ -54,7 +54,7 @@ export interface HfPreview {
 
 export type HfProblem =
   | "badLink" | "notFound" | "private" | "gated" | "noCommit" | "moonshineV1" | "noEngine"
-  | "severalModels" | "tooLarge" | "offline" | "alreadyAdded" | "badResponse";
+  | "trainingWeights" | "severalModels" | "tooLarge" | "offline" | "alreadyAdded" | "badResponse";
 
 export type HfCheck = { preview: HfPreview } | { problem: HfProblem };
 
@@ -65,7 +65,7 @@ export interface DownloadProgress {
 }
 
 export type Microphone = "granted" | "notAsked" | "denied";
-export type SettingsTarget = "accessibility" | "appInfo" | "battery";
+export type SettingsTarget = "accessibility" | "appInfo" | "battery" | "modelSearch";
 
 export type AiProvider = "openrouter" | "opencode-go";
 
