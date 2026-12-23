@@ -1087,10 +1087,15 @@ mod tests {
         let manifest = small_manifest();
         let pending = Mutex::new(HashMap::new());
         let refused = check_hf_model_at(root.path(), &manifest, &pending, "x", |_, _| {
-            Err(Problem::Whisper)
+            Err(Problem::MoonshineV1)
         })
         .expect("check");
-        assert_eq!(refused, HfCheck::Refused { problem: "whisper" });
+        assert_eq!(
+            refused,
+            HfCheck::Refused {
+                problem: "moonshineV1"
+            }
+        );
         assert!(lock(&pending).is_empty());
         assert_eq!(
             requested_entry(&manifest, &pending, "hf-user-model")

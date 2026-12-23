@@ -2,7 +2,10 @@ use crate::manifest::{Engine, ModelEntry};
 use crate::store::ModelStore;
 use crate::transcribe::Transcriber;
 use crate::{CoreError, Result};
-use sherpa_onnx::{OfflineMoonshineModelConfig, OfflineRecognizer, OfflineRecognizerConfig};
+use sherpa_onnx::{
+    OfflineMoonshineModelConfig, OfflineRecognizer, OfflineRecognizerConfig,
+    OfflineWhisperModelConfig,
+};
 use std::num::NonZeroU8;
 use std::path::{Path, PathBuf};
 
@@ -19,7 +22,7 @@ impl SherpaTranscriber {
             return Err(CoreError::ModelNotInstalled(entry.id().to_string()));
         }
         let dir = store.model_dir(entry.id());
-        let config = build_config(&dir, entry.engine(), threads)?;
+        let config = build_config(&dir, entry.engine(), entry.languages(), threads)?;
         let recognizer = OfflineRecognizer::create(&config).ok_or_else(|| {
             CoreError::Transcription(format!(
                 "could not create recognizer for model {}",
@@ -73,6 +76,7 @@ fn model_path(dir: &Path, filename: &str) -> Result<String> {
 fn build_config(
     dir: &Path,
     engine: &Engine,
+    languages: &[String],
     threads: NonZeroU8,
 ) -> Result<OfflineRecognizerConfig> {
     let mut config = OfflineRecognizerConfig::default();
@@ -82,7 +86,8 @@ fn build_config(
             Engine::NemoTransducer { tokens, .. }
             | Engine::MoonshineV2 { tokens, .. }
             | Engine::NemoCtc { tokens, .. }
-            | Engine::OmnilingualCtc { tokens, .. } => tokens.as_str(),
+            | Engine::OmnilingualCtc { tokens, .. }
+            | Engine::Whisper { tokens, .. } => tokens.as_str(),
         },
     )?);
     config.model_config.num_threads = i32::from(threads.get());
@@ -117,8 +122,35 @@ fn build_config(
         Engine::OmnilingualCtc { model, .. } => {
             config.model_config.omnilingual.model = Some(model_path(dir, model.as_str())?);
         }
+        Engine::Whisper {
+            encoder, decoder, ..
+        } => {
+            config.model_config.whisper = OfflineWhisperModelConfig {
+                encoder: Some(model_path(dir, encoder.as_str())?),
+                decoder: Some(model_path(dir, decoder.as_str())?),
+                language: Some(whisper_language(languages).to_owned()),
+                task: Some("transcribe".into()),
+                // 0 keeps sherpa-onnx's default: its C API turns it into -1 (v2.0.4
+                // sherpa-onnx/c-api/c-api.cc:501) and offline-recognizer-whisper-impl.h:144
+                // then pads 1000 frames so Whisper finds its end-of-text token.
+                tail_paddings: 0,
+                ..OfflineWhisperModelConfig::default()
+            };
+        }
     }
     Ok(config)
+}
+
+/// The entry's one language when its primary subtag is a 2-letter code, else "" (auto-detect).
+fn whisper_language(languages: &[String]) -> &str {
+    match languages {
+        [only] => only
+            .split('-')
+            .next()
+            .filter(|primary| primary.len() == 2)
+            .unwrap_or(""),
+        _ => "",
+    }
 }
 
 #[cfg(test)]
@@ -140,6 +172,7 @@ mod tests {
         let config = build_config(
             Path::new("/models/parakeet"),
             &engine,
+            &[],
             NonZeroU8::new(3).unwrap(),
         )
         .unwrap();
@@ -178,6 +211,7 @@ mod tests {
         let config = build_config(
             Path::new("/models/moonshine"),
             &engine,
+            &[],
             NonZeroU8::new(2).unwrap(),
         )
         .unwrap();
@@ -204,8 +238,13 @@ mod tests {
             model: file_name("model.int8.onnx"),
             tokens: file_name("tokens.txt"),
         };
-        let config =
-            build_config(Path::new("/models/hi"), &engine, NonZeroU8::new(4).unwrap()).unwrap();
+        let config = build_config(
+            Path::new("/models/hi"),
+            &engine,
+            &[],
+            NonZeroU8::new(4).unwrap(),
+        )
+        .unwrap();
         assert_eq!(
             config.model_config.nemo_ctc.model.as_deref(),
             Some("/models/hi/model.int8.onnx")
@@ -230,6 +269,7 @@ mod tests {
         let config = build_config(
             Path::new("/models/omni"),
             &engine,
+            &[],
             NonZeroU8::new(1).unwrap(),
         )
         .unwrap();
@@ -245,6 +285,69 @@ mod tests {
         assert_eq!(config.model_config.num_threads, 1);
         assert_eq!(config.model_config.provider.as_deref(), Some("cpu"));
         assert!(!config.model_config.debug);
+    }
+
+    fn whisper_config(languages: &[&str]) -> OfflineRecognizerConfig {
+        let engine = Engine::Whisper {
+            encoder: file_name("tiny.en-encoder.int8.onnx"),
+            decoder: file_name("tiny.en-decoder.int8.onnx"),
+            tokens: file_name("tiny.en-tokens.txt"),
+        };
+        let languages: Vec<String> = languages.iter().map(|tag| (*tag).to_owned()).collect();
+        build_config(
+            Path::new("/models/whisper"),
+            &engine,
+            &languages,
+            NonZeroU8::new(2).unwrap(),
+        )
+        .unwrap()
+    }
+
+    #[test]
+    fn whisper_config_maps_files_task_and_shared_options() {
+        let config = whisper_config(&["en"]);
+        let whisper = &config.model_config.whisper;
+        assert_eq!(
+            whisper.encoder.as_deref(),
+            Some("/models/whisper/tiny.en-encoder.int8.onnx")
+        );
+        assert_eq!(
+            whisper.decoder.as_deref(),
+            Some("/models/whisper/tiny.en-decoder.int8.onnx")
+        );
+        assert_eq!(
+            config.model_config.tokens.as_deref(),
+            Some("/models/whisper/tiny.en-tokens.txt")
+        );
+        assert_eq!(whisper.task.as_deref(), Some("transcribe"));
+        assert_eq!(whisper.tail_paddings, 0);
+        assert_eq!(config.model_config.transducer.encoder, None);
+        assert_eq!(config.model_config.num_threads, 2);
+        assert_eq!(config.model_config.provider.as_deref(), Some("cpu"));
+        assert!(!config.model_config.debug);
+    }
+
+    #[test]
+    fn whisper_language_is_a_single_two_letter_primary_tag_else_auto() {
+        for (languages, expected) in [
+            (&["en"][..], "en"),
+            (&["en-US"][..], "en"),
+            (&["de"][..], "de"),
+            (&["und"][..], ""),
+            (&["yue"][..], ""),
+            (&["en", "de"][..], ""),
+            (&[][..], ""),
+        ] {
+            assert_eq!(
+                whisper_config(languages)
+                    .model_config
+                    .whisper
+                    .language
+                    .as_deref(),
+                Some(expected),
+                "{languages:?}"
+            );
+        }
     }
 
     #[test]

@@ -53,7 +53,7 @@ export interface HfPreview {
 }
 
 export type HfProblem =
-  | "badLink" | "notFound" | "private" | "gated" | "noCommit" | "whisper" | "moonshineV1" | "noEngine"
+  | "badLink" | "notFound" | "private" | "gated" | "noCommit" | "moonshineV1" | "noEngine"
   | "severalModels" | "tooLarge" | "offline" | "alreadyAdded" | "badResponse";
 
 export type HfCheck = { preview: HfPreview } | { problem: HfProblem };

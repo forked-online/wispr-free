@@ -3,7 +3,7 @@ import { describe, expect, it, vi } from "vitest";
 import * as api from "./api";
 import type { ApiError, HfPreview, ModelState, ModelView, SystemStatus } from "./api";
 import App from "./App";
-import { languageName, modelInfo } from "./copy";
+import { engineName, languageName, modelInfo } from "./copy";
 import { fakePhone, HIGH, LITE, STANDARD } from "./testing";
 
 vi.mock("./api", { spy: true });
@@ -487,7 +487,6 @@ describe("adding a model from Hugging Face", () => {
     ["notFound", /couldn’t find that model/i],
     ["private", /private/i],
     ["gated", /asks you to accept terms/i],
-    ["whisper", /Whisper model: coming in the next update/],
     ["moonshineV1", /Moonshine v1 is not supported/],
     ["noEngine", /no speech model we can run/i],
     ["severalModels", /several models; link to one folder/],
@@ -501,6 +500,10 @@ describe("adding a model from Hugging Face", () => {
     checkLink("o/r");
     expect(await form().findByText(words)).toBeTruthy();
     expect(screen.queryByText("Added by you")).toBeNull();
+  });
+
+  it("names the Whisper engine", () => {
+    expect(engineName("whisper")).toBe("Whisper");
   });
 
   it("explains an app failure during the check", async () => {
