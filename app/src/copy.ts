@@ -122,6 +122,11 @@ const ENGINES: Record<string, string> = {
 export const engineName = (engine: string): string => ENGINES[engine] ?? engine;
 
 export const HF_PRIVACY = "Checking contacts Hugging Face; it sees your IP address, as with any website.";
+export const MODEL_TAB_ADD = "Add a model";
+export const MODEL_CATALOG_TITLE = "From our catalog";
+export const MODEL_HF_TITLE = "From Hugging Face";
+export const MODEL_SEARCH_LABEL = "Find models that work";
+export const MODEL_HF_HELP = "Only sherpa-onnx speech models work here: NeMo transducer or CTC, Moonshine v2 and Whisper.";
 
 const HF_PROBLEMS: Record<HfProblem, string> = {
   badLink: "That isn’t a Hugging Face model link. Paste one like https://huggingface.co/owner/model.",
@@ -131,6 +136,7 @@ const HF_PROBLEMS: Record<HfProblem, string> = {
   noCommit: "Hugging Face didn’t say which version to download. Try again later.",
   moonshineV1: "This looks like Moonshine v1. Moonshine v1 is not supported; try a Moonshine v2 model.",
   noEngine: "This repo holds no speech model we can run.",
+  trainingWeights: "These are training weights, not a ready-to-run model. Tap Find models that work and look for a sherpa-onnx version.",
   severalModels: "This repo holds several models; link to one folder.",
   tooLarge: "Its files are too large for the app (more than 2 GB).",
   offline: "We couldn’t reach Hugging Face. Check your internet connection, then try again.",

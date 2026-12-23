@@ -2,11 +2,12 @@ import { useEffect, useRef, useState, type FormEvent, type ReactNode } from "rea
 import { useAction, type Download } from "./actions";
 import {
   activateModel, checkHfModel, compareCancel, compareRecord, compareRun, deleteModel, keepScreenOn, refreshCatalog,
-  systemStatus, toApiError, type CompareRow, type CompareRun, type HfPreview, type ModelView, type SystemStatus,
+  systemStatus, toApiError, openSettings, type CompareRow, type CompareRun, type HfPreview, type ModelView, type SystemStatus,
 } from "./api";
 import {
   engineName, errorText, formatBytes, HF_PRIVACY, hfProblemText, isUserModel, languageName, languageNames,
   MEASURE_HINT, memoryText, memoryWarning, modelInfo, ramText, UNKNOWN,
+  MODEL_CATALOG_TITLE, MODEL_HF_HELP, MODEL_HF_TITLE, MODEL_SEARCH_LABEL, MODEL_TAB_ADD,
 } from "./copy";
 import { memoryNeed, spaceNeeded, type Setup } from "./setup";
 import { BackButton, DownloadProgress, DownloadResult, Notice, Title } from "./ui";
@@ -17,7 +18,7 @@ interface Props {
   refresh: () => Promise<void>;
 }
 
-const TABS = [["mine", "My models"], ["catalog", "Catalog"], ["compare", "Compare"]] as const;
+const TABS = [["mine", "My models"], ["add", MODEL_TAB_ADD], ["compare", "Compare"]] as const;
 /** The same limit as COMPARE_MAX_SECONDS in SystemPlugin.kt. */
 const COMPARE_MAX_MS = 15_000;
 const RESOURCES_POLL_MS = 3_000;
@@ -25,7 +26,7 @@ type Tab = (typeof TABS)[number][0];
 
 export function Models({ setup, download, refresh, onBack }: Props & { onBack: () => void }) {
   const status = useLiveStatus(setup.status);
-  const [tab, setTab] = useState<Tab>("catalog");
+  const [tab, setTab] = useState<Tab>(() => setup.models.some((model) => model.state !== "notDownloaded") ? "mine" : "add");
   const [language, setLanguage] = useState<string | null>(null);
   const [refreshFailed, setRefreshFailed] = useState(false);
   const [checking, setChecking] = useState(false);
@@ -48,9 +49,9 @@ export function Models({ setup, download, refresh, onBack }: Props & { onBack: (
     setChecking(false);
   }
 
-  // Only opening the Catalog contacts GitHub; nothing is fetched in the background.
+  // Only opening Add a model contacts GitHub; nothing is fetched in the background.
   useEffect(() => {
-    if (tab === "catalog") void check();
+    if (tab === "add") void check();
   }, [tab]);
 
   return (
@@ -65,36 +66,47 @@ export function Models({ setup, download, refresh, onBack }: Props & { onBack: (
             onClick={() => setTab(id)}>{label}</button>
         ))}
       </div>
-      {tab === "catalog" && (
+      {tab === "add" && (
         <>
-          <p className="fine">
-            Opening the catalog contacts GitHub to check for new models. GitHub sees your IP address, as with any website.{" "}
-            <button type="button" className="chip" disabled={checking} onClick={() => void check()}>Refresh</button>
-          </p>
-          {refreshFailed && <p role="status" className="fine">Couldn’t refresh. This is the last list we got.</p>}
-          {codes.length > 1 && (
-            <div className="chips" role="group" aria-label="Language">
-              {[null, ...codes].map((code) => (
-                <button key={code ?? ""} type="button" className="chip" aria-pressed={language === code}
-                  onClick={() => setLanguage(code)}>{code === null ? "All languages" : languageName(code)}</button>
+          <section className="section" aria-labelledby="catalog-title">
+            <h2 id="catalog-title">{MODEL_CATALOG_TITLE}</h2>
+            <p className="fine">
+              Opening the catalog contacts GitHub to check for new models. GitHub sees your IP address, as with any website.{" "}
+              <button type="button" className="chip" disabled={checking} onClick={() => void check()}>Refresh</button>
+            </p>
+            {refreshFailed && <p role="status" className="fine">Couldn’t refresh. This is the last list we got.</p>}
+            {codes.length > 1 && (
+              <div className="chips" role="group" aria-label="Language">
+                {[null, ...codes].map((code) => (
+                  <button key={code ?? ""} type="button" className="chip" aria-pressed={language === code}
+                    onClick={() => setLanguage(code)}>{code === null ? "All languages" : languageName(code)}</button>
+                ))}
+              </div>
+            )}
+            <div className="cards">
+              {shown.map((model) => (
+                <ModelCard key={model.id} model={model} setup={setup} download={download} refresh={refresh}
+                  ramAvailableBytes={status.ramAvailableBytes} />
               ))}
             </div>
-          )}
+          </section>
+          <section className="section" aria-labelledby="hf-title">
+            <h2 id="hf-title">{MODEL_HF_TITLE}</h2>
+            <AddFromHuggingFace setup={setup} download={download} refresh={refresh}
+              ramAvailableBytes={status.ramAvailableBytes} />
+          </section>
         </>
       )}
+      {tab === "mine" && mine.length === 0 && <p>No models on your phone yet. Add one from Add a model.</p>}
       {tab === "mine" && (
-        <AddFromHuggingFace setup={setup} download={download} refresh={refresh}
-          ramAvailableBytes={status.ramAvailableBytes} />
-      )}
-      {tab === "mine" && mine.length === 0 && <p>No models on your phone yet. Get one from the Catalog.</p>}
-      {tab === "compare" ? <Compare setup={setup} models={mine} refresh={refresh} /> : (
         <div className="cards">
-          {shown.map((model) => (
+          {mine.map((model) => (
             <ModelCard key={model.id} model={model} setup={setup} download={download} refresh={refresh}
               ramAvailableBytes={status.ramAvailableBytes} />
           ))}
         </div>
       )}
+      {tab === "compare" && <Compare setup={setup} models={mine} refresh={refresh} />}
     </main>
   );
 }
@@ -122,20 +134,24 @@ function useLiveStatus(initial: SystemStatus): SystemStatus {
 }
 
 function ResourcePanel({ status, storageBytes }: { status: SystemStatus; storageBytes: number }) {
+  const memory = status.ramTotalBytes === null || status.ramAvailableBytes === null
+    ? UNKNOWN : `${formatBytes(status.ramAvailableBytes)} free`;
+  const app = status.appRamBytes === null ? UNKNOWN : formatBytes(status.appRamBytes);
+  const disk = formatBytes(storageBytes);
   return (
-    <section className="storage" aria-label="Phone resources">
-      <dl className="facts">
-        <div><dt>Memory</dt><dd>{ramText(status.ramAvailableBytes, status.ramTotalBytes)}</dd></div>
-        <div><dt>Wispr Free uses</dt><dd>{status.appRamBytes === null ? UNKNOWN : formatBytes(status.appRamBytes)}</dd></div>
-        <div>
-          <dt>Storage</dt>
-          <dd>
-            <b>{formatBytes(storageBytes)} used</b>
-            {status.freeBytes !== null && <span> · {formatBytes(status.freeBytes)} free on your phone</span>}
-          </dd>
-        </div>
-      </dl>
-    </section>
+    <details className="resource-strip" role="group" aria-label="Phone resources">
+      <summary><span><b>Memory</b> {memory} · <b>App</b> {app} · <b>Disk</b> {disk} used</span></summary>
+      <div className="resource-bars">
+        <div><label htmlFor="ram-meter">Memory</label><span>{ramText(status.ramAvailableBytes, status.ramTotalBytes)}</span>
+          {status.ramTotalBytes !== null && status.ramAvailableBytes !== null
+            && <meter id="ram-meter" min="0" max={status.ramTotalBytes} value={status.ramAvailableBytes} />}</div>
+        <div><label htmlFor="app-meter">Wispr Free uses</label><span>{app}</span>
+          {status.ramTotalBytes !== null && status.appRamBytes !== null
+            && <meter id="app-meter" min="0" max={status.ramTotalBytes} value={status.appRamBytes} />}</div>
+        <div><label htmlFor="disk-meter">Storage</label><span>{disk} used · {status.freeBytes === null ? UNKNOWN : `${formatBytes(status.freeBytes)} free on the phone`}</span>
+          {status.freeBytes !== null && <meter id="disk-meter" min="0" max={status.freeBytes + storageBytes || 1} value={storageBytes} />}</div>
+      </div>
+    </details>
   );
 }
 
@@ -147,7 +163,6 @@ type HfState =
 
 /** Hugging Face is contacted only when the user taps Check. */
 function AddFromHuggingFace({ setup, download, refresh, ramAvailableBytes }: Props & { ramAvailableBytes: number | null }) {
-  const [open, setOpen] = useState(false);
   const [link, setLink] = useState("");
   const [state, setState] = useState<HfState>({ phase: "idle" });
   // Once downloaded, the model shows in My models like any other.
@@ -167,12 +182,11 @@ function AddFromHuggingFace({ setup, download, refresh, ramAvailableBytes }: Pro
     }
   }
 
-  if (!open) {
-    return <button type="button" className="btn" onClick={() => setOpen(true)}>Add from Hugging Face</button>;
-  }
   return (
     <>
       <form aria-label="Add from Hugging Face" onSubmit={(event) => void check(event)}>
+        <p className="fine">{MODEL_HF_HELP}</p>
+        <button type="button" className="btn" onClick={() => void openSettings("modelSearch")}>{MODEL_SEARCH_LABEL}</button>
         <div className="field-group">
           <label htmlFor="hf-link">Hugging Face link</label>
           <input id="hf-link" type="text" inputMode="url" autoCapitalize="none" spellCheck={false} value={link}
@@ -186,7 +200,7 @@ function AddFromHuggingFace({ setup, download, refresh, ramAvailableBytes }: Pro
       {state.phase === "preview" && !installed && (
         <div className="cards">
           <ModelCard model={state.preview.model} setup={setup} download={download} refresh={refresh}
-            ramAvailableBytes={ramAvailableBytes}>
+            ramAvailableBytes={ramAvailableBytes} defaultOpen>
             <dl className="facts">
               <div><dt>From</dt><dd>{state.preview.repo}</dd></div>
               <div><dt>Engine</dt><dd>{engineName(state.preview.engine)}</dd></div>
@@ -208,13 +222,14 @@ function AddFromHuggingFace({ setup, download, refresh, ramAvailableBytes }: Pro
   );
 }
 
-function ModelCard({ model, setup, download, refresh, ramAvailableBytes, children }: Props & {
-  model: ModelView; ramAvailableBytes: number | null; children?: ReactNode;
+function ModelCard({ model, setup, download, refresh, ramAvailableBytes, children, defaultOpen = false }: Props & {
+  model: ModelView; ramAvailableBytes: number | null; children?: ReactNode; defaultOpen?: boolean;
 }) {
   const { name, exactName, description } = modelInfo(model);
   const need = memoryNeed(model, ramAvailableBytes);
   const action = useAction(refresh);
   const [confirming, setConfirming] = useState(false);
+  const [expanded, setExpanded] = useState(model.state === "active" || defaultOpen);
   const heading = useRef<HTMLHeadingElement>(null);
   const running = download.running?.id === model.id ? download.running : null;
   const downloaded = model.state === "ready" || model.state === "active";
@@ -231,17 +246,33 @@ function ModelCard({ model, setup, download, refresh, ramAvailableBytes, childre
     void action.run(() => deleteModel(model.id));
   }
 
+  useEffect(() => {
+    if (model.state === "active") setExpanded(true);
+  }, [model.state]);
+
+  const forcedOpen = running !== null || confirming;
+  const rowLine = running ? `${Math.floor((running.doneBytes / Math.max(running.totalBytes, 1)) * 100)}% downloaded`
+    : `${formatBytes(model.sizeBytes)} · about ${memoryText(need)}`;
+
   return (
     <article className="card" aria-labelledby={titleId} data-active={model.state === "active"}>
-      <p className="badges">
-        {model.state === "active" && <span className="badge on">In use</span>}
-        {model.state === "ready" && <span className="badge">On your phone</span>}
-        {model.recommended && <span className="badge best">Best for your phone</span>}
-        {model.status === "testing" && <span className="badge testing">Testing</span>}
-        {isUserModel(model) && <span className="badge">Added by you</span>}
-      </p>
-      <h2 id={titleId} ref={heading} tabIndex={-1}>{name}</h2>
-      <p className="exact">{exactName}</p>
+      <details className="model-row" open={expanded || forcedOpen} onToggle={(event) => {
+        const next = event.currentTarget.open;
+        if (!next) setConfirming(false);
+        setExpanded(next);
+      }}>
+        <summary>
+          <span className="row-head"><h2 id={titleId} ref={heading} tabIndex={-1}>{name}</h2>
+            {model.state === "active" && <span className="badge on">In use</span>}
+            {model.state === "ready" && <span className="badge">On your phone</span>}</span>
+          <span className="row-line">{rowLine}</span>
+        </summary>
+        <p className="badges">
+          {model.recommended && <span className="badge best">Best for your phone</span>}
+          {model.status === "testing" && <span className="badge testing">Testing</span>}
+          {isUserModel(model) && <span className="badge">Added by you</span>}
+        </p>
+        <p className="exact">{exactName}</p>
       <p>{description}</p>
       <dl className="facts">
         <div><dt>Download</dt><dd>{formatBytes(model.sizeBytes)}</dd></div>
@@ -288,6 +319,7 @@ function ModelCard({ model, setup, download, refresh, ramAvailableBytes, childre
           </div>
         </div>
       )}
+      </details>
     </article>
   );
 }

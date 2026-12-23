@@ -3,21 +3,69 @@ import { describe, expect, it, vi } from "vitest";
 import * as api from "./api";
 import type { ApiError, HfPreview, ModelState, ModelView, SystemStatus } from "./api";
 import App from "./App";
+import { Models } from "./Models";
 import { engineName, languageName, modelInfo } from "./copy";
 import { fakePhone, HIGH, LITE, STANDARD } from "./testing";
 
 vi.mock("./api", { spy: true });
 
-async function openModels(states?: Record<string, ModelState>, status?: Partial<SystemStatus>) {
+async function openModels(states?: Record<string, ModelState>, status?: Partial<SystemStatus>, beforeOpen?: (phone: ReturnType<typeof fakePhone>) => void, tab: string | null = "Add a model") {
   const phone = fakePhone(status, states);
   render(<App />);
-  fireEvent.click(await screen.findByRole("button", { name: "See all models" }));
+  const enter = await screen.findByRole("button", { name: "See all models" });
+  beforeOpen?.(phone);
+  fireEvent.click(enter);
   await screen.findByRole("heading", { level: 1, name: "Speech models" });
+  if (tab) fireEvent.click(screen.getByRole("tab", { name: tab }));
   return phone;
 }
-const card = (name: string) => within(screen.getByRole("article", { name }));
+const card = (name: string) => {
+  const article = screen.getByRole("article", { name });
+  const details = article.querySelector("details");
+  if (details && !details.open) fireEvent.click(details.querySelector("summary")!);
+  return within(article);
+};
 const buttons = (name: string) => card(name).queryAllByRole("button").map((button) => button.textContent);
 const press = (name: string, button: string | RegExp) => fireEvent.click(card(name).getByRole("button", { name: button }));
+
+describe("compact Models screen", () => {
+  it("defaults to Add a model without downloads and opens catalog there", async () => {
+    const phone = fakePhone(undefined, {});
+    const download = { running: null, result: null, start: vi.fn(), cancel: vi.fn(), stopLeftover: vi.fn(), dismiss: vi.fn() };
+    render(<Models setup={{ status: phone.status, models: phone.models, storageBytes: 0 }} download={download}
+      refresh={async () => undefined} onBack={() => undefined} />);
+    expect(screen.getByRole("tab", { name: "Add a model" }).getAttribute("aria-selected")).toBe("true");
+    expect(screen.getByText("From our catalog")).toBeTruthy();
+    await waitFor(() => expect(api.refreshCatalog).toHaveBeenCalledOnce());
+  });
+
+  it("defaults to My models with a downloaded model and opens only the active row", async () => {
+    await openModels({ [LITE]: "active", [STANDARD]: "ready" }, undefined, undefined, null);
+    expect(screen.getByRole("tab", { name: "My models" }).getAttribute("aria-selected")).toBe("true");
+    const active = screen.getByRole("article", { name: /Light/ });
+    expect(active.querySelector("details")?.open).toBe(true);
+    const ready = screen.getByRole("article", { name: /Balanced/ });
+    expect(ready.querySelector("details")?.open).toBe(false);
+  });
+
+  it("opens the fixed model search target from Add a model", async () => {
+    await openModels();
+    fireEvent.click(screen.getByRole("button", { name: "Find models that work" }));
+    expect(api.openSettings).toHaveBeenCalledWith("modelSearch");
+  });
+
+  it("keeps a row open during a download and shows progress in its summary", async () => {
+    const phone = await openModels();
+    const row = screen.getByRole("article", { name: "Balanced" }).querySelector("details")!;
+    expect(row.open).toBe(false);
+    fireEvent.click(row.querySelector("summary")!);
+    press("Balanced", /Download/);
+    await waitFor(() => expect(api.downloadModel).toHaveBeenCalledWith(STANDARD));
+    await phone.progress({ id: STANDARD, doneBytes: 50, totalBytes: 100 });
+    expect(row.open).toBe(true);
+    expect(row.querySelector("summary")?.textContent).toContain("50% downloaded");
+  });
+});
 
 describe("the model library", () => {
   it("shows what each model is and the actions its state allows", async () => {
@@ -30,7 +78,7 @@ describe("the model library", () => {
     for (const text of ["Parakeet TDT 0.6B v2", "661 MB", "English", "CC-BY-4.0"]) {
       expect(card("Most accurate").getByText(text)).toBeTruthy();
     }
-    expect(screen.getByText(/44 MB used/)).toBeTruthy();
+    expect(screen.getAllByText(/44 MB/).length).toBeGreaterThan(0);
   });
 
   it("marks models still being tested", async () => {
@@ -80,7 +128,7 @@ describe("the model library", () => {
     expect(api.deleteModel).toHaveBeenCalledWith(LITE);
     expect(card("Balanced").getByText("On your phone")).toBeTruthy();
     expect(card("Balanced").queryByText("In use")).toBeNull();
-    await waitFor(() => expect(screen.getByText(/0 MB used/)).toBeTruthy());
+    await waitFor(() => expect(screen.getAllByText(/0 MB used/).length).toBeGreaterThan(0));
     fireEvent.click(screen.getByRole("button", { name: "Back" }));
     expect(await screen.findByRole("heading", { level: 1, name: "No speech model yet" })).toBeTruthy();
   });
@@ -223,9 +271,9 @@ describe("the model tabs", () => {
   const tab = (name: string) => screen.getByRole("tab", { name });
   const headings = () => screen.queryAllByRole("article").map((article) => within(article).getByRole("heading").textContent);
 
-  it("opens on the Catalog, which asks GitHub for a newer list once, then lists again", async () => {
+  it("opens on Add a model, which asks GitHub for a newer list once, then lists again", async () => {
     await openModels();
-    expect(tab("Catalog").getAttribute("aria-selected")).toBe("true");
+    expect(tab("Add a model").getAttribute("aria-selected")).toBe("true");
     await waitFor(() => expect(api.refreshCatalog).toHaveBeenCalledOnce());
     await waitFor(() => expect(vi.mocked(api.listModels).mock.calls.length).toBeGreaterThan(1));
     expect(screen.getByText(/contacts GitHub/)).toBeTruthy();
@@ -233,12 +281,14 @@ describe("the model tabs", () => {
   });
 
   it("does not contact GitHub on My models", async () => {
-    await openModels({ [LITE]: "active", [STANDARD]: "ready" });
+    await openModels({ [LITE]: "active", [STANDARD]: "ready" }, undefined, undefined, "My models");
+    expect(api.refreshCatalog).not.toHaveBeenCalled();
+    fireEvent.click(tab("Add a model"));
     await waitFor(() => expect(api.refreshCatalog).toHaveBeenCalledOnce());
     fireEvent.click(tab("My models"));
     expect(tab("My models").getAttribute("aria-selected")).toBe("true");
     expect(headings()).toEqual(["Balanced", "Light"]);
-    fireEvent.click(tab("Catalog"));
+    fireEvent.click(tab("Add a model"));
     await waitFor(() => expect(api.refreshCatalog).toHaveBeenCalledTimes(2));
   });
 
@@ -247,7 +297,8 @@ describe("the model tabs", () => {
     phone.models = phone.models.map((model) => (model.id === LITE ? { ...model, inCatalog: false } : model));
     render(<App />);
     fireEvent.click(await screen.findByRole("button", { name: "See all models" }));
-    await screen.findByRole("tab", { name: "Catalog" });
+    await screen.findByRole("tab", { name: "My models" });
+    fireEvent.click(tab("Add a model"));
     expect(headings()).not.toContain("Light");
     fireEvent.click(tab("My models"));
     expect(headings()).toEqual(["Light"]);
@@ -255,11 +306,12 @@ describe("the model tabs", () => {
   });
 
   it("says when nothing is downloaded yet", async () => {
-    const phone = await openModels();
-    phone.setState(LITE, "notDownloaded");
-    fireEvent.click(screen.getByRole("button", { name: "Refresh" }));
-    await waitFor(() => expect(card("Light").queryByText("In use")).toBeNull());
-    fireEvent.click(tab("My models"));
+    const phone = fakePhone(undefined, {});
+    const download = { running: null, result: null, start: vi.fn(), cancel: vi.fn(), stopLeftover: vi.fn(), dismiss: vi.fn() };
+    render(<Models setup={{ status: phone.status, models: phone.models, storageBytes: 0 }} download={download}
+      refresh={async () => undefined} onBack={() => undefined} />);
+    expect(screen.getByRole("tab", { name: "Add a model" }).getAttribute("aria-selected")).toBe("true");
+    fireEvent.click(screen.getByRole("tab", { name: "My models" }));
     expect(headings()).toEqual([]);
     expect(screen.getByText(/No models on your phone yet/)).toBeTruthy();
   });
@@ -345,7 +397,7 @@ describe("compare on your phone", () => {
   it("needs a downloaded model and the microphone", async () => {
     const phone = await openCompare({ [LITE]: "active" });
     phone.setState(LITE, "notDownloaded");
-    fireEvent.click(screen.getByRole("tab", { name: "Catalog" }));
+    fireEvent.click(screen.getByRole("tab", { name: "Add a model" }));
     await waitFor(() => expect(card("Light").queryByText("In use")).toBeNull());
     fireEvent.click(screen.getByRole("tab", { name: "Compare" }));
     expect((screen.getByRole("button", { name: "Record a sentence" }) as HTMLButtonElement).disabled).toBe(true);
@@ -363,30 +415,47 @@ describe("compare on your phone", () => {
     phone.models = phone.models.map((model) => (model.id === LITE ? { ...model, measuredMs: 940 } : model));
     render(<App />);
     fireEvent.click(await screen.findByRole("button", { name: "See all models" }));
+    fireEvent.click(await screen.findByRole("tab", { name: "Add a model" }));
     expect(await card("Light").findByText("0.9 s on your phone")).toBeTruthy();
     expect(card("Balanced").queryByText(/on your phone$/)).toBeNull();
   });
 });
 
 describe("the resource panel", () => {
-  const panel = () => within(screen.getByRole("region", { name: "Phone resources" }));
+  const panel = () => within(screen.getByRole("group", { name: "Phone resources" }));
+
+  it("starts as a one-line summary and opens the three meters", async () => {
+    await openModels({ [LITE]: "active" });
+    const strip = screen.getByRole("group", { name: "Phone resources" }) as HTMLDetailsElement;
+    expect(strip.open).toBe(false);
+    expect(strip.querySelectorAll("meter")).toHaveLength(3);
+    fireEvent.click(strip.querySelector("summary")!);
+    expect(strip.open).toBe(true);
+    expect(strip.querySelectorAll("meter")).toHaveLength(3);
+  });
 
   it("shows phone RAM, the app's RAM and storage", async () => {
     await openModels({ [LITE]: "active" }, { ramTotalBytes: 8e9, ramAvailableBytes: 3.2e9, appRamBytes: 310e6 });
+    const strip = document.querySelector(".resource-strip summary")!;
+    expect(strip.textContent).toContain("3.2 GB free");
+    fireEvent.click(strip);
     expect(panel().getByText("3.2 GB free of 8.0 GB")).toBeTruthy();
     expect(panel().getByText("310 MB")).toBeTruthy();
-    expect(panel().getByText(/44 MB used/)).toBeTruthy();
+    expect(panel().getAllByText(/44 MB used/).length).toBeGreaterThan(0);
   });
 
   it("says unknown instead of inventing numbers", async () => {
     await openModels({ [LITE]: "active" }, { ramTotalBytes: null, ramAvailableBytes: null, appRamBytes: null });
+    fireEvent.click(document.querySelector(".resource-strip summary")!);
     expect(panel().getAllByText("unknown")).toHaveLength(2);
+    expect(panel().queryAllByRole("meter")).toHaveLength(1);
   });
 
   it("refreshes every 3 s, never overlapping, and stops when the screen closes", async () => {
     vi.useFakeTimers({ toFake: ["setInterval", "clearInterval"] });
     try {
       const phone = await openModels({ [LITE]: "active" }, { appRamBytes: 310e6 });
+      fireEvent.click(document.querySelector(".resource-strip summary")!);
       const before = vi.mocked(api.systemStatus).mock.calls.length;
       phone.status.appRamBytes = 420e6;
       await act(async () => { vi.advanceTimersByTime(3000); });
@@ -426,6 +495,7 @@ describe("what each model needs", () => {
     phone.models = phone.models.map((model) => (model.id === LITE ? { ...model, peakBytes: 120e6 } : model));
     render(<App />);
     fireEvent.click(await screen.findByRole("button", { name: "See all models" }));
+    fireEvent.click(await screen.findByRole("tab", { name: "Add a model" }));
     expect(await card("Light").findByText("about 120 MB, measured on your phone")).toBeTruthy();
     expect(card("Light").queryByText(/may be slow/)).toBeNull();
     expect(card("Most accurate").getByText(
@@ -451,10 +521,7 @@ describe("adding a model from Hugging Face", () => {
   const LINK = "https://huggingface.co/csukuangfj/sherpa-onnx-nemo-parakeet-tdt-0.6b-v3-int8";
 
   async function openForm() {
-    const phone = await openModels();
-    fireEvent.click(screen.getByRole("tab", { name: "My models" }));
-    fireEvent.click(screen.getByRole("button", { name: "Add from Hugging Face" }));
-    return phone;
+    return openModels();
   }
   const form = () => within(screen.getByRole("form", { name: "Add from Hugging Face" }));
   const checkLink = (link: string) => {
@@ -474,6 +541,7 @@ describe("adding a model from Hugging Face", () => {
     expect((form().getByRole("button", { name: "Check" }) as HTMLButtonElement).disabled).toBe(true);
     await act(async () => answer({ preview }));
     const name = "sherpa-onnx-nemo-parakeet-tdt-0.6b-v3-int8";
+    expect(screen.getByRole("article", { name }).querySelector("details")?.open).toBe(true);
     for (const text of ["Added by you", "Testing", "Unknown language", "unknown", "672 MB", "NeMo transducer",
       preview.repo, "encoder.int8.onnx", "tokens.txt"]) {
       expect(card(name).getAllByText(text).length).toBeGreaterThan(0);
@@ -489,6 +557,7 @@ describe("adding a model from Hugging Face", () => {
     ["gated", /asks you to accept terms/i],
     ["moonshineV1", /Moonshine v1 is not supported/],
     ["noEngine", /no speech model we can run/i],
+    ["trainingWeights", /These are training weights, not a ready-to-run model.*Find models that work.*sherpa-onnx version/i],
     ["severalModels", /several models; link to one folder/],
     ["tooLarge", /too large/i],
     ["offline", /couldn’t reach Hugging Face/i],

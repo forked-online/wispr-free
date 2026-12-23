@@ -710,18 +710,64 @@ details[open] > summary::after {
 }
 
 /* Models */
-.storage {
-  display: flex;
-  flex-wrap: wrap;
-  justify-content: space-between;
-  gap: 0.2rem 1rem;
-  padding-block: 0.7rem;
+.resource-strip {
+  padding: 0.7rem 0;
+  border: 0;
   border-block: 2px solid var(--line);
+  border-radius: 0;
 }
 
-.storage span {
+.resource-strip[open] { padding-bottom: 0; }
+
+.resource-strip > summary {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 0.5rem;
+  min-width: 0;
+  cursor: pointer;
   color: var(--soft);
+  font-size: 0.8rem;
+  white-space: nowrap;
 }
+
+.resource-strip > summary span { min-width: 0; overflow: hidden; text-overflow: ellipsis; }
+.resource-strip > summary::after { flex: 0 0 auto; }
+
+.resource-strip b { color: var(--fg); }
+
+.resource-bars {
+  display: grid;
+  gap: 0.7rem;
+  padding-top: 0.8rem;
+}
+
+.resource-bars > div {
+  display: grid;
+  grid-template-columns: 1fr auto;
+  gap: 0.25rem 0.8rem;
+}
+
+.resource-bars span { color: var(--soft); }
+.resource-bars meter { grid-column: 1 / -1; width: 100%; height: 0.65rem; accent-color: var(--violet); }
+
+.card:has(.model-row) { padding: 0; border: 0; background: transparent; }
+.card[data-active="true"] .model-row { border-color: var(--violet); }
+.model-row { padding: 0 1rem; }
+.model-row > summary {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr) auto;
+  gap: 0.35rem;
+  cursor: pointer;
+  list-style: none;
+}
+
+.model-row > summary::marker { display: none; }
+.model-row > summary::after { grid-column: 2; grid-row: 1 / span 2; align-self: center; }
+.row-head { display: inline-flex; align-items: center; gap: 0.45rem; flex-wrap: wrap; }
+.row-head h2 { display: inline; font-size: 1.15rem; }
+.row-line { color: var(--soft); font-size: 0.9rem; }
+.model-row > summary + * { margin-top: 0.7rem; }
 
 .cards {
   display: grid;

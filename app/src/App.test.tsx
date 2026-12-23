@@ -181,6 +181,7 @@ describe("moving between screens", () => {
     await heading("Ready to talk");
     click("See all models");
     await heading("Speech models");
+    fireEvent.click(screen.getByRole("tab", { name: "Add a model" }));
     click("Download Balanced");
     await waitFor(() => expect(api.downloadModel).toHaveBeenCalledWith(STANDARD));
     click("Back");
@@ -189,6 +190,7 @@ describe("moving between screens", () => {
     expect(screen.getByText(/Downloading Balanced: 50%/)).toBeTruthy();
     click("See all models");
     await heading("Speech models");
+    fireEvent.click(screen.getByRole("tab", { name: "Add a model" }));
     expect(screen.getByRole("button", { name: "Cancel download" })).toBeTruthy();
     click("Back");
     await heading("Ready to talk");
