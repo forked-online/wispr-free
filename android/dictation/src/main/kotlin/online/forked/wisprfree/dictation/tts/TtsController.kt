@@ -22,14 +22,22 @@ sealed interface TtsState {
         val numSpeakers: Int,
         val cleanMarkdown: Boolean,
     ) : TtsState
-    data class Paused(val at: Speaking) : TtsState
+    /** [resumesByItself]: a call or another short sound paused it, not the user. */
+    data class Paused(val at: Speaking, val resumesByItself: Boolean = false) : TtsState
     data class Error(val reason: TtsProblem) : TtsState
 }
 
 /** True while there is a text to read, also when paused. */
 val TtsState.isActive get() = this is TtsState.Loading || this is TtsState.Speaking || this is TtsState.Paused
 
-enum class TtsProblem { VOICE_FAILED, AUDIO_FAILED }
+/**
+ * Whether unplugged earbuds matter: sound is playing, or will start again without the user. The
+ * second case is a call during which the earbuds go away.
+ */
+val TtsState.needsNoiseWarning
+    get() = this is TtsState.Loading || this is TtsState.Speaking || (this is TtsState.Paused && resumesByItself)
+
+enum class TtsProblem { VOICE_FAILED, AUDIO_FAILED, START_FAILED }
 
 private val SPEEDS = listOf(1f, 1.25f, 1.5f, 1.75f, 2f)
 
@@ -209,18 +217,17 @@ class TtsController(
         }
     }
 
-    /** The earbuds are gone: the phone's speaker must not go on reading. */
+    /** Android would not let the service run. Says so, unless something is being read already. */
+    fun startRefused() {
+        if (queue.current == null) end(TtsState.Error(TtsProblem.START_FAILED))
+    }
+
+    /** The earbuds are gone: the phone's speaker must not go on reading, also not after a call. */
     fun onBecomingNoisy() = pause()
 
     fun trimMemory() = engine.trimMemory()
 
-    fun shutdown() {
-        cut()
-        queue.clear()
-        focus.abandon()
-        player.shutdown()
-        engine.shutdown()
-    }
+    fun shutdown() = cleanUp(platform::log, ::cut, queue::clear, focus::abandon, player::shutdown, engine::shutdown)
 
     override fun toString() = "TtsController(state=$state, $queue)"
 
@@ -374,12 +381,23 @@ class TtsController(
             voice.id, voice.name, index, sentences.size, queue.size, settings.speed,
             (settings.speakers[voice.id] ?: 0).coerceIn(0, numSpeakers - 1), numSpeakers, settings.cleanMarkdown,
         )
-        show(if (paused) TtsState.Paused(at) else if (loaded) at else TtsState.Loading(voice.name))
+        show(if (paused) TtsState.Paused(at, pausedByFocusLoss) else if (loaded) at else TtsState.Loading(voice.name))
     }
 
     private fun show(new: TtsState) {
         if (new == state) return
         state = new
         platform.render(new)
+    }
+}
+
+/** Runs every step, also after one that throws. */
+internal fun cleanUp(log: (String) -> Unit, vararg steps: () -> Unit) {
+    for (step in steps) {
+        try {
+            step()
+        } catch (error: Exception) {
+            log("clean up error=${error.javaClass.simpleName}")
+        }
     }
 }

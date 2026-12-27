@@ -52,6 +52,7 @@ class TtsPlaybackService : Service() {
 
     lateinit var controller: TtsController
         private set
+    private lateinit var requests: TtsRequests
 
     /** The open sheet, if any. Called on the main thread. */
     var observer: ((TtsState) -> Unit)? = null
@@ -74,24 +75,19 @@ class TtsPlaybackService : Service() {
         val post = { task: Runnable -> handler.post(task); Unit }
         controller = TtsController(
             TtsEngineHolder(ttsSource(this), post, ::onVoiceReleased, ::log),
-            TtsAudioPlayer(::AndroidPcmTrack, post),
+            TtsAudioPlayer(::AndroidPcmTrack, post, ::log),
             AndroidAudioFocus(this, handler) { controller.onAudioFocusChange(it) },
             AndroidTtsPlatform(),
         )
+        requests = TtsRequests(controller, Host())
     }
 
     override fun onStartCommand(intent: Intent?, flags: Int, startId: Int): Int {
         lastStartId = startId
         val text = intent?.getStringExtra(EXTRA_TEXT).orEmpty()
         when (intent?.action) {
-            ACTION_SPEAK -> {
-                enterForeground()
-                if (!controller.speakNow(text)) toast(getString(R.string.tts_nothing))
-            }
-            ACTION_ENQUEUE -> {
-                enterForeground()
-                enqueue(text)
-            }
+            ACTION_SPEAK -> requests.speak(text)
+            ACTION_ENQUEUE -> requests.enqueue(text)
             ACTION_TOGGLE_PAUSE -> controller.togglePlayPause()
             ACTION_NEXT -> controller.next()
             ACTION_STOP -> controller.stop()
@@ -112,11 +108,14 @@ class TtsPlaybackService : Service() {
     }
 
     override fun onDestroy() {
-        controller.shutdown()
-        listenForNoise(false)
-        wakeLock.release()
-        session.release()
-        handler.removeCallbacksAndMessages(null)
+        cleanUp(
+            ::log,
+            { controller.shutdown() },
+            { listenForNoise(false) },
+            { wakeLock.release() },
+            { session.release() },
+            { handler.removeCallbacksAndMessages(null) },
+        )
         log("tts service stopped")
         super.onDestroy()
     }
@@ -125,29 +124,6 @@ class TtsPlaybackService : Service() {
     fun stopReading() {
         controller.stop()
         finish()
-    }
-
-    private fun enqueue(text: String) {
-        val message = when (val result = controller.enqueue(text)) {
-            EnqueueResult.Empty -> getString(R.string.tts_nothing)
-            EnqueueResult.QueueFull -> getString(R.string.tts_queue_full)
-            is EnqueueResult.Enqueued -> when {
-                controller.state == TtsState.NoModel -> getString(R.string.tts_no_voice)
-                result.size == 0 -> getString(R.string.tts_reading_now)
-                else -> getString(R.string.tts_queued, result.size)
-            }
-        }
-        toast(message)
-    }
-
-    /** Must follow every `startForegroundService`, even when there turns out to be nothing to read. */
-    private fun enterForeground() {
-        try {
-            startForeground(NOTIFICATION, notification(controller.state), ServiceInfo.FOREGROUND_SERVICE_TYPE_MEDIA_PLAYBACK)
-            foreground = true
-        } catch (error: IllegalStateException) { // ForegroundServiceStartNotAllowedException
-            log("tts foreground error=${error.javaClass.simpleName}")
-        }
     }
 
     /** Ten seconds after the last sentence. A paused text keeps its notification. */
@@ -165,7 +141,7 @@ class TtsPlaybackService : Service() {
     private fun onState(state: TtsState) {
         log("tts state=${state.javaClass.simpleName}")
         val reading = state is TtsState.Loading || state is TtsState.Speaking
-        listenForNoise(reading)
+        listenForNoise(state.needsNoiseWarning)
         // Renewed with every sentence, so the limit only matters if something hangs.
         if (reading) wakeLock.acquire(WAKE_LIMIT_MILLIS) else wakeLock.release()
         updateSession(state)
@@ -219,7 +195,7 @@ class TtsPlaybackService : Service() {
             .setContentIntent(
                 PendingIntent.getActivity(
                     this, 0,
-                    Intent(this, SpeakActivity::class.java).addFlags(Intent.FLAG_ACTIVITY_NEW_TASK),
+                    Intent().setClassName(this, SpeakActivity.PLAYER).addFlags(Intent.FLAG_ACTIVITY_NEW_TASK),
                     PendingIntent.FLAG_IMMUTABLE,
                 ),
             )
@@ -272,8 +248,6 @@ class TtsPlaybackService : Service() {
         return "${at.modelName} · $progress$waiting"
     }
 
-    private fun toast(text: String) = Toast.makeText(this, text, Toast.LENGTH_SHORT).show()
-
     private fun log(line: String) {
         Log.i("WisprFree", line)
     }
@@ -287,6 +261,33 @@ class TtsPlaybackService : Service() {
         override fun onCustomAction(action: String, extras: Bundle?) {
             if (action == ACTION_STOP) stopReading()
         }
+    }
+
+    private inner class Host : TtsRequests.Host {
+        /** Must follow every `startForegroundService`, even when there turns out to be nothing to read. */
+        override fun promoteToForeground(): Boolean = try {
+            startForeground(NOTIFICATION, notification(controller.state), ServiceInfo.FOREGROUND_SERVICE_TYPE_MEDIA_PLAYBACK)
+            foreground = true
+            true
+        } catch (error: RuntimeException) {
+            // ForegroundServiceStartNotAllowedException, SecurityException: Android's own refusals.
+            log("tts foreground error=${error.javaClass.simpleName}")
+            false
+        }
+
+        override fun tell(notice: TtsNotice) {
+            val text = when (notice) {
+                TtsNotice.NothingToSpeak -> getString(R.string.tts_nothing)
+                TtsNotice.QueueFull -> getString(R.string.tts_queue_full)
+                TtsNotice.NoVoice -> getString(R.string.tts_no_voice)
+                TtsNotice.ReadingNow -> getString(R.string.tts_reading_now)
+                is TtsNotice.Queued -> getString(R.string.tts_queued, notice.waiting)
+                TtsNotice.StartFailed -> getString(R.string.tts_start_failed)
+            }
+            Toast.makeText(this@TtsPlaybackService, text, Toast.LENGTH_SHORT).show()
+        }
+
+        override fun finish() = this@TtsPlaybackService.finish()
     }
 
     private inner class AndroidTtsPlatform : TtsPlatform {
@@ -320,6 +321,7 @@ class TtsPlaybackService : Service() {
         fun problemText(problem: TtsProblem) = when (problem) {
             TtsProblem.VOICE_FAILED -> R.string.tts_voice_failed
             TtsProblem.AUDIO_FAILED -> R.string.tts_audio_failed
+            TtsProblem.START_FAILED -> R.string.tts_start_failed
         }
     }
 }

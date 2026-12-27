@@ -45,11 +45,13 @@ class TtsQueue {
          * Keeps one character over the limit, so that Rust still sees that the text is too long and
          * ends it with "Text truncated." Half an emoji becomes "?": UniFFI throws on broken text.
          */
-        fun bounded(text: String): String {
-            val cut = if (text.length > MAX_TEXT_CHARS && text.codePointCount(0, text.length) > MAX_TEXT_CHARS) {
-                text.substring(0, text.offsetByCodePoints(0, MAX_TEXT_CHARS + 1))
+        fun bounded(text: CharSequence): String {
+            // A character takes at most two places. Cut before `toString`, which copies the text.
+            val start = text.subSequence(0, minOf(text.length, 2 * (MAX_TEXT_CHARS + 1))).toString()
+            val cut = if (start.codePointCount(0, start.length) > MAX_TEXT_CHARS) {
+                start.substring(0, start.offsetByCodePoints(0, MAX_TEXT_CHARS + 1))
             } else {
-                text
+                start
             }
             return String(cut.toByteArray())
         }

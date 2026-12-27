@@ -8,6 +8,7 @@ import android.content.ServiceConnection
 import android.os.Bundle
 import android.os.IBinder
 import android.util.Log
+import android.view.MotionEvent
 import android.view.View
 import android.view.WindowInsets
 import android.widget.Button
@@ -15,20 +16,46 @@ import android.widget.ImageButton
 import android.widget.PopupMenu
 import android.widget.TextView
 import android.widget.Toast
+import kotlin.math.abs
 import online.forked.wisprfree.core.activeTtsModel
 import online.forked.wisprfree.core.prepareTtsSentences
 import online.forked.wisprfree.core.ttsSettings
 import online.forked.wisprfree.dictation.R
 import online.forked.wisprfree.dictation.engine.modelsRoot
 
+/** Read by the app's MainActivity: the Models tab to open. */
+const val EXTRA_OPEN_TAB = "openTab"
+const val OPEN_TAB_VOICES = "tts"
+
+enum class SpeakRequest { SPEAK_SELECTION, SPEAK_SHARED, QUEUE_SHARED, SHOW_PLAYER }
+
+/**
+ * What an intent asks for; null when the manifest doesn't offer it. Any app can start
+ * `SpeakActivity` and `QueueActivity` by name, with whatever action and type it likes.
+ */
+fun speakRequest(component: String?, action: String?, type: String?): SpeakRequest? = when {
+    component == SpeakActivity.PLAYER -> SpeakRequest.SHOW_PLAYER // not exported, so only we can
+    type != "text/plain" -> null
+    component == SpeakActivity::class.java.name && action == Intent.ACTION_PROCESS_TEXT -> SpeakRequest.SPEAK_SELECTION
+    component == SpeakActivity::class.java.name && action == Intent.ACTION_SEND -> SpeakRequest.SPEAK_SHARED
+    component == SpeakActivity.QUEUE && action == Intent.ACTION_SEND -> SpeakRequest.QUEUE_SHARED
+    else -> null
+}
+
+/** Mostly downwards, and at least 64 dp. */
+fun isSwipeDown(dx: Float, dy: Float, density: Float) = dy >= 64 * density && dy > 2 * abs(dx)
+
 /**
  * Takes text from "Speak" in the selection menu and from the share sheet, hands it to
  * [TtsPlaybackService] and shows the player over the app the text came from. Closing the sheet
- * leaves the reading on. As `QueueActivity` it only queues the text and shows nothing.
+ * leaves the reading on. As `QueueActivity` it only queues the text and shows nothing; as
+ * `PlayerActivity`, which only our notification can start, it shows the player.
  */
 class SpeakActivity : Activity() {
     private var service: TtsPlaybackService? = null
     private var bound = false
+    private var downX = 0f
+    private var downY = 0f
     private val root by lazy { modelsRoot(this).path }
 
     private val connection = object : ServiceConnection {
@@ -58,6 +85,21 @@ class SpeakActivity : Activity() {
         accept(intent)
     }
 
+    /** Watches from here, because the buttons keep the touches that start on them. */
+    override fun dispatchTouchEvent(event: MotionEvent): Boolean {
+        if (event.actionMasked == MotionEvent.ACTION_DOWN) {
+            downX = event.rawX
+            downY = event.rawY
+        }
+        val swiped = event.actionMasked == MotionEvent.ACTION_UP &&
+            isSwipeDown(event.rawX - downX, event.rawY - downY, resources.displayMetrics.density)
+        if (swiped) {
+            event.action = MotionEvent.ACTION_CANCEL // so that no button takes it for a tap
+            finish()
+        }
+        return super.dispatchTouchEvent(event)
+    }
+
     override fun onStart() {
         super.onStart()
         if (activeTtsModel(root) != null) {
@@ -75,20 +117,22 @@ class SpeakActivity : Activity() {
 
     /** Hands the text to the service. False when there is no sheet to show. */
     private fun accept(intent: Intent): Boolean {
-        val shared = when (intent.action) {
-            Intent.ACTION_PROCESS_TEXT -> intent.getCharSequenceExtra(Intent.EXTRA_PROCESS_TEXT)
-            Intent.ACTION_SEND -> intent.getCharSequenceExtra(Intent.EXTRA_TEXT)
-            else -> return true // from the notification: only show the player
+        val request = speakRequest(intent.component?.className, intent.action, intent.type)
+        val shared = when (request) {
+            SpeakRequest.SHOW_PLAYER -> return true
+            SpeakRequest.SPEAK_SELECTION -> intent.getCharSequenceExtra(Intent.EXTRA_PROCESS_TEXT)
+            SpeakRequest.SPEAK_SHARED, SpeakRequest.QUEUE_SHARED -> intent.getCharSequenceExtra(Intent.EXTRA_TEXT)
+            null -> null
         }
         setIntent(Intent()) // Android keeps the intent as long as the sheet; it needs no copy of the text
         // Also keeps the text small enough to send to the service.
-        val text = TtsQueue.bounded(shared?.toString().orEmpty())
+        val text = TtsQueue.bounded(shared ?: "")
         if (prepareTtsSentences(text, ttsSettings(root).cleanMarkdown).isEmpty()) {
             toast(R.string.tts_nothing)
             return false
         }
         if (activeTtsModel(root) == null) return true
-        val queue = intent.component?.className?.endsWith(".QueueActivity") == true
+        val queue = request == SpeakRequest.QUEUE_SHARED
         val action = if (queue) TtsPlaybackService.ACTION_ENQUEUE else TtsPlaybackService.ACTION_SPEAK
         try {
             startForegroundService(TtsPlaybackService.intent(this, action, text))
@@ -125,7 +169,9 @@ class SpeakActivity : Activity() {
         onClick(R.id.tts_clean) { at()?.let { service?.controller?.setCleanMarkdown(!it.cleanMarkdown) } }
         onClick(R.id.tts_speaker) { chooseSpeaker() }
         onClick(R.id.tts_get_voice) {
-            packageManager.getLaunchIntentForPackage(packageName)?.let(::startActivity)
+            packageManager.getLaunchIntentForPackage(packageName)
+                ?.putExtra(EXTRA_OPEN_TAB, OPEN_TAB_VOICES)
+                ?.let(::startActivity)
             finish()
         }
         text(R.id.tts_title, getString(R.string.tts_loading))
@@ -212,4 +258,10 @@ class SpeakActivity : Activity() {
     }
 
     private fun toast(text: Int) = Toast.makeText(this, text, Toast.LENGTH_SHORT).show()
+
+    companion object {
+        /** The manifest's aliases for this activity. */
+        const val QUEUE = "online.forked.wisprfree.dictation.tts.QueueActivity"
+        const val PLAYER = "online.forked.wisprfree.dictation.tts.PlayerActivity"
+    }
 }

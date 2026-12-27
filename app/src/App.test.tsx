@@ -81,6 +81,55 @@ describe("where the app opens", () => {
   });
 });
 
+describe("opened from the read-aloud player", () => {
+  const voicesShown = async () => {
+    await heading("Speech models");
+    expect(screen.getByRole("button", { name: "Text to speech" }).getAttribute("aria-pressed")).toBe("true");
+  };
+
+  it("starts on the voices, and Back leads Home", async () => {
+    fakePhone();
+    vi.mocked(api.takeOpenTab).mockResolvedValueOnce("tts");
+    render(<App />);
+    await voicesShown();
+    click("Back");
+    await heading("Ready to talk");
+  });
+
+  it("goes to the voices when the app was already open", async () => {
+    const phone = fakePhone();
+    render(<App />);
+    await heading("Ready to talk");
+    vi.mocked(api.takeOpenTab).mockResolvedValueOnce("tts");
+    await phone.comeBack();
+    await voicesShown();
+  });
+
+  it("switches from the speech models to the voices, and one Back still leads Home", async () => {
+    const phone = fakePhone();
+    render(<App />);
+    await heading("Ready to talk");
+    click("Choose a voice");
+    await heading("Speech models");
+    click("Speech to text");
+    vi.mocked(api.takeOpenTab).mockResolvedValueOnce("tts");
+    await phone.comeBack();
+    await voicesShown();
+    click("Back");
+    await heading("Ready to talk");
+  });
+
+  it("shows the voices before the setup is done, and Back leads to the setup", async () => {
+    fakePhone();
+    localStorage.removeItem(CONSENT_KEY);
+    vi.mocked(api.takeOpenTab).mockResolvedValueOnce("tts");
+    render(<App />);
+    await voicesShown();
+    click("Back");
+    expect(await heading(/your voice/i)).toBeTruthy();
+  });
+});
+
 describe("Home", () => {
   it("shows every part as ready and how to use it", async () => {
     fakePhone({ vendor: "vivo" });
@@ -152,7 +201,9 @@ describe("Home", () => {
     await heading("Ready to talk");
     const card = within(screen.getByRole("region", { name: "Read aloud" }));
     expect(card.getByText("No voice downloaded yet.")).toBeTruthy();
-    expect(card.getByText(/^Coming soon: select text in any app/)).toBeTruthy();
+    expect(card.getByText(/^Select text in any app and tap Speak/).textContent)
+      .toMatch(/share it to Speak with Wispr or Add to Wispr queue/);
+    expect(screen.queryByText(/coming soon/i)).toBeNull();
     fireEvent.click(card.getByRole("button", { name: "Choose a voice" }));
     await heading("Speech models");
     expect(screen.getByRole("button", { name: "Text to speech" }).getAttribute("aria-pressed")).toBe("true");

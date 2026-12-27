@@ -57,6 +57,20 @@ class TtsQueueTest {
         assertEquals(limit + 1, queue.popNext()!!.length)
     }
 
+    /** Another app picks the length: only the part that is read may be copied. */
+    @Test fun neverCopiesAHugeTextWhole() {
+        val huge = object : CharSequence {
+            override val length = Int.MAX_VALUE
+            override fun get(index: Int) = 'a'
+            override fun subSequence(startIndex: Int, endIndex: Int): CharSequence {
+                assertTrue("$endIndex characters", endIndex <= 2 * (TtsQueue.MAX_TEXT_CHARS + 1))
+                return "a".repeat(endIndex - startIndex)
+            }
+            override fun toString() = error("copied whole")
+        }
+        assertEquals(TtsQueue.MAX_TEXT_CHARS + 1, TtsQueue.bounded(huge).length)
+    }
+
     /** Half an emoji (another app cut its text there) would make the Rust call throw. */
     @Test fun repairsBrokenText() {
         queue.replace("ok \uD83D")

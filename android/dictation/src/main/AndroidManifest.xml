@@ -42,6 +42,7 @@
             android:exported="true"
             android:label="@string/tts_share_speak"
             android:launchMode="singleTop"
+            android:noHistory="true"
             android:process=":tts"
             android:taskAffinity=""
             android:theme="@style/TtsSheet">
@@ -67,5 +68,10 @@
                 <data android:mimeType="text/plain" />
             </intent-filter>
         </activity-alias>
+        <!-- For our notification only: shows the player without a text. -->
+        <activity-alias
+            android:name=".tts.PlayerActivity"
+            android:exported="false"
+            android:targetActivity=".tts.SpeakActivity" />
     </application>
 </manifest>

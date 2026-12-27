@@ -37,6 +37,7 @@ pub fn run() {
             system::system_status,
             system::request_microphone,
             system::open_settings,
+            system::take_open_tab,
             system::keep_screen_on,
             system::save_ai_key,
             system::has_ai_key,

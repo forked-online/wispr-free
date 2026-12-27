@@ -11,6 +11,8 @@ pub mod error;
 pub mod huggingface;
 pub mod insertion;
 pub mod install;
+#[cfg(feature = "sherpa")]
+mod kokoro_lexicon;
 pub mod manifest;
 pub mod profiles;
 pub mod rewrite;

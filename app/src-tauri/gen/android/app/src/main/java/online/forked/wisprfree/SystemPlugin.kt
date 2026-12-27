@@ -34,6 +34,7 @@ import online.forked.wisprfree.dictation.compare.ServiceModelRunner
 import online.forked.wisprfree.dictation.compare.residentBytes
 import online.forked.wisprfree.dictation.secrets.KeyVault
 import online.forked.wisprfree.dictation.service.DictationAccessibilityService
+import online.forked.wisprfree.dictation.tts.EXTRA_OPEN_TAB
 
 private const val MICROPHONE = "microphone"
 private const val COMPARE_TAG = "WisprCompare"
@@ -106,6 +107,21 @@ class SystemPlugin(private val firstActivity: Activity) : Plugin(firstActivity) 
     // Throws when the phone has no such screen.
     activity.startActivity(intent)
     invoke.resolve()
+  }
+
+  /** The app was open already; [takeOpenTab] reads the intent. */
+  override fun onNewIntent(intent: Intent) {
+    activity.intent = intent
+  }
+
+  /** Answers once per launch, so that a later check doesn't open the tab again. */
+  @Command
+  fun takeOpenTab(invoke: Invoke) {
+    val intent = activity.intent
+    val fromHistory = intent.flags and Intent.FLAG_ACTIVITY_LAUNCHED_FROM_HISTORY != 0
+    val tab = openTab(intent.getStringExtra(EXTRA_OPEN_TAB), fromHistory)
+    intent.removeExtra(EXTRA_OPEN_TAB)
+    invoke.resolve(JSObject().put("tab", tab ?: JSONObject.NULL))
   }
 
   @Command

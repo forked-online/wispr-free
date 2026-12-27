@@ -32,6 +32,9 @@ class TtsControllerTest {
     private val holder = TtsEngineHolder(TtsSource({ active }, ::load), main, { released++ }, lines::add, scheduler)
     private val controller = TtsController(holder, player, focus, FakePlatform())
 
+    private val host = FakeHost()
+    private val requests = TtsRequests(controller, host)
+
     @After fun tearDown() = controller.shutdown()
 
     @Test fun readsEverySentenceThenGoesIdle() {
@@ -369,6 +372,99 @@ class TtsControllerTest {
         assertTrue("never resumes through the phone speaker by itself", player.paused)
     }
 
+    /** Otherwise the end of the call would read aloud through the phone's speaker. */
+    @Test fun earbudsUnpluggedDuringACallKeepItPausedAfterTheCall() {
+        controller.speakNow("a")
+        playing("a")
+        assertTrue(controller.state.needsNoiseWarning)
+        controller.onAudioFocusChange(AudioManager.AUDIOFOCUS_LOSS_TRANSIENT)
+        assertTrue((controller.state as TtsState.Paused).resumesByItself)
+        assertTrue("still listens for unplugging", controller.state.needsNoiseWarning)
+        controller.onBecomingNoisy()
+        assertFalse((controller.state as TtsState.Paused).resumesByItself)
+        assertFalse(controller.state.needsNoiseWarning)
+        controller.onAudioFocusChange(AudioManager.AUDIOFOCUS_GAIN)
+        settle()
+        assertTrue(player.paused)
+        assertTrue(controller.state is TtsState.Paused)
+        controller.resume()
+        assertTrue("the user can still go on", controller.state is TtsState.Speaking)
+    }
+
+    @Test fun withoutForegroundNothingIsReadAndTheIdleServiceEnds() {
+        host.allowed = false
+        requests.speak("a")
+        settle()
+        assertEquals(TtsState.Error(TtsProblem.START_FAILED), controller.state)
+        assertNull(player.now)
+        assertEquals(emptyList<String>(), loads)
+        assertFalse(focus.held)
+        assertEquals(listOf(TtsNotice.StartFailed), host.notices)
+        assertEquals(1, host.finished)
+        requests.enqueue("a")
+        assertEquals(TtsState.Error(TtsProblem.START_FAILED), controller.state)
+        assertEquals(2, host.finished)
+
+        host.allowed = true
+        requests.speak("a")
+        playing("a")
+        assertEquals(2, host.finished)
+    }
+
+    @Test fun aRefusedRequestLeavesWhatIsBeingReadAlone() {
+        requests.speak("a")
+        playing("a")
+        host.allowed = false
+        requests.speak("x")
+        requests.enqueue("y")
+        assertEquals("a", player.now)
+        assertEquals(0, speaking().queueSize)
+        assertEquals(listOf(TtsNotice.StartFailed, TtsNotice.StartFailed), host.notices)
+        assertEquals(0, host.finished)
+    }
+
+    @Test fun requestsTellTheUserWhatHappened() {
+        requests.speak("|")
+        assertEquals(1, host.finished)
+        requests.enqueue("a")
+        requests.enqueue("b")
+        requests.enqueue(" ")
+        repeat(19) { controller.enqueue("q$it") }
+        requests.enqueue("too many")
+        assertEquals(1, host.finished)
+        controller.stop()
+        active = null
+        requests.enqueue("a")
+        assertEquals(2, host.finished)
+        assertEquals(
+            listOf(
+                TtsNotice.NothingToSpeak, TtsNotice.ReadingNow, TtsNotice.Queued(1),
+                TtsNotice.NothingToSpeak, TtsNotice.QueueFull, TtsNotice.NoVoice,
+            ),
+            host.notices,
+        )
+    }
+
+    @Test fun shutdownFreesTheVoiceAndTheFocusEvenWhenThePlayerThrows() {
+        controller.speakNow("a")
+        playing("a")
+        player.broken = true
+        controller.shutdown()
+        assertFalse(focus.held)
+        val deadline = System.nanoTime() + TimeUnit.SECONDS.toNanos(2)
+        while (closes.isEmpty() && System.nanoTime() < deadline) Thread.sleep(5)
+        assertEquals(listOf("v1"), closes)
+        player.broken = false
+    }
+
+    @Test fun cleanUpRunsEveryStepAndLogsTheFailures() {
+        val ran = mutableListOf<Int>()
+        cleanUp(lines::add, { ran += 1; error("secret") }, { ran += 2 }, { error("again") }, { ran += 3 })
+        assertEquals(listOf(1, 2, 3), ran)
+        assertEquals(2, lines.count { "IllegalStateException" in it })
+        assertFalse(lines.any { "secret" in it })
+    }
+
     @Test fun noVoiceIsSaidPlainlyAndCanBeFixed() {
         active = null
         assertTrue(controller.speakNow("a"))
@@ -465,6 +561,7 @@ class TtsControllerTest {
         var done: ((Boolean) -> Unit)? = null
         var paused = false
         var ducked = false
+        var broken = false
         val heard = mutableListOf<String>()
         val now get() = audio?.replace(Regex(" \\S+ sid=\\d+$"), "")
 
@@ -475,7 +572,12 @@ class TtsControllerTest {
         }
         override fun pause() { paused = true }
         override fun resume() { paused = false }
-        override fun stop() { audio = null; done = null; paused = false }
+        override fun stop() {
+            if (broken) error("stop")
+            audio = null
+            done = null
+            paused = false
+        }
         override fun duck(on: Boolean) { ducked = on }
         override fun shutdown() = stop()
 
@@ -493,6 +595,15 @@ class TtsControllerTest {
         var held = false
         override fun request() = granted.also { held = it }
         override fun abandon() { held = false }
+    }
+
+    private class FakeHost : TtsRequests.Host {
+        var allowed = true
+        var finished = 0
+        val notices = mutableListOf<TtsNotice>()
+        override fun promoteToForeground() = allowed
+        override fun tell(notice: TtsNotice) { notices += notice }
+        override fun finish() { finished++ }
     }
 
     private inner class FakePlatform : TtsPlatform {

@@ -23,6 +23,9 @@ interface PcmTrack {
     val playedFrames: Int
     fun play()
     fun pause()
+
+    /** Drops what was written but not heard. */
+    fun flush()
     fun setVolume(volume: Float)
     fun release()
 }
@@ -34,6 +37,7 @@ interface PcmTrack {
 class TtsAudioPlayer(
     private val open: (sampleRate: Int) -> PcmTrack,
     private val callbacks: Executor,
+    private val log: (String) -> Unit = {},
 ) : SpeechPlayer {
     private val worker = Executors.newSingleThreadExecutor { Thread(it, "wispr-tts-audio") }
     private val lock = ReentrantLock()
@@ -156,9 +160,11 @@ class TtsAudioPlayer(
     }
 
     private fun closeTrack() {
-        track?.release()
+        val old = track
         track = null
         writtenFrames = 0
+        // Without pause and flush, what is in the buffer could still be heard.
+        if (old != null) cleanUp(log, old::pause, old::flush, old::release)
     }
 
     private companion object {
@@ -195,7 +201,12 @@ class AndroidPcmTrack(sampleRate: Int) : PcmTrack {
             .setBufferSizeInBytes(maxOf(smallest, halfSecond))
             .build()
         // Start with the first piece instead of a full buffer, which a short sentence never fills.
-        track.setStartThresholdInFrames(minOf(sampleRate / 20, track.bufferSizeInFrames))
+        try {
+            track.setStartThresholdInFrames(minOf(sampleRate / 20, track.bufferSizeInFrames))
+        } catch (error: IllegalStateException) {
+            track.release()
+            throw error
+        }
     }
 
     override fun write(pcm16: ByteArray, offset: Int, size: Int) =
@@ -205,17 +216,13 @@ class AndroidPcmTrack(sampleRate: Int) : PcmTrack {
     override fun play() = track.play()
 
     override fun pause() = track.pause()
+    override fun flush() = track.flush()
 
     override fun setVolume(volume: Float) {
         track.setVolume(volume)
     }
 
-    override fun release() {
-        // Without this, what is in the buffer could still be heard.
-        track.pause()
-        track.flush()
-        track.release()
-    }
+    override fun release() = track.release()
 }
 
 class AndroidAudioFocus(context: Context, handler: Handler, onChange: (Int) -> Unit) : AudioFocus {

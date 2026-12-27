@@ -51,7 +51,7 @@
     <string name="tts_loading">Getting the voice ready…</string>
     <string name="tts_idle">Nothing is being read</string>
     <string name="tts_no_voice">No voice downloaded yet</string>
-    <string name="tts_no_voice_hint">Open Wispr Free, tap “Choose a voice” and download one. Then try again.</string>
+    <string name="tts_no_voice_hint">Download one in Wispr Free. Then try again.</string>
     <string name="tts_get_voice">Download a voice in Wispr Free</string>
     <string name="tts_voice_failed">The voice couldn’t read this. Try again, or choose another voice.</string>
     <string name="tts_audio_failed">Couldn’t play the sound. Try again.</string>

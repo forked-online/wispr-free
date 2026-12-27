@@ -12,10 +12,11 @@ import org.junit.Test
 
 class TtsAudioPlayerTest {
     private val tracks = CopyOnWriteArrayList<FakeTrack>()
+    private val lines = CopyOnWriteArrayList<String>()
     private val results = LinkedBlockingQueue<Boolean>()
     @Volatile private var instant = true
     @Volatile private var broken = false
-    private val player = TtsAudioPlayer({ rate -> FakeTrack(rate).also(tracks::add) }, { it.run() })
+    private val player = TtsAudioPlayer({ rate -> FakeTrack(rate).also(tracks::add) }, { it.run() }, lines::add)
 
     @After fun tearDown() = player.shutdown()
 
@@ -97,6 +98,20 @@ class TtsAudioPlayerTest {
         assertEquals(true, results.poll(2, TimeUnit.SECONDS))
     }
 
+    @Test fun aTrackThatCannotPauseOrFlushIsStillReleased() {
+        instant = false
+        play()
+        awaitTrack().awaitWrites()
+        tracks[0].stubborn = true
+        player.stop()
+        assertTrue(tracks[0].released)
+        assertEquals(2, lines.size)
+        instant = true
+        play()
+        assertEquals("the next sentence gets a new track", true, results.poll(2, TimeUnit.SECONDS))
+        assertEquals(2, tracks.size)
+    }
+
     /** The output can stall when its device goes away; playback must not hang on it. */
     @Test fun anOutputThatNeverMovesIsReported() {
         instant = false
@@ -122,6 +137,7 @@ class TtsAudioPlayerTest {
         @Volatile var largestWrite = 0
         @Volatile var released = false
         @Volatile var playing = false
+        @Volatile var stubborn = false
         @Volatile var loudness = 1f
 
         override fun write(pcm16: ByteArray, offset: Int, size: Int): Int {
@@ -134,7 +150,11 @@ class TtsAudioPlayerTest {
         }
         override val playedFrames get() = if (instant) written.size / 2 else 0
         override fun play() { playing = true }
-        override fun pause() { playing = false }
+        override fun pause() {
+            if (stubborn) error("pause")
+            playing = false
+        }
+        override fun flush() { if (stubborn) error("flush") }
         override fun setVolume(volume: Float) { loudness = volume }
         override fun release() { released = true }
 

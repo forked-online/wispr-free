@@ -47,6 +47,15 @@ class SystemStatusTest {
   }
 
   @Test
+  fun opensOnlyTheVoicesAndOnlyForAFreshLaunch() {
+    assertEquals("tts", openTab("tts", fromHistory = false))
+    assertEquals("opened again from the recent apps", null, openTab("tts", fromHistory = true))
+    for (extra in listOf(null, "", "stt", "ai", "https://example.com")) {
+      assertEquals("$extra", null, openTab(extra, fromHistory = false))
+    }
+  }
+
+  @Test
   fun unknownAppRamIsSentAsNull() {
     val status = statusFields(
       accessibilityEnabled = true,

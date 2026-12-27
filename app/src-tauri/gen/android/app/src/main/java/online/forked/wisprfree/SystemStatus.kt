@@ -1,5 +1,7 @@
 package online.forked.wisprfree
 
+import online.forked.wisprfree.dictation.tts.OPEN_TAB_VOICES
+
 /**
  * Looks for one service in Settings.Secure.ENABLED_ACCESSIBILITY_SERVICES: "package/class" entries
  * separated by colons, where a class inside its own package may be shortened to ".Class".
@@ -33,3 +35,10 @@ internal fun statusFields(
   "freeBytes" to freeBytes,
   "appRamBytes" to appRamBytes,
 )
+
+/**
+ * The Models tab the read-aloud player asked for. Any app can start MainActivity, so only the
+ * known name counts, and not again when the app is reopened from the recent apps.
+ */
+internal fun openTab(extra: String?, fromHistory: Boolean): String? =
+  extra.takeIf { it == OPEN_TAB_VOICES && !fromHistory }
