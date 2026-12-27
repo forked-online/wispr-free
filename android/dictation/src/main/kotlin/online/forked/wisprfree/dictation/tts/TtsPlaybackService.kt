@@ -1,0 +1,325 @@
+package online.forked.wisprfree.dictation.tts
+
+import android.app.Notification
+import android.app.NotificationChannel
+import android.app.NotificationManager
+import android.app.PendingIntent
+import android.app.Service
+import android.content.BroadcastReceiver
+import android.content.Context
+import android.content.Intent
+import android.content.IntentFilter
+import android.content.pm.ServiceInfo
+import android.graphics.drawable.Icon
+import android.media.AudioManager
+import android.media.MediaMetadata
+import android.media.session.MediaSession
+import android.media.session.PlaybackState
+import android.os.Binder
+import android.os.Bundle
+import android.os.Handler
+import android.os.IBinder
+import android.os.Looper
+import android.os.PowerManager
+import android.util.Log
+import android.widget.Toast
+import online.forked.wisprfree.core.TtsSettings
+import online.forked.wisprfree.core.activeTtsModel
+import online.forked.wisprfree.core.installedTtsModels
+import online.forked.wisprfree.core.prepareTtsSentences
+import online.forked.wisprfree.core.saveTtsSettings
+import online.forked.wisprfree.core.ttsSettings
+import online.forked.wisprfree.dictation.R
+import online.forked.wisprfree.dictation.engine.modelsRoot
+
+/**
+ * Reads aloud in the background and connects Android to [TtsController]: notification, lock screen,
+ * earbud buttons and the player sheet. Log states and timings, never what is read.
+ */
+class TtsPlaybackService : Service() {
+    private val handler = Handler(Looper.getMainLooper())
+    private val binder = LocalBinder()
+    private lateinit var session: MediaSession
+    private lateinit var wakeLock: PowerManager.WakeLock
+    private var foreground = false
+    private var listeningForNoise = false
+    private var lastStartId = 0
+
+    /** The sheet binds from the same process, so it uses these directly. */
+    inner class LocalBinder : Binder() {
+        val service get() = this@TtsPlaybackService
+    }
+
+    lateinit var controller: TtsController
+        private set
+
+    /** The open sheet, if any. Called on the main thread. */
+    var observer: ((TtsState) -> Unit)? = null
+
+    private val becomingNoisy = object : BroadcastReceiver() {
+        override fun onReceive(context: Context, intent: Intent) {
+            if (intent.action == AudioManager.ACTION_AUDIO_BECOMING_NOISY) controller.onBecomingNoisy()
+        }
+    }
+
+    override fun onCreate() {
+        super.onCreate()
+        getSystemService(NotificationManager::class.java).createNotificationChannel(
+            NotificationChannel(CHANNEL, getString(R.string.tts_channel), NotificationManager.IMPORTANCE_LOW),
+        )
+        wakeLock = getSystemService(PowerManager::class.java)
+            .newWakeLock(PowerManager.PARTIAL_WAKE_LOCK, "WisprFree:tts")
+            .apply { setReferenceCounted(false) }
+        session = MediaSession(this, "WisprFree").apply { setCallback(MediaButtons(), handler) }
+        val post = { task: Runnable -> handler.post(task); Unit }
+        controller = TtsController(
+            TtsEngineHolder(ttsSource(this), post, ::onVoiceReleased, ::log),
+            TtsAudioPlayer(::AndroidPcmTrack, post),
+            AndroidAudioFocus(this, handler) { controller.onAudioFocusChange(it) },
+            AndroidTtsPlatform(),
+        )
+    }
+
+    override fun onStartCommand(intent: Intent?, flags: Int, startId: Int): Int {
+        lastStartId = startId
+        val text = intent?.getStringExtra(EXTRA_TEXT).orEmpty()
+        when (intent?.action) {
+            ACTION_SPEAK -> {
+                enterForeground()
+                if (!controller.speakNow(text)) toast(getString(R.string.tts_nothing))
+            }
+            ACTION_ENQUEUE -> {
+                enterForeground()
+                enqueue(text)
+            }
+            ACTION_TOGGLE_PAUSE -> controller.togglePlayPause()
+            ACTION_NEXT -> controller.next()
+            ACTION_STOP -> controller.stop()
+        }
+        if (!controller.state.isActive) finish()
+        return START_NOT_STICKY // a restart would have no text to read
+    }
+
+    override fun onBind(intent: Intent?): IBinder = binder
+
+    @Suppress("DEPRECATION") // Android 14+ no longer sends the RUNNING levels; 13 does.
+    override fun onTrimMemory(level: Int) {
+        super.onTrimMemory(level)
+        // Not UI_HIDDEN: that comes whenever the sheet closes.
+        if (level == TRIM_MEMORY_RUNNING_LOW || level == TRIM_MEMORY_RUNNING_CRITICAL || level >= TRIM_MEMORY_BACKGROUND) {
+            controller.trimMemory()
+        }
+    }
+
+    override fun onDestroy() {
+        controller.shutdown()
+        listenForNoise(false)
+        wakeLock.release()
+        session.release()
+        handler.removeCallbacksAndMessages(null)
+        log("tts service stopped")
+        super.onDestroy()
+    }
+
+    /** For the sheet's Stop button. */
+    fun stopReading() {
+        controller.stop()
+        finish()
+    }
+
+    private fun enqueue(text: String) {
+        val message = when (val result = controller.enqueue(text)) {
+            EnqueueResult.Empty -> getString(R.string.tts_nothing)
+            EnqueueResult.QueueFull -> getString(R.string.tts_queue_full)
+            is EnqueueResult.Enqueued -> when {
+                controller.state == TtsState.NoModel -> getString(R.string.tts_no_voice)
+                result.size == 0 -> getString(R.string.tts_reading_now)
+                else -> getString(R.string.tts_queued, result.size)
+            }
+        }
+        toast(message)
+    }
+
+    /** Must follow every `startForegroundService`, even when there turns out to be nothing to read. */
+    private fun enterForeground() {
+        try {
+            startForeground(NOTIFICATION, notification(controller.state), ServiceInfo.FOREGROUND_SERVICE_TYPE_MEDIA_PLAYBACK)
+            foreground = true
+        } catch (error: IllegalStateException) { // ForegroundServiceStartNotAllowedException
+            log("tts foreground error=${error.javaClass.simpleName}")
+        }
+    }
+
+    /** Ten seconds after the last sentence. A paused text keeps its notification. */
+    private fun onVoiceReleased() {
+        if (!controller.state.isActive) finish()
+    }
+
+    /** Lives on while the sheet is bound. A start that is already on its way keeps it running. */
+    private fun finish() {
+        if (foreground) stopForeground(STOP_FOREGROUND_REMOVE)
+        foreground = false
+        stopSelf(lastStartId)
+    }
+
+    private fun onState(state: TtsState) {
+        log("tts state=${state.javaClass.simpleName}")
+        val reading = state is TtsState.Loading || state is TtsState.Speaking
+        listenForNoise(reading)
+        // Renewed with every sentence, so the limit only matters if something hangs.
+        if (reading) wakeLock.acquire(WAKE_LIMIT_MILLIS) else wakeLock.release()
+        updateSession(state)
+        if (foreground) getSystemService(NotificationManager::class.java).notify(NOTIFICATION, notification(state))
+        observer?.invoke(state)
+    }
+
+    private fun listenForNoise(on: Boolean) {
+        if (on == listeningForNoise) return
+        listeningForNoise = on
+        if (on) {
+            registerReceiver(becomingNoisy, IntentFilter(AudioManager.ACTION_AUDIO_BECOMING_NOISY), RECEIVER_NOT_EXPORTED)
+        } else {
+            unregisterReceiver(becomingNoisy)
+        }
+    }
+
+    private fun updateSession(state: TtsState) {
+        val playback = when (state) {
+            is TtsState.Loading -> PlaybackState.STATE_BUFFERING
+            is TtsState.Speaking -> PlaybackState.STATE_PLAYING
+            is TtsState.Paused -> PlaybackState.STATE_PAUSED
+            is TtsState.Error -> PlaybackState.STATE_ERROR
+            TtsState.Idle, TtsState.NoModel -> PlaybackState.STATE_STOPPED
+        }
+        val builder = PlaybackState.Builder().setState(playback, PlaybackState.PLAYBACK_POSITION_UNKNOWN, 1f)
+        if (state.isActive) {
+            builder.setActions(
+                PlaybackState.ACTION_PLAY or PlaybackState.ACTION_PAUSE or PlaybackState.ACTION_PLAY_PAUSE or
+                    PlaybackState.ACTION_SKIP_TO_NEXT or PlaybackState.ACTION_STOP,
+            )
+            // Android 13+ builds the lock-screen buttons from here and has none for ACTION_STOP.
+            builder.addCustomAction(ACTION_STOP, getString(R.string.tts_stop), R.drawable.ic_tts_stop)
+        }
+        session.setPlaybackState(builder.build())
+        session.setMetadata(
+            MediaMetadata.Builder()
+                .putString(MediaMetadata.METADATA_KEY_TITLE, title(state))
+                .putString(MediaMetadata.METADATA_KEY_ARTIST, details(state))
+                .build(),
+        )
+        session.isActive = state.isActive
+    }
+
+    /** Holds the voice's name and the progress, never the text: it shows on the lock screen. */
+    private fun notification(state: TtsState): Notification {
+        val builder = Notification.Builder(this, CHANNEL)
+            .setSmallIcon(R.drawable.ic_tts_voice)
+            .setContentTitle(title(state))
+            .setContentText(details(state))
+            .setContentIntent(
+                PendingIntent.getActivity(
+                    this, 0,
+                    Intent(this, SpeakActivity::class.java).addFlags(Intent.FLAG_ACTIVITY_NEW_TASK),
+                    PendingIntent.FLAG_IMMUTABLE,
+                ),
+            )
+            .setDeleteIntent(service(ACTION_STOP))
+            .setCategory(Notification.CATEGORY_TRANSPORT)
+            .setVisibility(Notification.VISIBILITY_PUBLIC)
+            .setOnlyAlertOnce(true)
+            .setShowWhen(false)
+            .setOngoing(state.isActive && state !is TtsState.Paused)
+        val style = Notification.MediaStyle().setMediaSession(session.sessionToken)
+        if (state.isActive) {
+            if (state is TtsState.Paused) {
+                builder.addAction(action(R.drawable.ic_tts_play, R.string.tts_play, ACTION_TOGGLE_PAUSE))
+            } else {
+                builder.addAction(action(R.drawable.ic_tts_pause, R.string.tts_pause, ACTION_TOGGLE_PAUSE))
+            }
+            builder.addAction(action(R.drawable.ic_tts_next, R.string.tts_next_short, ACTION_NEXT))
+            builder.addAction(action(R.drawable.ic_tts_stop, R.string.tts_stop, ACTION_STOP))
+            style.setShowActionsInCompactView(0, 1, 2)
+        }
+        return builder.setStyle(style).build()
+    }
+
+    private fun action(icon: Int, label: Int, action: String) =
+        Notification.Action.Builder(Icon.createWithResource(this, icon), getString(label), service(action)).build()
+
+    private fun service(action: String): PendingIntent =
+        PendingIntent.getService(this, 0, intent(this, action), PendingIntent.FLAG_IMMUTABLE)
+
+    private fun title(state: TtsState) = getString(
+        when (state) {
+            is TtsState.Loading -> R.string.tts_loading
+            is TtsState.Speaking -> R.string.tts_reading
+            is TtsState.Paused -> R.string.tts_paused
+            is TtsState.Error -> problemText(state.reason)
+            TtsState.NoModel -> R.string.tts_no_voice
+            TtsState.Idle -> R.string.tts_idle
+        },
+    )
+
+    private fun details(state: TtsState): String? {
+        val at = when (state) {
+            is TtsState.Loading -> return state.modelName
+            is TtsState.Speaking -> state
+            is TtsState.Paused -> state.at
+            else -> return null
+        }
+        val progress = getString(R.string.tts_progress, at.sentenceIndex + 1, at.sentenceCount)
+        val waiting = if (at.queueSize > 0) " · " + getString(R.string.tts_waiting, at.queueSize) else ""
+        return "${at.modelName} · $progress$waiting"
+    }
+
+    private fun toast(text: String) = Toast.makeText(this, text, Toast.LENGTH_SHORT).show()
+
+    private fun log(line: String) {
+        Log.i("WisprFree", line)
+    }
+
+    /** Earbuds, watches and the lock screen. */
+    private inner class MediaButtons : MediaSession.Callback() {
+        override fun onPlay() = controller.resume()
+        override fun onPause() = controller.pause()
+        override fun onSkipToNext() = controller.next()
+        override fun onStop() = stopReading()
+        override fun onCustomAction(action: String, extras: Bundle?) {
+            if (action == ACTION_STOP) stopReading()
+        }
+    }
+
+    private inner class AndroidTtsPlatform : TtsPlatform {
+        private val root = modelsRoot(this@TtsPlaybackService).path
+
+        override fun prepare(text: String, cleanMarkdown: Boolean) = prepareTtsSentences(text, cleanMarkdown)
+        override fun activeVoice(): Voice? {
+            val id = activeTtsModel(root) ?: return null
+            return Voice(id, installedTtsModels(root).firstOrNull { it.id == id }?.name ?: id)
+        }
+        override fun loadSettings() = ttsSettings(root)
+        override fun saveSettings(settings: TtsSettings) = saveTtsSettings(root, settings)
+        override fun render(state: TtsState) = onState(state)
+        override fun log(line: String) = this@TtsPlaybackService.log(line)
+    }
+
+    companion object {
+        const val ACTION_SPEAK = "online.forked.wisprfree.tts.SPEAK"
+        const val ACTION_ENQUEUE = "online.forked.wisprfree.tts.ENQUEUE"
+        const val ACTION_TOGGLE_PAUSE = "online.forked.wisprfree.tts.TOGGLE_PAUSE"
+        const val ACTION_NEXT = "online.forked.wisprfree.tts.NEXT"
+        const val ACTION_STOP = "online.forked.wisprfree.tts.STOP"
+        private const val EXTRA_TEXT = "text"
+        private const val CHANNEL = "tts"
+        private const val NOTIFICATION = 1
+        private const val WAKE_LIMIT_MILLIS = 10 * 60_000L
+
+        fun intent(context: Context, action: String, text: String? = null): Intent =
+            Intent(context, TtsPlaybackService::class.java).setAction(action).putExtra(EXTRA_TEXT, text)
+
+        fun problemText(problem: TtsProblem) = when (problem) {
+            TtsProblem.VOICE_FAILED -> R.string.tts_voice_failed
+            TtsProblem.AUDIO_FAILED -> R.string.tts_audio_failed
+        }
+    }
+}

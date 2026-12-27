@@ -54,7 +54,7 @@ class EngineHolder(
     private val load: () -> SpeechEngine,
     private val callbacks: Executor,
     private val log: (String) -> Unit = {},
-    private val delayScheduler: DelayScheduler = ExecutorDelayScheduler(),
+    private val delayScheduler: DelayScheduler = ExecutorDelayScheduler("wispr-engine-release"),
 ) {
     private val worker = Executors.newSingleThreadExecutor { Thread(it, "wispr-engine") }
     private var engine: SpeechEngine? = null
@@ -189,20 +189,20 @@ class EngineHolder(
         fun shutdown() = Unit
     }
 
-    private class ExecutorDelayScheduler : DelayScheduler {
-        private val executor: ScheduledExecutorService = Executors.newSingleThreadScheduledExecutor {
-            Thread(it, "wispr-engine-release")
-        }
-
-        override fun schedule(delayMillis: Long, task: () -> Unit): ScheduledTask {
-            val future: ScheduledFuture<*> = executor.schedule(task, delayMillis, TimeUnit.MILLISECONDS)
-            return ScheduledTask { future.cancel(false) }
-        }
-
-        override fun shutdown() { executor.shutdownNow() }
-    }
-
     private companion object {
         const val RELEASE_DELAY_MILLIS = 10_000L
     }
+}
+
+class ExecutorDelayScheduler(threadName: String) : EngineHolder.DelayScheduler {
+    private val executor: ScheduledExecutorService = Executors.newSingleThreadScheduledExecutor {
+        Thread(it, threadName)
+    }
+
+    override fun schedule(delayMillis: Long, task: () -> Unit): EngineHolder.ScheduledTask {
+        val future: ScheduledFuture<*> = executor.schedule(task, delayMillis, TimeUnit.MILLISECONDS)
+        return EngineHolder.ScheduledTask { future.cancel(false) }
+    }
+
+    override fun shutdown() { executor.shutdownNow() }
 }

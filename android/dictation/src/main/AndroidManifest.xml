@@ -1,6 +1,12 @@
 <?xml version="1.0" encoding="utf-8"?>
 <manifest xmlns:android="http://schemas.android.com/apk/res/android">
     <uses-permission android:name="android.permission.RECORD_AUDIO" />
+    <!-- Read aloud (#137). -->
+    <uses-permission android:name="android.permission.FOREGROUND_SERVICE" />
+    <uses-permission android:name="android.permission.FOREGROUND_SERVICE_MEDIA_PLAYBACK" />
+    <uses-permission android:name="android.permission.POST_NOTIFICATIONS" />
+    <!-- With the screen locked, the phone could fall asleep between two sentences. -->
+    <uses-permission android:name="android.permission.WAKE_LOCK" />
 
     <application>
         <service
@@ -23,5 +29,43 @@
             android:name=".compare.CompareService"
             android:exported="false"
             android:process=":compare" />
+        <!-- Read aloud (#137). Its own process: a bad voice can't take the dictation service down. -->
+        <service
+            android:name=".tts.TtsPlaybackService"
+            android:exported="false"
+            android:foregroundServiceType="mediaPlayback"
+            android:process=":tts" />
+        <!-- The empty affinity keeps the sheet out of the main app's task, which would show below it. -->
+        <activity
+            android:name=".tts.SpeakActivity"
+            android:excludeFromRecents="true"
+            android:exported="true"
+            android:label="@string/tts_share_speak"
+            android:launchMode="singleTop"
+            android:process=":tts"
+            android:taskAffinity=""
+            android:theme="@style/TtsSheet">
+            <intent-filter android:label="@string/tts_speak">
+                <action android:name="android.intent.action.PROCESS_TEXT" />
+                <category android:name="android.intent.category.DEFAULT" />
+                <data android:mimeType="text/plain" />
+            </intent-filter>
+            <intent-filter android:label="@string/tts_share_speak">
+                <action android:name="android.intent.action.SEND" />
+                <category android:name="android.intent.category.DEFAULT" />
+                <data android:mimeType="text/plain" />
+            </intent-filter>
+        </activity>
+        <activity-alias
+            android:name=".tts.QueueActivity"
+            android:exported="true"
+            android:label="@string/tts_share_queue"
+            android:targetActivity=".tts.SpeakActivity">
+            <intent-filter android:label="@string/tts_share_queue">
+                <action android:name="android.intent.action.SEND" />
+                <category android:name="android.intent.category.DEFAULT" />
+                <data android:mimeType="text/plain" />
+            </intent-filter>
+        </activity-alias>
     </application>
 </manifest>
