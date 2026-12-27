@@ -1,6 +1,6 @@
 # On-device text-to-speech (TTS) for Wispr Free
 
-Issue: Epic [#134](https://github.com/forked-online/wispr-free/issues/134) — Slices [#135](https://github.com/forked-online/wispr-free/issues/135), [#136](https://github.com/forked-online/wispr-free/issues/136), [#137](https://github.com/forked-online/wispr-free/issues/137), [#138](https://github.com/forked-online/wispr-free/issues/138). Owner: maintainer. Date: 2026-12-27. State: **approved by the maintainer 2026-12-27; Slice 1 (`#135`) in progress.** Target branch: `develop` (via four `feature/tts-*` PRs).
+Issue: Epic [#134](https://github.com/forked-online/wispr-free/issues/134) — Slices [#135](https://github.com/forked-online/wispr-free/issues/135), [#136](https://github.com/forked-online/wispr-free/issues/136), [#137](https://github.com/forked-online/wispr-free/issues/137), [#138](https://github.com/forked-online/wispr-free/issues/138). Owner: maintainer. Date: 2026-12-27. State: **all four slices implemented and reviewed. `#135`–`#137` are merged into `develop` (PRs #139–#141); `#138` is in PR #142 (open on 2026-12-28), followed by the wrap-up fix on `fix/tts-epic-polish`. The [on-device checks](#on-device-checks-maintainer-iqoo-neo-10-snapdragon-8s-gen-4) on the iQOO Neo 10 are pending.** Target branch: `develop`.
 
 ## WHAT
 

@@ -16,11 +16,21 @@
 ## Next step
 **v0.1.0 is public** (2026-12-22): https://github.com/forked-online/wispr-free/releases/tag/v0.1.0. Every green `develop` push refreshes the signed `test` pre-release ([release.md](../release.md#test-builds)).
 
-1. **Now:** Epic #134 (**On-device text-to-speech**, [plan](plans/2026-12-27-on-device-tts.md), slices #135–#138). Slice 1 (#135) is merged (PR #139). Slice 2 (#136, `feature/tts-models-ui`) is merged (PR #140). Slice 3 (#137) is merged (PR #141). Slice 4 (#138, `feature/tts-compare`) is implemented and seven Codex reviews are fixed, not pushed; next: Codex re-review, PR, then the phone checks in the plan. Parked draft: [Polish or Generate the selected text](plans/2026-12-20-rewrite-selected-text.md) (uncommitted, three open questions).
+1. **Now:** Epic #134 (**On-device text-to-speech**, [plan](plans/2026-12-27-on-device-tts.md)). Slices 1–3 (#135–#137) are merged (PRs #139–#141). Slice 4 (#138, `feature/tts-compare`) is pushed as PR #142. The wrap-up fix from the whole-epic review is on `fix/tts-epic-polish`, on top of slice 4, and needs its own PR. Then the phone checks on the **iQOO Neo 10** ([details](plans/2026-12-27-on-device-tts.md#on-device-checks-maintainer-iqoo-neo-10-snapdragon-8s-gen-4)):
+   - [ ] Dictation, the hold menu and the active speech-to-text model work as before.
+   - [ ] Models → Text to speech: download Supertonic, and Kokoro or Supertonic 3 if wanted.
+   - [ ] Compare the voices; write down load time, first audio, speed and peak memory; play and stop samples, cancel a run, leave the app and come back.
+   - [ ] Speak a real agent reply from Orca, Telegram or Chrome: sound in under 1 s, code block skipped, goes on with the sheet closed and the screen locked.
+   - [ ] Add two texts to the queue; change speed and voice; unplug earbuds; take a call.
+   - [ ] Airplane mode works, and `:tts` memory drops after 10 s idle.
+   - [ ] `adb logcat` shows none of the text that was read.
+
+   Parked draft: [Polish or Generate the selected text](plans/2026-12-20-rewrite-selected-text.md) (uncommitted, three open questions).
 2. Phone checks still open: haptics (#117), the `device-test.md` checklist and measurements (#47, #27), soak (#11).
 3. Later: F-Droid (#50), AI chip support (#95). The phone is a Neo 10 (Snapdragon 8s Gen 4), not the Neo 10R the NPU research assumed.
 
 ## Ledger
+- 2026-12-28 — Epic #134 wrap-up (`fix/tts-epic-polish`): the final whole-epic review's findings fixed. **Supertonic could log the sentence it was reading** when an import's parts don't fit (reproduced: `Text: "…"` on stderr). `supertonic_text.rs` now passes on only characters in the voice's `unicode_indexer.bin`, after splitting and replacing characters as the library does (`é`, `’`, `…`, Korean), because the indexer holds only the parts; `assets/nfkd.txt` is that table. Loading checks `unicode_indexer.bin` and `voice.bin`, then speaks "hi", so a bad model fails before user text. Emoji-only or Tamil text used to give a second of noise, not a log line; it is now silent. What remains is in [KNOWN-GAPS](KNOWN-GAPS.md). Proof: `WISPR_SUPERTONIC_DIR=<model files> cargo test -p wispr-core --features sherpa --test supertonic_privacy -- --ignored`. Not on a phone.
 - 2026-12-28 — Slice 4 (#138): seventh Codex review fixed test-first. `keepScreenOn` in `api.ts` sends one change at a time, in order, so leaving Compare while the screen lock is still turning on can't leave it on; downloads use the same queue. Not on a phone; next: Codex re-review, PR.
 - 2026-12-28 — Slice 4 (#138): sixth Codex review fixed test-first. Playing and stopping a sample are numbered too: a sample whose stop, or any later command, arrived first never plays (`tts_compare_play` answers false), and a late stop leaves a newer sample alone. The last number is also kept in `sessionStorage`, so a page reload with the clock set back goes on counting; a recreated WebView has only the clock. Not on a phone; next: Codex re-review, PR.
 - 2026-12-28 — Slice 4 (#138): fifth Codex review fixed test-first. The number of a voice run, cancel or wipe now comes from the UI (`nextSeq` in `api.ts`), taken when the call is made, because Tauri may start a later command first. `TtsCompareGate` and `TtsCompareSlot` go by the highest number seen: a run that arrives after its cancel never starts, and a late stop leaves a newer run alone. Numbers start at the clock, since Rust and Kotlin outlive a page reload. Not on a phone; next: Codex re-review, PR.
