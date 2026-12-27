@@ -1,4 +1,5 @@
 import { act, fireEvent, render, screen, waitFor, within } from "@testing-library/react";
+import { invoke } from "@tauri-apps/api/core";
 import { describe, expect, it, vi } from "vitest";
 import * as api from "./api";
 import type { ApiError, HfPreview, ModelState, ModelView, SystemStatus } from "./api";
@@ -8,6 +9,7 @@ import { engineName, languageName, modelInfo } from "./copy";
 import { fakePhone, HIGH, KOKORO, LITE, STANDARD, VOICE } from "./testing";
 
 vi.mock("./api", { spy: true });
+vi.mock("@tauri-apps/api/core", { spy: true });
 
 async function openModels(states?: Record<string, ModelState>, status?: Partial<SystemStatus>, beforeOpen?: (phone: ReturnType<typeof fakePhone>) => void, tab: string | null = "Add a model") {
   const phone = fakePhone(status, states);
@@ -779,6 +781,56 @@ describe("comparing voices on your phone", () => {
     // Ready for another try.
     await runWith(measured(VOICE));
     expect(screen.getByRole("button", { name: "Play sample" })).toBeTruthy();
+  });
+
+  /** The real keepScreenOn, up to a phone that answers when told to. `sent` is what reached it. */
+  function slowScreenLock() {
+    vi.mocked(api.keepScreenOn).mockReset(); // back to the real one
+    const sent: boolean[] = [];
+    const answers: (() => void)[] = [];
+    vi.mocked(invoke).mockImplementation((command, args) => {
+      if (command !== "keep_screen_on") return Promise.reject(new Error(`unexpected ${command}`));
+      sent.push((args as { on: boolean }).on);
+      return new Promise((resolve) => { answers.push(() => resolve(undefined)); });
+    });
+    const answer = () => act(async () => { answers.shift()?.(); await new Promise((resolve) => setTimeout(resolve)); });
+    return { sent, answer };
+  }
+
+  it("leaving while the screen lock is still turning on turns it off afterwards", async () => {
+    await openVoices();
+    const { sent, answer } = slowScreenLock();
+    fireEvent.click(runButton());
+    await waitFor(() => expect(sent).toEqual([true]));
+    fireEvent.click(screen.getByRole("tab", { name: "My models" }));
+    await act(async () => { await new Promise((resolve) => setTimeout(resolve)); });
+    expect(sent).toEqual([true]);
+    await answer();
+    expect(sent).toEqual([true, false]);
+    await answer();
+    expect(sent).toEqual([true, false]);
+    expect(api.ttsCompareRun).not.toHaveBeenCalled();
+  });
+
+  it("a comparison started right after leaving another keeps the screen on", async () => {
+    await openVoices();
+    const { sent, answer } = slowScreenLock();
+    vi.mocked(api.ttsCompareRun).mockResolvedValue({ rows: [measured(VOICE)] });
+    fireEvent.click(runButton());
+    await waitFor(() => expect(sent).toEqual([true]));
+    fireEvent.click(screen.getByRole("tab", { name: "My models" }));
+    fireEvent.click(screen.getByRole("tab", { name: "Compare" }));
+    fireEvent.click(runButton());
+    await answer();
+    expect(sent).toEqual([true, false]);
+    await answer();
+    expect(sent).toEqual([true, false, true]);
+    expect(api.ttsCompareRun).not.toHaveBeenCalled();
+    await answer();
+    expect(api.ttsCompareRun).toHaveBeenCalledOnce();
+    expect(sent).toEqual([true, false, true, false]); // done
+    await answer();
+    expect(await screen.findByRole("button", { name: "Run again" })).toBeTruthy();
   });
 
   it("starts nothing when the screen closes before the run begins", async () => {

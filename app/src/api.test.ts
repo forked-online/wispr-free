@@ -264,6 +264,30 @@ describe("typed system API", () => {
     ]);
   });
 
+  it("sends one screen lock change at a time, in order, also after one that failed", async () => {
+    const settle: { ok: () => void; fail: (reason: unknown) => void }[] = [];
+    vi.mocked(invoke).mockImplementation(() => new Promise((resolve, reject) => {
+      settle.push({ ok: () => resolve(undefined), fail: reject });
+    }));
+    const sent = () => vi.mocked(invoke).mock.calls.map(([, args]) => (args as { on: boolean }).on);
+    const flush = () => new Promise((resolve) => setTimeout(resolve));
+    const first = keepScreenOn(true);
+    const second = keepScreenOn(false);
+    const third = keepScreenOn(true);
+    await flush();
+    expect(sent()).toEqual([true]);
+    settle[0]?.fail({ kind: "internal", message: "no window" });
+    await expect(first).rejects.toMatchObject({ message: "no window" });
+    await flush();
+    expect(sent()).toEqual([true, false]);
+    settle[1]?.ok();
+    await second;
+    await flush();
+    expect(sent()).toEqual([true, false, true]);
+    settle[2]?.ok();
+    await third;
+  });
+
   it("keeps the shared status fixture type checked", () => {
     expect(systemFixture).toEqual(status);
   });

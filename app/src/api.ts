@@ -243,7 +243,14 @@ export const requestMicrophone = (): Promise<Microphone> => call("request_microp
 export const openSettings = (target: SettingsTarget): Promise<void> => call("open_settings", { target });
 /** The voices, when the read-aloud player opened the app for them. Answers once per launch. */
 export const takeOpenTab = (): Promise<ModelKind | null> => call("take_open_tab");
-export const keepScreenOn = (on: boolean): Promise<void> => call("keep_screen_on", { on });
+let screenLock: Promise<unknown> = Promise.resolve();
+
+/** One change at a time, in the order they are called: an "off" that overtook its "on" would leave the screen on for good. */
+export function keepScreenOn(on: boolean): Promise<void> {
+  const change = screenLock.then(() => call<void>("keep_screen_on", { on }));
+  screenLock = change.catch(() => undefined); // the caller hears of it; the next change goes ahead
+  return change;
+}
 
 export const aiSettings = (): Promise<AiSettings> => call("ai_settings");
 export const saveProfile = ({ id = null, name, guardrails, model = null, color }: SaveProfileInput): Promise<AiSettings> =>
