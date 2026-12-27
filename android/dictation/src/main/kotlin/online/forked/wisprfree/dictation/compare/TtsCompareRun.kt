@@ -51,14 +51,17 @@ sealed interface TtsCompareOutcome {
     data object Skipped : TtsCompareOutcome
 }
 
+/** Numbers only: a sample goes to `retainSample` as soon as there is one. */
 data class TtsCompareRow(val modelId: String, val outcome: TtsCompareOutcome)
 
 /** Speaks the sample with one voice in a process of its own. */
 interface TtsHelper {
     /**
-     * Calls [answer] from any thread, without the sample when it takes more than [roomBytes]. Closing the result ends the process and waits until it is gone.
+     * Calls [answer] from any thread. [room] says how many bytes of sample are wanted by then: ask
+     * just before copying one, and answer without it when it is larger. Closing the result ends the
+     * process and waits until it is gone.
      */
-    fun start(modelId: String, roomBytes: Int, answer: (TtsCompareOutcome) -> Unit): AutoCloseable
+    fun start(modelId: String, room: () -> Int, answer: (TtsCompareOutcome) -> Unit): AutoCloseable
 }
 
 /** The first answer counts. A sample that comes too late is wiped, since nobody would do it. */
@@ -79,16 +82,23 @@ private class TtsAnswer {
 
 /**
  * Speaks the same text with each voice, one at a time, in the given order. A voice that crashes or
- * hangs fails only its own row. A voice listed twice speaks once. [run] blocks; the caller owns the samples in the rows it returns.
+ * hangs fails only its own row. A voice listed twice speaks once. [run] blocks, and can be called once.
  */
 class TtsCompareRun(
     private val helper: TtsHelper,
+    /** Asked before each sample is copied and handed over. False, for good, after a cancel or a pause. */
+    private val canRetainSample: () -> Boolean,
+    /** Takes over a voice's sample, before the next voice starts. */
+    private val retainSample: (String, TtsCompareOutcome.Measured) -> Unit,
     private val log: (String) -> Unit = {},
     private val timeoutMillis: Long = VOICE_TIMEOUT_MILLIS,
-    private val maxTotalBytes: Int = MAX_TOTAL_SAMPLE_BYTES,
+    maxTotalBytes: Int = MAX_TOTAL_SAMPLE_BYTES,
 ) {
     private val cancelled = AtomicBoolean(false)
     private val current = AtomicReference<TtsAnswer?>(null)
+
+    /** Bytes left for samples. Changes on the thread of [run]; the helper's answer reads it on another. */
+    @Volatile private var bytesLeft = maxTotalBytes
 
     /** Ends the voice in progress and skips the rest. */
     fun cancel() {
@@ -96,31 +106,39 @@ class TtsCompareRun(
         current.get()?.give(TtsCompareOutcome.Skipped)
     }
 
-    fun run(models: List<String>): List<TtsCompareRow> {
-        var room = maxTotalBytes
-        return models.distinct().map { id ->
-            var outcome = speak(id, room)
-            if (outcome is TtsCompareOutcome.Measured) {
-                if (outcome.pcm16.size > room) outcome = outcome.use { it.withoutSample() }
-                room -= outcome.pcm16.size
-            }
-            log("compare voice=$id outcome=$outcome")
-            TtsCompareRow(id, outcome)
-        }
+    fun run(models: List<String>): List<TtsCompareRow> = models.distinct().map { id ->
+        val outcome = speak(id)
+        log("compare voice=$id outcome=$outcome")
+        TtsCompareRow(id, outcome)
     }
 
-    private fun speak(id: String, room: Int): TtsCompareOutcome {
+    private fun room() = if (canRetainSample()) bytesLeft else 0
+
+    /** Passes the sample on, or wipes it, and returns the numbers. */
+    private fun handOver(id: String, measured: TtsCompareOutcome.Measured): TtsCompareOutcome.Measured {
+        val bytes = measured.pcm16.size
+        if (bytes in 1..room()) {
+            bytesLeft -= bytes
+            retainSample(id, measured)
+        } else {
+            measured.close()
+        }
+        return measured.withoutSample()
+    }
+
+    private fun speak(id: String): TtsCompareOutcome {
         val answer = TtsAnswer()
         current.set(answer) // before the check, so that no cancel is missed
         if (cancelled.get()) return TtsCompareOutcome.Skipped
         var process: AutoCloseable? = null
         try {
-            process = helper.start(id, room, answer::give)
+            process = helper.start(id, ::room, answer::give)
         } catch (error: Exception) {
             log("compare voice=$id error=${error.javaClass.simpleName}")
             answer.give(TtsCompareOutcome.Failed)
         }
         val outcome = answer.await(timeoutMillis)
+            .let { if (it is TtsCompareOutcome.Measured) handOver(id, it) else it }
         current.set(null)
         try {
             process?.close()

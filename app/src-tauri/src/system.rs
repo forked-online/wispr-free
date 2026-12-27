@@ -178,7 +178,7 @@ pub(crate) mod platform {
     use wispr_core::rewrite::Provider;
 
     use super::{AiKeyTestResult, Microphone, OpenTab, SettingsTarget, SystemStatus};
-    use crate::compare::{CompareRun, TtsCompareRun};
+    use crate::compare::{CompareRun, Played, TtsCompareRun};
     use crate::error::{ApiError, ApiResult, ErrorKind};
 
     #[derive(Deserialize)]
@@ -273,8 +273,9 @@ pub(crate) mod platform {
         call(app, "ttsCompareRun", json!({ "ids": ids })).await
     }
 
-    pub async fn tts_compare_play(app: &AppHandle, id: &str) -> ApiResult<()> {
-        call(app, "ttsComparePlay", json!({ "id": id })).await
+    pub async fn tts_compare_play(app: &AppHandle, id: &str) -> ApiResult<bool> {
+        let answer: Played = call(app, "ttsComparePlay", json!({ "id": id })).await?;
+        Ok(answer.played)
     }
 
     pub async fn tts_compare_stop(app: &AppHandle, keep: bool) -> ApiResult<()> {
@@ -375,7 +376,7 @@ pub(crate) mod platform {
         Err(unsupported())
     }
 
-    pub async fn tts_compare_play(_app: &AppHandle, _id: &str) -> ApiResult<()> {
+    pub async fn tts_compare_play(_app: &AppHandle, _id: &str) -> ApiResult<bool> {
         Err(unsupported())
     }
 

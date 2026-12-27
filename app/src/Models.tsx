@@ -10,7 +10,7 @@ import {
   COMPARE_VOICES, deleteText, engineName, errorText, formatBytes, HF_PRIVACY, hfProblemText, isUserModel, KINDS,
   languageName, languageNames,
   MEASURE_HINT, memoryText, memoryWarning, modelInfo, ramText, UNKNOWN,
-  MODEL_CATALOG_TITLE, MODEL_HF_TITLE, MODEL_TAB_ADD, NO_SAMPLE, SAMPLE_PROBLEM, VOICE_SLOW, voiceSpeed,
+  MODEL_CATALOG_TITLE, MODEL_HF_TITLE, MODEL_TAB_ADD, NO_SAMPLE, SAMPLE_GONE, SAMPLE_PROBLEM, VOICE_SLOW, voiceSpeed,
 } from "./copy";
 import { memoryNeed, spaceNeeded, type Setup } from "./setup";
 import { BackButton, DownloadProgress, DownloadResult, Notice, Title } from "./ui";
@@ -354,6 +354,35 @@ function ModelCard({ model, setup, download, refresh, ramAvailableBytes, childre
 
 const seconds = (ms: number) => `${(ms / 1000).toFixed(1)} s`;
 
+/**
+ * One comparison at a time owns the screen lock and may show its results. Leaving the screen gives
+ * the lock back at once: by the time the run answers, a comparison on another screen may hold it.
+ */
+function useRunOwner(onLeave: () => void = () => undefined) {
+  const owner = useRef<symbol | null>(null);
+  useEffect(() => () => {
+    if (owner.current === null) return;
+    owner.current = null;
+    onLeave();
+    void keepScreenOn(false).catch(console.error);
+  }, []);
+
+  return {
+    /** The answer says whether this run is still the one to show. */
+    async start(): Promise<() => boolean> {
+      const mine = Symbol("run");
+      owner.current = mine;
+      // Models take a while each; Android may freeze the app once the screen goes off.
+      await keepScreenOn(true).catch(console.error);
+      return () => owner.current === mine;
+    },
+    async finish(): Promise<void> {
+      owner.current = null;
+      await keepScreenOn(false).catch(console.error);
+    },
+  };
+}
+
 type Phase = "idle" | "recording" | "running";
 
 /** Records one sentence and runs it through every downloaded model, one helper process each. */
@@ -364,6 +393,7 @@ function Compare({ setup, models, refresh }: { setup: Setup; models: ModelView[]
   const action = useAction(refresh);
   const timer = useRef<number | undefined>(undefined);
   const recording = useRef(false);
+  const owner = useRunOwner();
   const microphone = setup.status.microphone === "granted";
 
   // Leaving the tab mid-recording drops the recording.
@@ -391,16 +421,23 @@ function Compare({ setup, models, refresh }: { setup: Setup; models: ModelView[]
     window.clearTimeout(timer.current);
     recording.current = false;
     setPhase("running");
-    // Models take a while each; Android may freeze the app once the screen goes off.
-    await keepScreenOn(true).catch(console.error);
+    const current = await owner.start();
+    if (!current()) {
+      // Left before the comparison took the recording.
+      await compareCancel().catch(console.error);
+      return;
+    }
     try {
-      setResult(await compareRun(models.map((model) => model.id)));
+      const answer = await compareRun(models.map((model) => model.id));
+      if (!current()) return;
+      setResult(answer);
       await refresh();
     } catch (reason: unknown) {
       console.error(reason);
-      setProblem(true);
+      if (current()) setProblem(true);
     }
-    await keepScreenOn(false).catch(console.error);
+    if (!current()) return;
+    await owner.finish();
     setPhase("idle");
   }
 
@@ -477,6 +514,10 @@ function CompareResult({ row, model, busy, onUse }: {
   );
 }
 
+const withoutSamples = (run: TtsCompareRun, gone: (id: string) => boolean = () => true): TtsCompareRun => ({
+  rows: run.rows.map((row) => (row.outcome === "measured" && gone(row.id) ? { ...row, hasSample: false } : row)),
+});
+
 /** Every downloaded voice speaks a fixed text, one helper process each; then the user listens. */
 function CompareVoices({ setup, voices, refresh }: { setup: Setup; voices: ModelView[]; refresh: () => Promise<void> }) {
   const [running, setRunning] = useState(false);
@@ -484,51 +525,60 @@ function CompareVoices({ setup, voices, refresh }: { setup: Setup; voices: Model
   const [problem, setProblem] = useState<string | null>(null);
   const [playing, setPlaying] = useState<string | null>(null);
   const action = useAction(refresh);
-  // Refs, because a closed screen no longer sees new state. The run that owns the screen lock, if any:
-  const active = useRef<symbol | null>(null);
+  const owner = useRunOwner(() => void ttsCompareCancel().catch(console.error));
   const cancelled = useRef(false);
+  /** The phone wiped the samples since the run began, also those of an answer still on its way. */
+  const wiped = useRef(false);
   const playback = useRef(0);
 
-  // Leaving wipes the samples and ends a run that nobody will see. Its lock goes back here, because
-  // by the time the run answers, a newer one may hold it.
-  useEffect(() => () => {
-    if (active.current !== null) {
-      active.current = null;
-      void ttsCompareCancel().catch(console.error);
-      void keepScreenOn(false).catch(console.error);
-    }
-    void ttsCompareStop().catch(console.error);
+  function forgetSamples(gone: (id: string) => boolean = () => true) {
+    playback.current++;
+    setPlaying(null);
+    setResult((now) => now && withoutSamples(now, gone));
+  }
+
+  // Leaving the screen wipes the samples; so does Android when the app is left.
+  useEffect(() => {
+    const onHide = () => {
+      if (!document.hidden) return;
+      wiped.current = true;
+      forgetSamples();
+    };
+    document.addEventListener("visibilitychange", onHide);
+    return () => {
+      document.removeEventListener("visibilitychange", onHide);
+      void ttsCompareStop().catch(console.error);
+    };
   }, []);
 
   async function run() {
-    const mine = Symbol("run");
-    active.current = mine;
     cancelled.current = false;
+    wiped.current = false;
     setProblem(null);
     setResult(null);
     setRunning(true);
-    // Voices take a while each; Android may freeze the app once the screen goes off.
-    await keepScreenOn(true).catch(console.error);
-    if (active.current !== mine) return;
+    const current = await owner.start();
+    if (!current()) return;
     try {
       if (!cancelled.current) {
         const answer = await ttsCompareRun(voices.map((voice) => voice.id));
-        if (active.current !== mine) return;
-        setResult(answer);
+        if (!current()) return;
+        setResult(wiped.current ? withoutSamples(answer) : answer);
         await refresh();
       }
     } catch (reason: unknown) {
       console.error(reason);
-      if (active.current === mine) setProblem("The comparison didn’t finish. Try again.");
+      if (current()) setProblem("The comparison didn’t finish. Try again.");
     }
-    if (active.current !== mine) return;
-    active.current = null;
-    await keepScreenOn(false).catch(console.error);
+    if (!current()) return;
+    await owner.finish();
     setRunning(false);
   }
 
   function cancel() {
     cancelled.current = true;
+    wiped.current = true;
+    forgetSamples();
     // The run then answers with the voices it skipped.
     void ttsCompareCancel().catch(console.error);
   }
@@ -538,7 +588,12 @@ function CompareVoices({ setup, voices, refresh }: { setup: Setup; voices: Model
     setProblem(null);
     setPlaying(id);
     try {
-      await ttsComparePlay(id);
+      const played = await ttsComparePlay(id);
+      if (!played && mine === playback.current) {
+        forgetSamples((gone) => gone === id);
+        setProblem(SAMPLE_GONE);
+        return;
+      }
     } catch (reason: unknown) {
       console.error(reason);
       if (mine === playback.current) setProblem(SAMPLE_PROBLEM);

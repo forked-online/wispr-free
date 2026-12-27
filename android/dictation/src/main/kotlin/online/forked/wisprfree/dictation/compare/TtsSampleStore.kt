@@ -3,6 +3,17 @@ package online.forked.wisprfree.dictation.compare
 import online.forked.wisprfree.dictation.tts.AudioFocus
 import online.forked.wisprfree.dictation.tts.SpeechPlayer
 
+enum class TtsPlayback {
+    /** To the end, or until it was stopped. */
+    HEARD,
+
+    /** The samples were wiped since. */
+    GONE,
+
+    /** The output failed or another app has it; the sample is still here. */
+    FAILED,
+}
+
 /** What the voices of the last comparison said, in memory only, and the one that plays. */
 class TtsSampleStore(private val player: SpeechPlayer, private val focus: AudioFocus) {
     private val samples = HashMap<String, TtsCompareOutcome.Measured>()
@@ -10,7 +21,7 @@ class TtsSampleStore(private val player: SpeechPlayer, private val focus: AudioF
     /** Changes with every wipe, so that a run started before it can't bring samples back. */
     private var run = 0L
     private var playback = 0L
-    private var whenHeard: ((Boolean) -> Unit)? = null
+    private var whenDone: ((TtsPlayback) -> Unit)? = null
 
     /** Makes room for a new run. Only [keep] with the number returned here adds samples. */
     @Synchronized fun begin(): Long {
@@ -18,38 +29,32 @@ class TtsSampleStore(private val player: SpeechPlayer, private val focus: AudioF
         return run
     }
 
-    /**
-     * Takes over the samples in [rows], or wipes them when [run] is no longer wanted. Returns the
-     * ids that can be played.
-     */
-    @Synchronized fun keep(run: Long, rows: List<TtsCompareRow>): Set<String> {
-        val kept = mutableSetOf<String>()
-        for ((id, outcome) in rows) {
-            if (outcome !is TtsCompareOutcome.Measured || outcome.pcm16.isEmpty()) continue
-            if (run == this.run) {
-                samples.put(id, outcome)?.close()
-                kept += id
-            } else {
-                outcome.close()
-            }
-        }
-        return kept
+    /** False once a newer run began or [stop] was called. */
+    @Synchronized fun wants(run: Long) = run == this.run
+
+    /** Takes over [sample], or wipes it when [run] is no longer wanted. */
+    @Synchronized fun keep(run: Long, id: String, sample: TtsCompareOutcome.Measured) {
+        if (wants(run)) samples.put(id, sample)?.close() else sample.close()
     }
 
-    /** [done] gets false when there is nothing to play or the output fails, else true once heard or cut. */
-    @Synchronized fun play(id: String, done: (Boolean) -> Unit) {
+    /** The voices of [run] whose samples are here. */
+    @Synchronized fun playable(run: Long): Set<String> = if (wants(run)) samples.keys.toSet() else emptySet()
+
+    @Synchronized fun play(id: String, done: (TtsPlayback) -> Unit) {
         silence()
-        val sample = samples[id]
-        if (sample == null || !focus.request()) return done(false)
+        val sample = samples[id] ?: return done(TtsPlayback.GONE)
+        if (!focus.request()) return done(TtsPlayback.FAILED)
         val mine = ++playback
-        whenHeard = done
+        whenDone = done
         // The player wipes what it gets.
-        player.play(sample.pcm16.copyOf(), sample.sampleRate) { heard -> played(mine, heard) }
+        player.play(sample.pcm16.copyOf(), sample.sampleRate) { heard ->
+            played(mine, if (heard) TtsPlayback.HEARD else TtsPlayback.FAILED)
+        }
     }
 
     /** Stops the sample that plays; it can be played again. */
     @Synchronized fun silence() {
-        if (whenHeard != null) finish(true)
+        if (whenDone != null) finish(TtsPlayback.HEARD)
     }
 
     /** Goes silent and wipes the samples. A run in progress adds none any more. */
@@ -60,16 +65,16 @@ class TtsSampleStore(private val player: SpeechPlayer, private val focus: AudioF
         samples.clear()
     }
 
-    @Synchronized private fun played(mine: Long, heard: Boolean) {
-        if (mine == playback) finish(heard)
+    @Synchronized private fun played(mine: Long, result: TtsPlayback) {
+        if (mine == playback) finish(result)
     }
 
-    private fun finish(heard: Boolean) {
+    private fun finish(result: TtsPlayback) {
         playback++
-        val done = whenHeard
-        whenHeard = null
+        val done = whenDone
+        whenDone = null
         player.stop() // also frees the output after the last of it was heard
         focus.abandon()
-        done?.invoke(heard)
+        done?.invoke(result)
     }
 }

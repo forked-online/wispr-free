@@ -71,6 +71,13 @@ pub enum TtsCompareRow {
     Skipped { id: String },
 }
 
+/// Answer from `SystemPlugin.ttsComparePlay`.
+#[cfg_attr(not(target_os = "android"), allow(dead_code))] // only the Android side answers
+#[derive(Deserialize)]
+pub(crate) struct Played {
+    pub(crate) played: bool,
+}
+
 fn save_tts_numbers(root: &Path, run: &TtsCompareRun, now: u64) -> CoreResult<()> {
     let mut measured = Vec::new();
     let mut failed = Vec::new();
@@ -176,9 +183,10 @@ pub async fn tts_compare_run(
     Ok(run)
 }
 
-/// Plays a voice's sample from the last run. Answers once it was heard or stopped.
+/// Plays a voice's sample from the last run. True once it was heard or stopped, false when it is
+/// no longer there.
 #[tauri::command]
-pub async fn tts_compare_play(app: AppHandle, id: String) -> ApiResult<()> {
+pub async fn tts_compare_play(app: AppHandle, id: String) -> ApiResult<bool> {
     platform::tts_compare_play(&app, &id).await
 }
 
@@ -272,6 +280,16 @@ mod tests {
             serde_json::to_value(run).expect("serialize"),
             kotlin_voices()
         );
+    }
+
+    #[test]
+    fn playback_answers_whether_the_sample_was_still_there() {
+        for played in [true, false] {
+            let answer: Played =
+                serde_json::from_value(json!({ "played": played })).expect("kotlin");
+            assert_eq!(answer.played, played);
+        }
+        assert!(serde_json::from_value::<Played>(json!({})).is_err());
     }
 
     #[test]

@@ -205,7 +205,8 @@ export const COMPARE_VOICES =
   "Each voice on your phone speaks the same short text, one after another; no microphone needed. Then listen to each one. The samples are deleted when you leave.";
 export const VOICE_SLOW = "It will pause between sentences on this phone.";
 export const NO_SAMPLE = "Its sample wasn’t kept.";
-export const SAMPLE_PROBLEM = "The sample didn’t play. Run the benchmark again to hear it.";
+export const SAMPLE_PROBLEM = "The sample didn’t play. Try again.";
+export const SAMPLE_GONE = "That sample is gone. Run the benchmark again to hear it.";
 export const READ_ALOUD_HOW =
   "Select text in any app and tap Speak. Or share it to Speak with Wispr or Add to Wispr queue.";
 

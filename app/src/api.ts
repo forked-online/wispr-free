@@ -202,8 +202,8 @@ export const compareCancel = (): Promise<void> => call("compare_cancel");
 
 /** Speaks a fixed sample with each voice, one at a time. */
 export const ttsCompareRun = (ids: string[]): Promise<TtsCompareRun> => call("tts_compare_run", { ids });
-/** Plays a voice's sample from the last run; resolves once it was heard or stopped. */
-export const ttsComparePlay = (id: string): Promise<void> => call("tts_compare_play", { id });
+/** Plays a voice's sample from the last run: true once it was heard or stopped, false when it is no longer there. */
+export const ttsComparePlay = (id: string): Promise<boolean> => call("tts_compare_play", { id });
 /** Goes silent and wipes the samples; with `keep` they can be played again. */
 export const ttsCompareStop = ({ keep }: { keep: boolean } = { keep: false }): Promise<void> => call("tts_compare_stop", { keep });
 /** Ends the voice in progress, skips the rest and wipes the samples. */

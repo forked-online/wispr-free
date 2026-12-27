@@ -67,6 +67,22 @@ class HelperProcessTest {
         assertFalse(alive)
     }
 
+    /** What [AndroidSharedPcm] does when the recording's memory stays writable. */
+    @Test fun aRecordingThatStaysWritableIsWipedAndGoesToNoModel() {
+        val copy = ByteArray(2)
+        var closed = 0
+        val shared = object : SharedPcm {
+            override fun close() { copy.fill(0); closed++ }
+        }
+        val run = CompareRun(
+            runModel = { _, _ -> error("must not run") },
+            share = { pcm -> shared.sealedAfter({ pcm.copyInto(copy) }, { false }) },
+        )
+        assertEquals(listOf(CompareOutcome.Failed), run.run(byteArrayOf(1, 2), listOf("a")).map { it.outcome })
+        assertEquals(listOf<Byte>(0, 0), copy.toList())
+        assertEquals(1, closed)
+    }
+
     private class Memory : AutoCloseable {
         var closed = 0
         override fun close() { closed++ }

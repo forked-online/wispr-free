@@ -148,9 +148,9 @@ describe("typed model API", () => {
         { outcome: "skipped", id: "c" },
       ],
     } satisfies TtsCompareRun;
-    vi.mocked(invoke).mockResolvedValueOnce(run).mockResolvedValue(undefined);
+    vi.mocked(invoke).mockResolvedValueOnce(run).mockResolvedValueOnce(false).mockResolvedValue(undefined);
     await expect(ttsCompareRun(["a", "b", "c"])).resolves.toEqual(run);
-    await ttsComparePlay("a");
+    await expect(ttsComparePlay("a")).resolves.toBe(false);
     await ttsCompareStop({ keep: true });
     await ttsCompareStop();
     await ttsCompareCancel();

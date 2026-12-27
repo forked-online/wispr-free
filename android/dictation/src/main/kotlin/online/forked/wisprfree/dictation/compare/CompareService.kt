@@ -243,9 +243,9 @@ class AndroidSharedPcm(pcm: ByteArray) : SharedPcm {
             memory.close()
             throw error
         }
-        mapping.put(pcm)
-        // Helpers can only map it read-only; this mapping stays writable for the wipe in close().
-        memory.setProtect(OsConstants.PROT_READ)
+        // Helpers can only map it read-only; this mapping stays writable for the wipe in close(),
+        // which also runs when the memory can't be protected.
+        sealedAfter(write = { mapping.put(pcm) }, protect = { memory.setProtect(OsConstants.PROT_READ) })
     }
 
     override fun close() {
@@ -364,8 +364,8 @@ class ServiceModelRunner(private val context: Context) : (SharedPcm, String) -> 
  * Replies arrive on the main looper, so [start] and closing its result belong on a worker thread.
  */
 class ServiceTtsModelRunner(private val context: Context) : TtsHelper {
-    override fun start(modelId: String, roomBytes: Int, answer: (TtsCompareOutcome) -> Unit): AutoCloseable {
-        val process = VoiceProcess(modelId, roomBytes, answer)
+    override fun start(modelId: String, room: () -> Int, answer: (TtsCompareOutcome) -> Unit): AutoCloseable {
+        val process = VoiceProcess(modelId, room, answer)
         if (!context.bindService(Intent(context, CompareService::class.java), process, Context.BIND_AUTO_CREATE)) {
             answer(TtsCompareOutcome.Failed)
         }
@@ -374,7 +374,7 @@ class ServiceTtsModelRunner(private val context: Context) : TtsHelper {
 
     private inner class VoiceProcess(
         private val modelId: String,
-        private val roomBytes: Int,
+        private val room: () -> Int,
         answer: (TtsCompareOutcome) -> Unit,
     ) : ServiceConnection, AutoCloseable {
         private val main = Handler(Looper.getMainLooper())
@@ -417,7 +417,7 @@ class ServiceTtsModelRunner(private val context: Context) : TtsHelper {
                 }
             } else {
                 synchronized(this) { pid = 0 }
-                answer.replied({ spoken(message, roomBytes) }) { acknowledge(service) }
+                answer.replied({ spoken(message, room) }) { acknowledge(service) }
             }
         }
 
@@ -441,9 +441,9 @@ class ServiceTtsModelRunner(private val context: Context) : TtsHelper {
 
     /**
      * Copies the sample out of the shared memory, which the app could not wipe: it is read-only.
-     * One larger than [roomBytes] stays there, and only its numbers count.
+     * One larger than [room] stays there, and only its numbers count.
      */
-    private fun spoken(message: Message, roomBytes: Int): TtsCompareOutcome {
+    private fun spoken(message: Message, room: () -> Int): TtsCompareOutcome {
         if (message.what != MSG_SPOKEN) return TtsCompareOutcome.Failed
         val data = message.data
         val shared = data.getParcelable(KEY_PCM, SharedMemory::class.java) ?: return TtsCompareOutcome.Failed
@@ -461,7 +461,7 @@ class ServiceTtsModelRunner(private val context: Context) : TtsHelper {
                     audioMs = data.getLong(KEY_AUDIO_MS),
                     peakBytes = if (data.containsKey(KEY_PEAK_BYTES)) data.getLong(KEY_PEAK_BYTES) else null,
                     sampleRate = rate,
-                    pcm16 = if (length <= roomBytes) readOnlyCopy(shared, length) else ByteArray(0),
+                    pcm16 = if (length <= room()) readOnlyCopy(shared, length) else ByteArray(0),
                 )
             } catch (error: ErrnoException) {
                 Log.w(TAG, "compare sample error=${error.javaClass.simpleName}")

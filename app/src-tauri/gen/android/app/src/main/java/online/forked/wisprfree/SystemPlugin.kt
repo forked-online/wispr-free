@@ -37,6 +37,7 @@ import online.forked.wisprfree.dictation.compare.ServiceModelRunner
 import online.forked.wisprfree.dictation.compare.ServiceTtsModelRunner
 import online.forked.wisprfree.dictation.compare.TtsCompareOutcome
 import online.forked.wisprfree.dictation.compare.TtsCompareRun
+import online.forked.wisprfree.dictation.compare.TtsPlayback
 import online.forked.wisprfree.dictation.compare.TtsSampleStore
 import online.forked.wisprfree.dictation.compare.residentBytes
 import online.forked.wisprfree.dictation.secrets.KeyVault
@@ -306,14 +307,19 @@ class SystemPlugin(private val firstActivity: Activity) : Plugin(firstActivity) 
     val models = (0 until ids.length()).map { ids.getString(it) }
     ttsCompareRun?.cancel() // left behind by a closed screen; this one waits for it on the worker
     val samples = ttsSamples.begin()
-    val run = TtsCompareRun(ServiceTtsModelRunner(activity.applicationContext), { Log.i(COMPARE_TAG, it) })
+    val run = TtsCompareRun(
+      helper = ServiceTtsModelRunner(activity.applicationContext),
+      canRetainSample = { ttsSamples.wants(samples) },
+      retainSample = { id, sample -> ttsSamples.keep(samples, id, sample) },
+      log = { Log.i(COMPARE_TAG, it) },
+    )
     ttsCompareRun = run
     compareWorker.execute {
       try {
         val results = run.run(models)
-        val kept = ttsSamples.keep(samples, results)
+        val playable = ttsSamples.playable(samples)
         val rows = JSArray()
-        for (row in results) rows.put(ttsCompareRow(row.modelId, row.outcome, hasSample = row.modelId in kept))
+        for (row in results) rows.put(ttsCompareRow(row.modelId, row.outcome, hasSample = row.modelId in playable))
         invoke.resolve(JSObject().put("rows", rows))
       } catch (error: Exception) {
         Log.w(COMPARE_TAG, "compare voices error=${error.javaClass.simpleName}")
@@ -324,11 +330,12 @@ class SystemPlugin(private val firstActivity: Activity) : Plugin(firstActivity) 
     }
   }
 
-  /** Answers when the sample was heard or stopped. */
+  /** Answers when the sample was heard or stopped, or that it is gone. */
   @Command
   fun ttsComparePlay(invoke: Invoke) {
-    ttsSamples.play(invoke.getArgs().getString("id")) { heard ->
-      if (heard) invoke.resolve() else invoke.reject("the sample can't be played")
+    ttsSamples.play(invoke.getArgs().getString("id")) { result ->
+      if (result == TtsPlayback.FAILED) invoke.reject("the sample can't be played")
+      else invoke.resolve(JSObject().put("played", result == TtsPlayback.HEARD))
     }
   }
 
