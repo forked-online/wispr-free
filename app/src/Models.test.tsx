@@ -160,6 +160,16 @@ describe("the model library", () => {
     expect(modelInfo(known).name).toBe("Hindi");
   });
 
+  it("keeps its words for a model's own kind when a list reuses the id for the other", () => {
+    const [speech, voice] = [LITE, VOICE].map((id) => fakePhone().models.find((model) => model.id === id)!);
+    expect(modelInfo({ ...speech!, kind: "tts", name: "Reused voice" }))
+      .toEqual({ name: "Reused voice", exactName: "Reused voice", description: "" });
+    expect(modelInfo({ ...speech!, kind: "tts" }).name).toBe(LITE);
+    expect(modelInfo({ ...voice!, kind: "stt", name: "Reused speech model" }).name).toBe("Reused speech model");
+    expect(modelInfo(speech!).name).toBe("Light");
+    expect(modelInfo(voice!).name).toBe("Supertonic");
+  });
+
   it("falls back to the id for a model it has no words for", () => {
     const model = { ...fakePhone().models[0]!, id: "new-model", tier: "huge" as api.Tier };
     expect(modelInfo(model).name).toBe("new-model");

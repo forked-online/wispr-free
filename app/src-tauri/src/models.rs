@@ -258,9 +258,14 @@ fn list_models_at(
     };
     let active = [active(ModelKind::Stt), active(ModelKind::Tts)];
     let measured = wispr_core::compare::load(root);
+    // Compare only transcribes so far, so its results say nothing about a voice (#138).
+    let results = |kind| match kind {
+        ModelKind::Stt => measured.as_slice(),
+        ModelKind::Tts => &[],
+    };
     let bundled = ModelManifest::bundled()?;
     let recommended = [ModelKind::Stt, ModelKind::Tts].map(|kind| {
-        wispr_core::compare::recommend_for(manifest, kind, ram, &measured).map(ModelEntry::id)
+        wispr_core::compare::recommend_for(manifest, kind, ram, results(kind)).map(ModelEntry::id)
     });
     let installed: Vec<ModelEntry> = store
         .installed(manifest)
@@ -284,6 +289,9 @@ fn list_models_at(
         .chain(dropped.map(|entry| (entry, false)))
         .map(|(entry, in_catalog)| {
             let own = on_phone(entry.id());
+            let result = results(entry.kind())
+                .iter()
+                .find(|m| m.id == entry.id().as_str());
             let state = if active.iter().flatten().any(|id| id == entry.id()) {
                 ModelState::Active
             } else if own.is_some() {
@@ -302,7 +310,7 @@ fn list_models_at(
                         !bundled
                             .models()
                             .iter()
-                            .any(|model| model.id() == entry.id())
+                            .any(|model| model.id() == entry.id() && model.kind() == entry.kind())
                     })
                     .map(str::to_owned),
                 languages: entry.languages().to_vec(),
@@ -314,14 +322,8 @@ fn list_models_at(
                 state,
                 recommended: in_catalog && recommended.contains(&Some(entry.id())),
                 in_catalog,
-                measured_ms: measured
-                    .iter()
-                    .find(|m| m.id == entry.id().as_str())
-                    .map(|m| m.transcribe_ms),
-                peak_bytes: measured
-                    .iter()
-                    .find(|m| m.id == entry.id().as_str())
-                    .and_then(|m| m.peak_bytes),
+                measured_ms: result.map(|m| m.transcribe_ms),
+                peak_bytes: result.and_then(|m| m.peak_bytes),
             })
         })
         .collect()
@@ -843,6 +845,76 @@ mod tests {
                 (ModelState::NotDownloaded, true, true)
             );
         }
+    }
+
+    #[test]
+    fn a_voice_reusing_a_measured_speech_models_id_gets_none_of_its_results_or_names() {
+        const REUSED: &str = "parakeet-tdt-110m-int8";
+        let root = tempfile::tempdir().expect("temp dir");
+        let bundled = ModelManifest::bundled().expect("bundled manifest");
+        let speech = bundled
+            .models()
+            .iter()
+            .find(|entry| entry.id().as_str() == REUSED)
+            .expect("bundled");
+        let dir = root.path().join("models").join(REUSED);
+        std::fs::create_dir_all(&dir).expect("model dir");
+        for file in speech.files() {
+            // Sparse: only the size is checked.
+            std::fs::File::create(dir.join(file.name().as_str()))
+                .and_then(|created| created.set_len(file.size_bytes()))
+                .expect("model file");
+        }
+        std::fs::write(
+            dir.join(wispr_core::store::ENTRY_FILE),
+            speech.to_json().expect("entry"),
+        )
+        .expect("saved entry");
+        let fast = wispr_core::compare::Measurement {
+            id: REUSED.into(),
+            load_ms: 1,
+            transcribe_ms: 100,
+            peak_bytes: Some(300),
+            audio_ms: 1_000,
+            date: 1,
+        };
+        wispr_core::compare::record(root.path(), &[fast], &[]).expect("measured");
+        let files: Vec<_> = speech.files().iter().map(|f| f.name().as_str()).collect();
+        let new = relisted(&bundled, REUSED, |model| {
+            model["engine"] = serde_json::json!({"type":"kokoro", "model":files[0],
+                "voices":files[1], "tokens":files[2], "lexicon":files[3]});
+            model["name"] = "Reused voice".into();
+            // Only a leaked measurement could recommend it.
+            model["recommend_min_ram_bytes"] = serde_json::Value::Null;
+        });
+        let views = |list| list_models_at(root.path(), list, 0).expect("views");
+        let row = |list| {
+            let row = views(list).into_iter().find(|view| view.id == REUSED);
+            row.expect("shown")
+        };
+        // The speech model keeps its results, whether the list still has it or not.
+        for (list, recommended) in [(&bundled, true), (&new, false)] {
+            let row = row(list);
+            assert_eq!(
+                (row.kind, row.measured_ms, row.peak_bytes, row.recommended),
+                (ModelKind::Stt, Some(100), Some(300), recommended)
+            );
+            assert_eq!(row.name, None, "the app has its own words for it");
+        }
+
+        ModelStore::new(root.path())
+            .delete(&new, &id(REUSED))
+            .expect("delete");
+        let voice = row(&new);
+        assert_eq!(
+            (voice.kind, voice.measured_ms, voice.peak_bytes),
+            (ModelKind::Tts, None, None)
+        );
+        assert_eq!(voice.name.as_deref(), Some("Reused voice"));
+        assert_eq!(
+            marked(root.path(), &new).1,
+            ["moonshine-tiny-en-v2", "supertonic-tts-int8"]
+        );
     }
 
     #[test]

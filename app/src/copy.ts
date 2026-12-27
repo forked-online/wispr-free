@@ -24,8 +24,11 @@ const MODELS = new Map<string, ModelInfo>([
   }],
 ]);
 
-/** The app's own words for the models it ships with; they win over the list's name. */
-const MODELS_BY_ID = new Map<string, ModelInfo>([
+/**
+ * The app's own words for the models it ships with; they win over the list's name. By kind, because
+ * a newer list may reuse an id for a model of the other kind.
+ */
+const MODELS_BY_ID: Record<ModelKind, Map<string, ModelInfo>> = { stt: new Map([
   ["moonshine-tiny-en-v2", MODELS.get("lite")!],
   ["parakeet-tdt-110m-int8", MODELS.get("standard")!],
   ["parakeet-tdt-0-6b-v2-int8", MODELS.get("high")!],
@@ -41,6 +44,7 @@ const MODELS_BY_ID = new Map<string, ModelInfo>([
     name: "Many languages", exactName: "Omnilingual ASR 300M",
     description: "One model for many languages. A big download, still being tested on phones.",
   }],
+]), tts: new Map([
   ["supertonic-tts-int8", {
     name: "Supertonic", exactName: "Supertonic by Supertone",
     description: "Ten English voices. The smallest and quickest to start speaking.",
@@ -53,11 +57,11 @@ const MODELS_BY_ID = new Map<string, ModelInfo>([
     name: "Kokoro", exactName: "Kokoro 82M by hexgrad",
     description: "Many voices, but slower to start speaking. Still being tested on phones.",
   }],
-]);
+]) };
 
 /** Then the list's own name for a model the app has no words for, then its tier's, then its id. */
 export const modelInfo = (model: ModelView): ModelInfo =>
-  MODELS_BY_ID.get(model.id)
+  MODELS_BY_ID[model.kind].get(model.id)
   ?? (model.name ? { name: model.name, exactName: model.name, description: "" } : undefined)
   ?? (model.kind === "stt" ? MODELS.get(model.tier) : undefined)
   ?? { name: model.id, exactName: model.id, description: "" };
