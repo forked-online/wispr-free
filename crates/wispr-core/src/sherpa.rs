@@ -1,4 +1,4 @@
-use crate::manifest::{Engine, ModelEntry};
+use crate::manifest::{Engine, ModelEntry, ModelKind};
 use crate::store::ModelStore;
 use crate::transcribe::Transcriber;
 use crate::{CoreError, Result};
@@ -17,6 +17,9 @@ pub struct SherpaTranscriber {
 
 impl SherpaTranscriber {
     pub fn load(store: &ModelStore, entry: &ModelEntry, threads: NonZeroU8) -> Result<Self> {
+        if entry.kind() != ModelKind::Stt {
+            return Err(CoreError::WrongModelKind);
+        }
         // sherpa-onnx can end the whole process on a bad model file, so check first.
         if !store.is_installed(entry) {
             return Err(CoreError::ModelNotInstalled(entry.id().to_string()));
@@ -80,16 +83,17 @@ fn build_config(
     threads: NonZeroU8,
 ) -> Result<OfflineRecognizerConfig> {
     let mut config = OfflineRecognizerConfig::default();
-    config.model_config.tokens = Some(model_path(
-        dir,
-        match engine {
-            Engine::NemoTransducer { tokens, .. }
-            | Engine::MoonshineV2 { tokens, .. }
-            | Engine::NemoCtc { tokens, .. }
-            | Engine::OmnilingualCtc { tokens, .. }
-            | Engine::Whisper { tokens, .. } => tokens.as_str(),
-        },
-    )?);
+    let tokens = match engine {
+        Engine::NemoTransducer { tokens, .. }
+        | Engine::MoonshineV2 { tokens, .. }
+        | Engine::NemoCtc { tokens, .. }
+        | Engine::OmnilingualCtc { tokens, .. }
+        | Engine::Whisper { tokens, .. } => tokens.as_str(),
+        Engine::Supertonic { .. } | Engine::Kokoro { .. } => {
+            return Err(CoreError::WrongModelKind);
+        }
+    };
+    config.model_config.tokens = Some(model_path(dir, tokens)?);
     config.model_config.num_threads = i32::from(threads.get());
     config.model_config.provider = Some("cpu".into());
     config.model_config.debug = false;
@@ -136,6 +140,9 @@ fn build_config(
                 tail_paddings: 0,
                 ..OfflineWhisperModelConfig::default()
             };
+        }
+        Engine::Supertonic { .. } | Engine::Kokoro { .. } => {
+            return Err(CoreError::WrongModelKind);
         }
     }
     Ok(config)

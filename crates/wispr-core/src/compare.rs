@@ -5,7 +5,7 @@ use std::fs::{self, File};
 use std::io::Read;
 use std::path::Path;
 
-use crate::manifest::{ModelEntry, ModelId, ModelManifest, Status, Tier};
+use crate::manifest::{ModelEntry, ModelId, ModelKind, ModelManifest, Status, Tier};
 use crate::{CoreError, Result};
 
 pub const RESULTS_FILE: &str = "compare-results.json";
@@ -89,7 +89,7 @@ pub fn recommend<'a>(
         .models()
         .iter()
         // A model measured on this phone needs no RAM threshold: Parakeet 0.6B has none (#93).
-        .filter(|entry| entry.status() == Status::Stable)
+        .filter(|entry| entry.kind() == ModelKind::Stt && entry.status() == Status::Stable)
         .filter(|entry| {
             measured
                 .iter()

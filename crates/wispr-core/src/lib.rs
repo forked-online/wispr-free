@@ -16,8 +16,12 @@ pub mod profiles;
 pub mod rewrite;
 #[cfg(feature = "sherpa")]
 pub mod sherpa;
+#[cfg(feature = "sherpa")]
+pub mod sherpa_tts;
 pub mod store;
 pub mod text;
 pub mod transcribe;
+pub mod tts_prefs;
+pub mod tts_text;
 
 pub use error::{CoreError, Result};

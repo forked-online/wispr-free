@@ -249,6 +249,9 @@ fn map_error(error: CoreError) -> BindError {
         | CoreError::Io(_)
         | CoreError::ChecksumMismatch
         | CoreError::Transcription(_)
+        | CoreError::Synthesis(_)
+        | CoreError::WrongModelKind
+        | CoreError::InvalidTtsSettings(_)
         | CoreError::TooLarge { .. }
         | CoreError::Cancelled
         | CoreError::Http(_)
