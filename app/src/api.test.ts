@@ -154,13 +154,41 @@ describe("typed model API", () => {
     await ttsCompareStop({ keep: true });
     await ttsCompareStop();
     await ttsCompareCancel();
+    const seq = expect.any(Number) as number;
     expect(vi.mocked(invoke).mock.calls).toEqual([
-      ["tts_compare_run", { ids: ["a", "b", "c"] }],
+      ["tts_compare_run", { seq, ids: ["a", "b", "c"] }],
       ["tts_compare_play", { id: "a" }],
-      ["tts_compare_stop", { keep: true }],
-      ["tts_compare_stop", { keep: false }],
-      ["tts_compare_cancel", undefined],
+      ["tts_compare_stop", { seq: null }],
+      ["tts_compare_stop", { seq }],
+      ["tts_compare_cancel", { seq }],
     ]);
+  });
+
+  it("numbers voice runs, cancels and wipes in the order they are called, also after a reload", async () => {
+    vi.useFakeTimers({ now: 1_800_000_000_000 });
+    try {
+      vi.mocked(invoke).mockReturnValue(new Promise(() => undefined));
+      const sent = () => vi.mocked(invoke).mock.calls.map(([, args]) => (args as { seq: number }).seq);
+      // Nothing is awaited: the numbers are there as soon as the calls return.
+      void ttsCompareRun(["a"]);
+      void ttsCompareStop();
+      void ttsCompareCancel();
+      void ttsCompareRun(["a"]);
+      vi.setSystemTime(1_700_000_000_000); // the clock was set back
+      void ttsCompareCancel();
+      const before = sent();
+      expect(before).toHaveLength(5);
+      expect(before.every((seq, i) => Number.isSafeInteger(seq) && seq > (before[i - 1] ?? 0))).toBe(true);
+
+      // Rust and Kotlin remember the last number when Android reloads the page.
+      vi.setSystemTime(1_800_000_001_000);
+      vi.resetModules();
+      const reloaded = await import("./api");
+      void reloaded.ttsCompareRun(["a"]);
+      expect(sent()[5]).toBeGreaterThan(before[4] ?? Infinity);
+    } finally {
+      vi.useRealTimers();
+    }
   });
 
   it("keeps the shared contract fixtures type checked", () => {

@@ -173,7 +173,7 @@ export function toApiError(error: unknown): ApiError {
   return { kind: "internal", message };
 }
 
-async function call<T>(command: string, args?: Record<string, string | string[] | boolean | TtsSettings | null | undefined>): Promise<T> {
+async function call<T>(command: string, args?: Record<string, string | string[] | number | boolean | TtsSettings | null | undefined>): Promise<T> {
   try {
     return await invoke<T>(command, args);
   } catch (error: unknown) {
@@ -200,14 +200,23 @@ export const compareRun = (ids: string[]): Promise<CompareRun> => call("compare_
 /** Drops the recording, or stops the comparison before the next model. */
 export const compareCancel = (): Promise<void> => call("compare_cancel");
 
+let lastSeq = 0;
+
+/**
+ * Numbers voice runs, cancels and wipes in the order they are called, for they can arrive in another:
+ * a run doesn't start after a later cancel. Starts at the clock, because Rust and Kotlin remember the
+ * last number when Android reloads this page.
+ */
+const nextSeq = (): number => (lastSeq = Math.max(lastSeq + 1, Date.now()));
+
 /** Speaks a fixed sample with each voice, one at a time. */
-export const ttsCompareRun = (ids: string[]): Promise<TtsCompareRun> => call("tts_compare_run", { ids });
+export const ttsCompareRun = (ids: string[]): Promise<TtsCompareRun> => call("tts_compare_run", { seq: nextSeq(), ids });
 /** Plays a voice's sample from the last run: true once it was heard or stopped, false when it is no longer there. */
 export const ttsComparePlay = (id: string): Promise<boolean> => call("tts_compare_play", { id });
 /** Goes silent and wipes the samples; with `keep` they can be played again. */
-export const ttsCompareStop = ({ keep }: { keep: boolean } = { keep: false }): Promise<void> => call("tts_compare_stop", { keep });
+export const ttsCompareStop = ({ keep }: { keep: boolean } = { keep: false }): Promise<void> => call("tts_compare_stop", { seq: keep ? null : nextSeq() });
 /** Ends the voice in progress, skips the rest and wipes the samples. */
-export const ttsCompareCancel = (): Promise<void> => call("tts_compare_cancel");
+export const ttsCompareCancel = (): Promise<void> => call("tts_compare_cancel", { seq: nextSeq() });
 
 export const systemStatus = (): Promise<SystemStatus> => call("system_status");
 export const requestMicrophone = (): Promise<Microphone> => call("request_microphone");

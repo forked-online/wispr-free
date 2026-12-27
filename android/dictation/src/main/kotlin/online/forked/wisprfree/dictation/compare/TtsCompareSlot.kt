@@ -3,8 +3,8 @@ package online.forked.wisprfree.dictation.compare
 import java.util.concurrent.atomic.AtomicReference
 
 /**
- * The one comparison of voices that may be in progress. Rust numbers runs, cancels and wipes in the
- * order the user made them, but they can arrive in another: each counts only for the runs before it.
+ * The one comparison of voices that may be in progress. The UI numbers runs, cancels and wipes in the
+ * order it sends them, but they can arrive in another: each counts only for the runs before it.
  */
 class TtsCompareSlot(
     /** The app is not in front, so nobody would see a run that starts now. */
