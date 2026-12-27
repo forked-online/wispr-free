@@ -1,6 +1,6 @@
 # On-device text-to-speech (TTS) for Wispr Free
 
-Issue: Epic [#134](https://github.com/forked-online/wispr-free/issues/134) — Slices [#135](https://github.com/forked-online/wispr-free/issues/135), [#136](https://github.com/forked-online/wispr-free/issues/136), [#137](https://github.com/forked-online/wispr-free/issues/137), [#138](https://github.com/forked-online/wispr-free/issues/138). Owner: maintainer. Date: 2026-12-27. State: **all four slices implemented and reviewed. `#135`–`#137` are merged into `develop` (PRs #139–#141); `#138` is in PR #142 (open on 2026-12-28), followed by the wrap-up fix on `fix/tts-epic-polish`. The [on-device checks](#on-device-checks-maintainer-iqoo-neo-10-snapdragon-8s-gen-4) on the iQOO Neo 10 are pending.** Target branch: `develop`.
+Issue: Epic [#134](https://github.com/forked-online/wispr-free/issues/134) — Slices [#135](https://github.com/forked-online/wispr-free/issues/135), [#136](https://github.com/forked-online/wispr-free/issues/136), [#137](https://github.com/forked-online/wispr-free/issues/137), [#138](https://github.com/forked-online/wispr-free/issues/138). Owner: maintainer. Date: 2026-12-27. State: **all four slices are reviewed and squash-merged into `develop`, through `9bf84b3`: `#135` (PR #139), `#136` (PR #140), `#137` (PR #141), `#138` (PR #142). The polish PR from `fix/tts-epic-polish` closes the Supertonic privacy guard and the Unicode credits. The [on-device checks](#on-device-checks-maintainer-iqoo-neo-10-snapdragon-8s-gen-4) on the iQOO Neo 10 remain before `develop` goes to `main`.** Target branch: `develop`.
 
 ## WHAT
 
@@ -298,7 +298,7 @@ All large files are LFS with verified SHA-256; small git blobs (`tts.json`, `tok
 | User switches speed or voice mid-playback | Applies starting on the **next sentence** immediately and persists to `tts-settings.json`. |
 | Bad / corrupted HF TTS model crashes native `sherpa-onnx` | Crash is isolated to `:tts` (or `:compare`); `:dictation` Accessibility service and main UI process survive untouched. |
 | Shipped v0.1.0 refreshes updated `models.json` | Unknown engines (`supertonic`, `kokoro`) are stripped by v0.1.0's `parse_fetched` before `RawEntry` validation; zero breakage. |
-| Privacy | Spoken text and PCM audio are **never** logged, cached to disk, or sent over the network. `tts-compare-results.json` stores numbers only. |
+| Privacy | Our code **never** logs spoken text or PCM audio, caches them on disk, or sends them over the network. `tts-compare-results.json` stores numbers only. The native library is the official prebuilt `sherpa-onnx 2.0.4`, pinned by SHA-256 (`scripts/fetch-sherpa.sh`), not a C++ fork, so its own log messages are kept clean from Rust. **Kokoro** gets only phoneme codepoints computed in Rust, never the text. **Supertonic** needs text: it gets only characters in the voice's `unicode_indexer.bin`, and loading speaks "hi" first. One narrow case is left: a Supertonic model imported from Hugging Face, hostile or broken, that passes "hi" and fails on a later sentence could make `sherpa-onnx` log that sentence. It is tracked in [KNOWN-GAPS](../KNOWN-GAPS.md) for a fix upstream. |
 
 ## Acceptance and verification
 

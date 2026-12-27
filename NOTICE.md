@@ -343,6 +343,12 @@ The app downloads these when the user asks for them. They are not in the APK.
 | react-dom | 19.3.1 | MIT | <https://github.com/react/react> |
 | scheduler | 0.28.0 | MIT | <https://github.com/react/react> |
 
+## Data files (1)
+
+| Package | Version | License | Source |
+|---|---|---|---|
+| Unicode Character Database (NFKD table) | 15.0 | Unicode-3.0 | <https://www.unicode.org/Public/15.0.0/ucd/> |
+
 ### About the native libraries
 
 - **LLVM libc++, libc++abi and libunwind:** C++ runtime from the Android NDK, linked into the native libraries. Upstream doesn't publish which NDK built them.

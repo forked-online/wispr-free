@@ -317,6 +317,18 @@ function nativeLibraries(android) {
   });
 }
 
+// Third-party data compiled into our own code, which no package manager lists.
+function dataFiles() {
+  const file = "crates/wispr-core/assets/nfkd.txt";
+  const version = firstMatch(fromRoot(file), /^# Unicode (\d+\.\d+) /, `the Unicode version in ${file}`);
+  return [{
+    name: "Unicode Character Database (NFKD table)", version, license: "Unicode-3.0",
+    source: `https://www.unicode.org/Public/${version}.0/ucd/`,
+    authors: [], files: [ownText("rust-std-unicode.txt")],
+    note: `In ${file}, in the form sherpa-onnx uses.`,
+  }];
+}
+
 function models(store) {
   return JSON.parse(fromRoot("crates/wispr-core/assets/models.json")).models.map((model) => {
     const terms = MODEL_LICENSES[model.license] ?? (MODEL_TEXTS[model.id] && { textFiles: MODEL_TEXTS[model.id] });
@@ -350,6 +362,7 @@ function collect() {
       { title: "Android libraries", packages: describe(android) },
       { title: "Rust crates", packages: describe(rustPackages()) },
       { title: "JavaScript packages", packages: describe(webPackages()) },
+      { title: "Data files", packages: describe(dataFiles()) },
     ],
     texts: store.texts,
   };

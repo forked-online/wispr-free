@@ -3203,6 +3203,21 @@
      ]
     }
    ]
+  },
+  {
+   "title": "Data files",
+   "packages": [
+    {
+     "name": "Unicode Character Database (NFKD table)",
+     "version": "15.0",
+     "license": "Unicode-3.0",
+     "source": "https://www.unicode.org/Public/15.0.0/ucd/",
+     "note": "In crates/wispr-core/assets/nfkd.txt, in the form sherpa-onnx uses.",
+     "texts": [
+      9
+     ]
+    }
+   ]
   }
  ],
  "texts": [
