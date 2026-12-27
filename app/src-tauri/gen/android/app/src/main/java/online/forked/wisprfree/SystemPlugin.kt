@@ -37,6 +37,7 @@ import online.forked.wisprfree.dictation.compare.ServiceModelRunner
 import online.forked.wisprfree.dictation.compare.ServiceTtsModelRunner
 import online.forked.wisprfree.dictation.compare.TtsCompareOutcome
 import online.forked.wisprfree.dictation.compare.TtsCompareRun
+import online.forked.wisprfree.dictation.compare.TtsCompareSlot
 import online.forked.wisprfree.dictation.compare.TtsPlayback
 import online.forked.wisprfree.dictation.compare.TtsSampleStore
 import online.forked.wisprfree.dictation.compare.residentBytes
@@ -76,7 +77,7 @@ class SystemPlugin(private val firstActivity: Activity) : Plugin(firstActivity) 
   }
 
   // Comparing voices (#138): runs on compareWorker too, so the two comparisons never overlap.
-  @Volatile private var ttsCompareRun: TtsCompareRun? = null
+  private val ttsCompare = TtsCompareSlot(isPaused = { isPaused }, wipe = ::dropSamples)
   // Kept here, because the app can be paused before the first run creates the store.
   @Volatile private var isPaused = false
   private val ttsSamplesOnUse: Lazy<TtsSampleStore> = lazy {
@@ -303,20 +304,32 @@ class SystemPlugin(private val firstActivity: Activity) : Plugin(firstActivity) 
     invoke.resolve()
   }
 
-  /** Speaks the fixed sample with each voice in [ids]; the samples stay here, in memory. */
+  /**
+   * Speaks the fixed sample with each voice in [ids]; the samples stay here, in memory. Skips them
+   * all when a cancel, a wipe or a newer run got here first, or the app is paused.
+   */
   @Command
   fun ttsCompareRun(invoke: Invoke) {
     val ids = invoke.getArgs().getJSONArray("ids")
     val models = (0 until ids.length()).map { ids.getString(it) }
-    ttsCompareRun?.cancel() // left behind by a closed screen; this one waits for it on the worker
-    val samples = ttsSamples.begin()
-    val run = TtsCompareRun(
-      helper = ServiceTtsModelRunner(activity.applicationContext),
-      canRetainSample = { ttsSamples.wants(samples) },
-      retainSample = { id, sample -> ttsSamples.keep(samples, id, sample) },
-      log = { Log.i(COMPARE_TAG, it) },
-    )
-    ttsCompareRun = run
+    var samples = 0L // the store's number for this run
+    // Ends one left behind by a closed screen; this one then waits for it on the worker.
+    val run = ttsCompare.start(invoke.getArgs().getLong("run")) {
+      samples = ttsSamples.begin()
+      val mine = samples
+      TtsCompareRun(
+        helper = ServiceTtsModelRunner(activity.applicationContext),
+        canRetainSample = { ttsSamples.wants(mine) },
+        retainSample = { id, sample -> ttsSamples.keep(mine, id, sample) },
+        log = { Log.i(COMPARE_TAG, it) },
+      )
+    }
+    if (run == null) {
+      val rows = JSArray()
+      for (id in models) rows.put(ttsCompareRow(id, TtsCompareOutcome.Skipped, hasSample = false))
+      invoke.resolve(JSObject().put("rows", rows))
+      return
+    }
     compareWorker.execute {
       try {
         val results = run.run(models)
@@ -328,7 +341,7 @@ class SystemPlugin(private val firstActivity: Activity) : Plugin(firstActivity) 
         Log.w(COMPARE_TAG, "compare voices error=${error.javaClass.simpleName}")
         invoke.reject("the comparison failed")
       } finally {
-        if (ttsCompareRun === run) ttsCompareRun = null
+        ttsCompare.finish(run)
       }
     }
   }
@@ -344,14 +357,14 @@ class SystemPlugin(private val firstActivity: Activity) : Plugin(firstActivity) 
 
   @Command
   fun ttsCompareStop(invoke: Invoke) {
-    if (invoke.getArgs().getBoolean("keep")) ttsSamples.silence() else dropSamples()
+    val args = invoke.getArgs()
+    if (args.isNull("wipeBefore")) ttsSamples.silence() else ttsCompare.wipeBefore(args.getLong("wipeBefore"))
     invoke.resolve()
   }
 
   @Command
   fun ttsCompareCancel(invoke: Invoke) {
-    ttsCompareRun?.cancel()
-    dropSamples()
+    ttsCompare.cancelBefore(invoke.getArgs().getLong("before"))
     invoke.resolve()
   }
 

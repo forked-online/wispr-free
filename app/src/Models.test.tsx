@@ -663,6 +663,16 @@ describe("comparing voices on your phone", () => {
     expect(screen.queryByRole("button", { name: "Play sample" })).toBeNull();
   });
 
+  it("tells the phone when the app is left, for a run that may not have reached it", async () => {
+    await openVoices();
+    vi.mocked(api.ttsCompareRun).mockReturnValue(new Promise(() => undefined));
+    fireEvent.click(runButton());
+    await waitFor(() => expect(api.ttsCompareRun).toHaveBeenCalledOnce());
+    await hidePage();
+    expect(vi.mocked(api.ttsCompareStop).mock.calls).toEqual([[]]);
+    expect(api.ttsCompareCancel).not.toHaveBeenCalled();
+  });
+
   it("an old speech-to-text comparison leaves the screen lock and the list to the voices", async () => {
     await openModels({ [LITE]: "active", [VOICE]: "active" }, undefined, undefined, "Compare");
     vi.mocked(api.compareRecord).mockResolvedValue();

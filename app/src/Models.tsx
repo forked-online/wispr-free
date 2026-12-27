@@ -561,6 +561,8 @@ function CompareVoices({ setup, voices, refresh }: { setup: Setup; voices: Model
       if (!document.hidden) return;
       wiped.current = true;
       forgetSamples();
+      // Android wipes them by itself, but a run still on its way there must not start.
+      void ttsCompareStop().catch(console.error);
     };
     document.addEventListener("visibilitychange", onHide);
     return () => {

@@ -2,7 +2,9 @@
 //! this side checks the ids, saves the numbers and hands the rows to the UI.
 
 use serde::{Deserialize, Serialize};
+use std::future::Future;
 use std::path::Path;
+use std::sync::atomic::{AtomicU64, Ordering};
 use std::time::{SystemTime, UNIX_EPOCH};
 use tauri::{AppHandle, State};
 use wispr_core::compare::{self as core_compare, Measurement};
@@ -76,6 +78,50 @@ pub enum TtsCompareRow {
 #[derive(Deserialize)]
 pub(crate) struct Played {
     pub(crate) played: bool,
+}
+
+/// Numbers voice runs, cancels and wipes in the order they come in. A command may overtake another
+/// on its way to Kotlin, so a run goes with its number, and Kotlin refuses one older than a wipe.
+struct TtsCompareGate(AtomicU64);
+
+/// Lives as long as the process, like the counters in Kotlin's `TtsCompareSlot`.
+static TTS_GATE: TtsCompareGate = TtsCompareGate(AtomicU64::new(0));
+
+impl TtsCompareGate {
+    /// A number above all before it. Every run that has a lower one is out of date.
+    fn next(&self) -> u64 {
+        self.0.fetch_add(1, Ordering::SeqCst) + 1
+    }
+
+    fn is_current(&self, run: u64) -> bool {
+        self.0.load(Ordering::SeqCst) == run
+    }
+}
+
+/// Checks the ids and has `start` speak them, unless the run was cancelled meanwhile.
+async fn run_voices<F>(
+    gate: &TtsCompareGate,
+    root: &Path,
+    check_ids: impl FnOnce() -> ApiResult<Vec<String>>,
+    start: impl FnOnce(u64, Vec<String>) -> F,
+) -> ApiResult<TtsCompareRun>
+where
+    F: Future<Output = ApiResult<TtsCompareRun>>,
+{
+    let number = gate.next();
+    let ids = check_ids()?;
+    if !gate.is_current(number) {
+        let rows = ids.into_iter().map(|id| TtsCompareRow::Skipped { id });
+        return Ok(TtsCompareRun {
+            rows: rows.collect(),
+        });
+    }
+    let run = start(number, ids).await?;
+    let root = root.to_path_buf();
+    let now = seconds_since_1970();
+    let saved = run.clone();
+    blocking(move || save_tts_numbers(&root, &saved, now)).await?;
+    Ok(run)
 }
 
 fn save_tts_numbers(root: &Path, run: &TtsCompareRun, now: u64) -> CoreResult<()> {
@@ -174,13 +220,14 @@ pub async fn tts_compare_run(
     state: State<'_, ModelsState>,
     ids: Vec<String>,
 ) -> ApiResult<TtsCompareRun> {
-    let ids = state.installed_tts_ids(&ids)?;
-    let run = platform::tts_compare_run(&app, &ids).await?;
-    let root = state.root().to_path_buf();
-    let now = seconds_since_1970();
-    let saved = run.clone();
-    blocking(move || save_tts_numbers(&root, &saved, now)).await?;
-    Ok(run)
+    let app = &app;
+    run_voices(
+        &TTS_GATE,
+        state.root(),
+        || state.installed_tts_ids(&ids),
+        |number, ids| async move { platform::tts_compare_run(app, number, &ids).await },
+    )
+    .await
 }
 
 /// Plays a voice's sample from the last run. True once it was heard or stopped, false when it is
@@ -193,13 +240,14 @@ pub async fn tts_compare_play(app: AppHandle, id: String) -> ApiResult<bool> {
 /// Goes silent and wipes every sample, unless `keep` is true: then they can be played again.
 #[tauri::command]
 pub async fn tts_compare_stop(app: AppHandle, keep: Option<bool>) -> ApiResult<()> {
-    platform::tts_compare_stop(&app, keep.unwrap_or(false)).await
+    let wipe_before = (!keep.unwrap_or(false)).then(|| TTS_GATE.next());
+    platform::tts_compare_stop(&app, wipe_before).await
 }
 
 /// Ends the voice in progress, skips the rest and wipes the samples. The numbers stay.
 #[tauri::command]
 pub async fn tts_compare_cancel(app: AppHandle) -> ApiResult<()> {
-    platform::tts_compare_cancel(&app).await
+    platform::tts_compare_cancel(&app, TTS_GATE.next()).await
 }
 
 #[cfg(test)]
@@ -280,6 +328,50 @@ mod tests {
             serde_json::to_value(run).expect("serialize"),
             kotlin_voices()
         );
+    }
+
+    /// Runs "a" and "b"; `meanwhile` happens while their ids are checked. Returns the answer, the
+    /// number Kotlin was started with, if it was, and whether results were saved.
+    fn voices(
+        gate: &TtsCompareGate,
+        meanwhile: impl FnOnce(),
+    ) -> (TtsCompareRun, Option<u64>, bool) {
+        let root = tempfile::tempdir().expect("temp dir");
+        let mut started = None;
+        let run = tauri::async_runtime::block_on(run_voices(
+            gate,
+            root.path(),
+            || {
+                meanwhile();
+                Ok(vec!["a".into(), "b".into()])
+            },
+            |number, _| {
+                started = Some(number);
+                async { Ok(serde_json::from_value(kotlin_voices()).expect("kotlin answer")) }
+            },
+        ))
+        .expect("run");
+        let saved = root.path().join(core_tts_compare::RESULTS_FILE).exists();
+        (run, started, saved)
+    }
+
+    #[test]
+    fn a_voice_run_cancelled_or_replaced_while_its_ids_are_checked_never_starts() {
+        let gate = TtsCompareGate(AtomicU64::new(0));
+        // A cancel, a wipe and a newer run all take the next number.
+        let (run, started, saved) = voices(&gate, || {
+            gate.next();
+        });
+        assert_eq!(started, None);
+        assert!(!saved);
+        assert_eq!(
+            serde_json::to_value(run).expect("serialize"),
+            json!({"rows": [{"outcome": "skipped", "id": "a"}, {"outcome": "skipped", "id": "b"}]})
+        );
+        let (run, started, saved) = voices(&gate, || {});
+        assert_eq!(started, Some(3), "above the cancel, or Kotlin refuses it");
+        assert!(saved);
+        assert_eq!(run.rows.len(), 4);
     }
 
     #[test]
