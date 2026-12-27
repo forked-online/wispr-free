@@ -23,6 +23,7 @@ pub mod sherpa_tts;
 pub mod store;
 pub mod text;
 pub mod transcribe;
+pub mod tts_compare;
 pub mod tts_prefs;
 pub mod tts_text;
 

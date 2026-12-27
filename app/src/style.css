@@ -831,6 +831,8 @@ details[open] > summary::after {
   margin-top: -0.4rem;
 }
 
+.card .badges:not(:empty) + .exact { margin-top: 0.4rem; }
+
 .card .notice {
   background: var(--bg);
 }

@@ -1,4 +1,5 @@
 import { act, fireEvent, render, screen, waitFor, within } from "@testing-library/react";
+import { invoke } from "@tauri-apps/api/core";
 import { describe, expect, it, vi } from "vitest";
 import * as api from "./api";
 import type { ApiError, HfPreview, ModelState, ModelView, SystemStatus } from "./api";
@@ -8,6 +9,7 @@ import { engineName, languageName, modelInfo } from "./copy";
 import { fakePhone, HIGH, KOKORO, LITE, STANDARD, VOICE } from "./testing";
 
 vi.mock("./api", { spy: true });
+vi.mock("@tauri-apps/api/core", { spy: true });
 
 async function openModels(states?: Record<string, ModelState>, status?: Partial<SystemStatus>, beforeOpen?: (phone: ReturnType<typeof fakePhone>) => void, tab: string | null = "Add a model") {
   const phone = fakePhone(status, states);
@@ -413,6 +415,64 @@ describe("compare on your phone", () => {
     expect(within(screen.getByRole("article", { name: "Balanced" })).getByText("Cancelled.")).toBeTruthy();
   });
 
+  it.each([
+    ["another tab", () => fireEvent.click(screen.getByRole("tab", { name: "My models" }))],
+    ["the other kind", () => fireEvent.click(screen.getByRole("button", { name: "Text to speech" }))],
+  ] as const)("drops a recording that starts only after leaving to %s", async (_, leave) => {
+    vi.useFakeTimers({ shouldAdvanceTime: true });
+    try {
+      await openCompare({ [LITE]: "active", [VOICE]: "active" });
+      let started: () => void = () => undefined;
+      vi.mocked(api.compareRecord).mockImplementation(() => new Promise((resolve) => { started = resolve; }));
+      fireEvent.click(screen.getByRole("button", { name: "Record a sentence" }));
+      leave();
+      expect(api.compareCancel).toHaveBeenCalledOnce();
+      // That cancel may have reached the phone before the recording did.
+      await act(async () => started());
+      expect(api.compareCancel).toHaveBeenCalledTimes(2);
+      await act(async () => { vi.advanceTimersByTime(15_000); });
+      expect(api.compareRun).not.toHaveBeenCalled();
+      expect(api.keepScreenOn).not.toHaveBeenCalled();
+    } finally {
+      vi.useRealTimers();
+    }
+  });
+
+  it("a recording left behind does not cancel a newer one", async () => {
+    await openCompare();
+    const started: (() => void)[] = [];
+    vi.mocked(api.compareRecord).mockImplementation(() => new Promise((resolve) => { started.push(resolve); }));
+    fireEvent.click(screen.getByRole("button", { name: "Record a sentence" }));
+    fireEvent.click(screen.getByRole("tab", { name: "My models" }));
+    fireEvent.click(screen.getByRole("tab", { name: "Compare" }));
+    fireEvent.click(screen.getByRole("button", { name: "Record a sentence" }));
+    await act(async () => started[1]?.());
+    await act(async () => started[0]?.());
+    expect(api.compareCancel).toHaveBeenCalledOnce();
+    expect(screen.getByRole("button", { name: "Stop and compare" })).toBeTruthy();
+  });
+
+  it("opens the microphone once however often Record is pressed", async () => {
+    await openCompare();
+    vi.mocked(api.compareRecord).mockReturnValue(new Promise(() => undefined));
+    fireEvent.click(screen.getByRole("button", { name: "Record a sentence" }));
+    fireEvent.click(screen.getByRole("button", { name: "Record a sentence" }));
+    expect(api.compareRecord).toHaveBeenCalledOnce();
+  });
+
+  it("compares nothing when cancelled just before the comparison starts", async () => {
+    await openCompare();
+    let ready: () => void = () => undefined;
+    vi.mocked(api.keepScreenOn).mockImplementationOnce(() => new Promise((resolve) => { ready = resolve; }));
+    fireEvent.click(screen.getByRole("button", { name: "Record a sentence" }));
+    fireEvent.click(await screen.findByRole("button", { name: "Stop and compare" }));
+    fireEvent.click(await screen.findByRole("button", { name: "Cancel" }));
+    await act(async () => ready());
+    expect(api.compareRun).not.toHaveBeenCalled();
+    expect(api.keepScreenOn).toHaveBeenLastCalledWith(false);
+    expect(screen.getByRole("button", { name: "Record a sentence" })).toBeTruthy();
+  });
+
   it("needs a downloaded model and the microphone", async () => {
     const phone = await openCompare({ [LITE]: "active" });
     phone.setState(LITE, "notDownloaded");
@@ -437,6 +497,367 @@ describe("compare on your phone", () => {
     fireEvent.click(await screen.findByRole("tab", { name: "Add a model" }));
     expect(await card("Light").findByText("0.9 s on your phone")).toBeTruthy();
     expect(card("Balanced").queryByText(/on your phone$/)).toBeNull();
+  });
+});
+
+describe("comparing voices on your phone", () => {
+  const measured = (id: string, numbers: Partial<Extract<api.TtsCompareRow, { outcome: "measured" }>> = {}) =>
+    ({ outcome: "measured", id, loadMs: 384, ttfaMs: 233, synthMs: 1200, audioMs: 15_000, peakBytes: 219e6, hasSample: true, ...numbers }) satisfies api.TtsCompareRow;
+  const result = (name: string) => within(screen.getByRole("article", { name }));
+  const runButton = () => screen.getByRole("button", { name: /^Run (benchmark|again)$/ }) as HTMLButtonElement;
+
+  async function openVoices(states: Record<string, ModelState> = { [LITE]: "active", [VOICE]: "active", [KOKORO]: "ready" }) {
+    const phone = await openModels(states, undefined, undefined, "Compare");
+    fireEvent.click(screen.getByRole("button", { name: "Text to speech" }));
+    return phone;
+  }
+
+  async function runWith(...rows: api.TtsCompareRow[]) {
+    vi.mocked(api.ttsCompareRun).mockResolvedValue({ rows });
+    fireEvent.click(runButton());
+    await screen.findByRole("button", { name: "Run again" });
+  }
+
+  it("runs every downloaded voice and shows speed, first audio, load time and memory", async () => {
+    const phone = await openVoices();
+    expect(screen.getByText(/no microphone needed/i)).toBeTruthy();
+    phone.models = phone.models.map((model) => (model.id === VOICE ? { ...model, peakBytes: 219e6 } : model));
+    await runWith(measured(VOICE), measured(KOKORO, { synthMs: 16_350, ttfaMs: 2833, loadMs: 1097, peakBytes: null }));
+    expect(api.ttsCompareRun).toHaveBeenCalledWith([VOICE, KOKORO]);
+    expect(api.compareRecord).not.toHaveBeenCalled();
+    for (const text of ["0.08× — 12× faster than speech", "0.2 s", "0.4 s", "219 MB"]) {
+      expect(result("Supertonic").getByText(text)).toBeTruthy();
+    }
+    expect(result("Kokoro").getByText(/^1\.09× — slower than speech/)).toBeTruthy();
+    expect(result("Kokoro").queryByText("Peak memory")).toBeNull();
+    expect(vi.mocked(api.keepScreenOn).mock.calls).toEqual([[true], [false]]);
+    expect(api.listModels).toHaveBeenCalledTimes(2);
+  });
+
+  it("works with a single voice, but not with none", async () => {
+    await openVoices({ [LITE]: "active", [VOICE]: "ready" });
+    expect(runButton().disabled).toBe(false);
+    await runWith(measured(VOICE));
+    expect(api.ttsCompareRun).toHaveBeenCalledWith([VOICE]);
+    vi.mocked(api.activateModel).mockResolvedValue();
+    fireEvent.click(result("Supertonic").getByRole("button", { name: "Use this one" }));
+    await waitFor(() => expect(api.activateModel).toHaveBeenCalledWith(VOICE));
+    await openVoices({ [LITE]: "active" });
+    expect(runButton().disabled).toBe(true);
+  });
+
+  it("says which voices failed or were cancelled, and only plays measured ones", async () => {
+    await openVoices();
+    await runWith({ outcome: "failed", id: VOICE }, { outcome: "skipped", id: KOKORO });
+    expect(result("Supertonic").getByText("This voice failed.")).toBeTruthy();
+    expect(result("Kokoro").getByText("Cancelled.")).toBeTruthy();
+    expect(screen.queryByRole("button", { name: /Play/ })).toBeNull();
+  });
+
+  it("does not invent a speed for a voice without any audio", async () => {
+    await openVoices();
+    await runWith(measured(VOICE, { audioMs: 0 }));
+    expect(result("Supertonic").getByText("unknown")).toBeTruthy();
+  });
+
+  it("explains a run that didn't finish and can try again", async () => {
+    await openVoices();
+    vi.mocked(api.ttsCompareRun).mockRejectedValue({ kind: "internal", message: "x" });
+    fireEvent.click(runButton());
+    expect(await screen.findByText("The comparison didn’t finish. Try again.")).toBeTruthy();
+    expect(runButton().disabled).toBe(false);
+    expect(api.keepScreenOn).toHaveBeenLastCalledWith(false);
+  });
+
+  it("cancels while running", async () => {
+    await openVoices();
+    let finish: (run: api.TtsCompareRun) => void = () => undefined;
+    vi.mocked(api.ttsCompareRun).mockImplementation(() => new Promise((resolve) => { finish = resolve; }));
+    expect(screen.queryByRole("button", { name: "Cancel" })).toBeNull();
+    fireEvent.click(runButton());
+    await waitFor(() => expect(api.ttsCompareRun).toHaveBeenCalledOnce());
+    fireEvent.click(screen.getByRole("button", { name: "Cancel" }));
+    await waitFor(() => expect(api.ttsCompareCancel).toHaveBeenCalledOnce());
+    await act(async () => finish({ rows: [measured(VOICE, { hasSample: false }), { outcome: "skipped", id: KOKORO }] }));
+    // Cancelling wipes the samples, but the numbers count.
+    expect(result("Supertonic").getByText("0.08× — 12× faster than speech")).toBeTruthy();
+    expect(result("Supertonic").getByText("Its sample wasn’t kept.")).toBeTruthy();
+    expect(screen.queryByRole("button", { name: "Play sample" })).toBeNull();
+    expect(result("Kokoro").getByText("Cancelled.")).toBeTruthy();
+  });
+
+  it("plays a sample, stops it, and goes back to Play when it was heard", async () => {
+    await openVoices();
+    await runWith(measured(VOICE), measured(KOKORO));
+    const heard: Record<string, (played: boolean) => void> = {};
+    vi.mocked(api.ttsComparePlay).mockImplementation((id) => new Promise((resolve) => { heard[id] = resolve; }));
+    const button = (name: string) => result(name).getByRole("button", { name: /sample$/ });
+
+    fireEvent.click(button("Supertonic"));
+    expect(api.ttsComparePlay).toHaveBeenLastCalledWith(VOICE);
+    expect(button("Supertonic").textContent).toBe("Stop sample");
+    // Another one takes over; the end of the first must not reset it.
+    fireEvent.click(button("Kokoro"));
+    await act(async () => heard[VOICE]?.(true));
+    expect(button("Supertonic").textContent).toBe("Play sample");
+    expect(button("Kokoro").textContent).toBe("Stop sample");
+
+    fireEvent.click(button("Kokoro"));
+    expect(api.ttsCompareStop).toHaveBeenLastCalledWith({ keep: true });
+    await act(async () => heard[KOKORO]?.(true));
+    expect(button("Kokoro").textContent).toBe("Play sample");
+
+    fireEvent.click(button("Kokoro"));
+    await act(async () => heard[KOKORO]?.(true));
+    expect(button("Kokoro").textContent).toBe("Play sample");
+  });
+
+  it("keeps Play when the sound failed, and drops it when the sample is gone", async () => {
+    await openVoices();
+    await runWith(measured(VOICE), measured(KOKORO));
+    const play = () => fireEvent.click(result("Supertonic").getByRole("button", { name: "Play sample" }));
+    vi.mocked(api.ttsComparePlay).mockRejectedValueOnce({ kind: "internal", message: "no output" });
+    play();
+    expect(await screen.findByText("The sample didn’t play. Try again.")).toBeTruthy();
+    vi.mocked(api.ttsComparePlay).mockResolvedValueOnce(false);
+    play();
+    expect(await screen.findByText("That sample is gone. Run the benchmark again to hear it.")).toBeTruthy();
+    expect(result("Supertonic").queryByRole("button", { name: /sample$/ })).toBeNull();
+    expect(result("Kokoro").getByRole("button", { name: "Play sample" })).toBeTruthy();
+  });
+
+  it("a sample cut off by a new run is no problem to report", async () => {
+    await openVoices();
+    await runWith(measured(VOICE));
+    let answer: (played: boolean) => void = () => undefined;
+    vi.mocked(api.ttsComparePlay).mockImplementation(() => new Promise((resolve) => { answer = resolve; }));
+    fireEvent.click(result("Supertonic").getByRole("button", { name: "Play sample" }));
+    await runWith(measured(VOICE));
+    expect(result("Supertonic").getByRole("button", { name: /sample$/ }).textContent).toBe("Play sample");
+    await act(async () => answer(false)); // the run overtook it
+    expect(screen.queryByText(/That sample is gone/)).toBeNull();
+    expect(result("Supertonic").getByRole("button", { name: "Play sample" })).toBeTruthy();
+  });
+
+  async function hidePage() {
+    const hidden = vi.spyOn(document, "hidden", "get").mockReturnValue(true);
+    const state = vi.spyOn(document, "visibilityState", "get").mockReturnValue("hidden");
+    await act(async () => { document.dispatchEvent(new Event("visibilitychange")); });
+    hidden.mockRestore();
+    state.mockRestore();
+  }
+
+  it("drops the samples when the app is left, and keeps the numbers", async () => {
+    const phone = await openVoices();
+    await runWith(measured(VOICE), measured(KOKORO));
+    vi.mocked(api.ttsComparePlay).mockReturnValue(new Promise(() => undefined));
+    fireEvent.click(result("Supertonic").getByRole("button", { name: "Play sample" }));
+    await phone.comeBack();
+    expect(screen.getByRole("button", { name: "Stop sample" })).toBeTruthy(); // still visible: nothing changes
+    await hidePage();
+    expect(screen.queryByRole("button", { name: /sample$/ })).toBeNull();
+    expect(screen.getAllByText("Its sample wasn’t kept.")).toHaveLength(2);
+    expect(result("Supertonic").getByText("0.08× — 12× faster than speech")).toBeTruthy();
+    // The next run has samples again.
+    await runWith(measured(VOICE));
+    expect(screen.getByRole("button", { name: "Play sample" })).toBeTruthy();
+  });
+
+  it.each([
+    ["leaving the app", hidePage],
+    ["a cancel", async () => fireEvent.click(screen.getByRole("button", { name: "Cancel" }))],
+  ] as const)("offers no sample when an answer crosses with %s", async (_, interrupt) => {
+    await openVoices();
+    let finish: (run: api.TtsCompareRun) => void = () => undefined;
+    vi.mocked(api.ttsCompareRun).mockImplementation(() => new Promise((resolve) => { finish = resolve; }));
+    fireEvent.click(runButton());
+    await waitFor(() => expect(api.ttsCompareRun).toHaveBeenCalledOnce());
+    await interrupt();
+    await act(async () => finish({ rows: [measured(VOICE)] }));
+    expect(result("Supertonic").getByText("Its sample wasn’t kept.")).toBeTruthy();
+    expect(screen.queryByRole("button", { name: "Play sample" })).toBeNull();
+  });
+
+  it("tells the phone when the app is left, for a run that may not have reached it", async () => {
+    await openVoices();
+    vi.mocked(api.ttsCompareRun).mockReturnValue(new Promise(() => undefined));
+    fireEvent.click(runButton());
+    await waitFor(() => expect(api.ttsCompareRun).toHaveBeenCalledOnce());
+    await hidePage();
+    expect(vi.mocked(api.ttsCompareStop).mock.calls).toEqual([[]]);
+    expect(api.ttsCompareCancel).not.toHaveBeenCalled();
+  });
+
+  it("an old speech-to-text comparison leaves the screen lock and the list to the voices", async () => {
+    await openModels({ [LITE]: "active", [VOICE]: "active" }, undefined, undefined, "Compare");
+    vi.mocked(api.compareRecord).mockResolvedValue();
+    let finishSpeech: (run: api.CompareRun) => void = () => undefined;
+    vi.mocked(api.compareRun).mockImplementation(() => new Promise((resolve) => { finishSpeech = resolve; }));
+    fireEvent.click(screen.getByRole("button", { name: "Record a sentence" }));
+    fireEvent.click(await screen.findByRole("button", { name: "Stop and compare" }));
+    await waitFor(() => expect(api.compareRun).toHaveBeenCalledOnce());
+    fireEvent.click(screen.getByRole("button", { name: "Text to speech" }));
+    expect(vi.mocked(api.keepScreenOn).mock.calls).toEqual([[true], [false]]);
+    vi.mocked(api.ttsCompareRun).mockReturnValue(new Promise(() => undefined));
+    fireEvent.click(runButton());
+    await waitFor(() => expect(api.ttsCompareRun).toHaveBeenCalledOnce());
+    const lists = vi.mocked(api.listModels).mock.calls.length;
+    await act(async () => finishSpeech({ audioMs: 1, rows: [] }));
+    expect(vi.mocked(api.keepScreenOn).mock.calls).toEqual([[true], [false], [true]]);
+    expect(api.listModels).toHaveBeenCalledTimes(lists);
+  });
+
+  it("a recording dropped just before its comparison starts is not compared", async () => {
+    await openModels({ [LITE]: "active", [VOICE]: "active" }, undefined, undefined, "Compare");
+    vi.mocked(api.compareRecord).mockResolvedValue();
+    vi.mocked(api.compareCancel).mockResolvedValue();
+    let ready: () => void = () => undefined;
+    vi.mocked(api.keepScreenOn).mockImplementationOnce(() => new Promise((resolve) => { ready = resolve; }));
+    fireEvent.click(screen.getByRole("button", { name: "Record a sentence" }));
+    fireEvent.click(await screen.findByRole("button", { name: "Stop and compare" }));
+    fireEvent.click(screen.getByRole("button", { name: "Text to speech" }));
+    await act(async () => ready());
+    expect(api.compareRun).not.toHaveBeenCalled();
+    expect(api.compareCancel).toHaveBeenCalledOnce();
+  });
+
+  it.each([
+    ["another tab", () => fireEvent.click(screen.getByRole("tab", { name: "My models" }))],
+    ["the other kind", () => fireEvent.click(screen.getByRole("button", { name: "Speech to text" }))],
+    ["another screen", () => fireEvent.click(screen.getByRole("button", { name: /Back/ }))],
+  ] as const)("wipes the samples and ends a run on the way to %s", async (_, leave) => {
+    await openVoices();
+    await runWith(measured(VOICE));
+    expect(api.ttsCompareStop).not.toHaveBeenCalled();
+    vi.mocked(api.ttsCompareRun).mockReturnValue(new Promise(() => undefined));
+    fireEvent.click(runButton());
+    await waitFor(() => expect(api.ttsCompareRun).toHaveBeenCalledTimes(2));
+    leave();
+    await waitFor(() => expect(api.ttsCompareStop).toHaveBeenCalledOnce());
+    expect(vi.mocked(api.ttsCompareStop).mock.calls).toEqual([[]]);
+    expect(api.ttsCompareCancel).toHaveBeenCalledOnce();
+  });
+
+  it("a run left behind neither turns the screen lock on under a newer one nor refreshes", async () => {
+    await openVoices();
+    const finish: ((run: api.TtsCompareRun) => void)[] = [];
+    vi.mocked(api.ttsCompareRun).mockImplementation(() => new Promise((resolve) => { finish.push(resolve); }));
+    fireEvent.click(runButton());
+    await waitFor(() => expect(finish).toHaveLength(1));
+    fireEvent.click(screen.getByRole("tab", { name: "My models" }));
+    // Leaving gives the screen lock back at once, for nobody else will.
+    expect(vi.mocked(api.keepScreenOn).mock.calls).toEqual([[true], [false]]);
+    fireEvent.click(screen.getByRole("tab", { name: "Compare" }));
+    fireEvent.click(runButton());
+    await waitFor(() => expect(finish).toHaveLength(2));
+    const lists = vi.mocked(api.listModels).mock.calls.length;
+
+    await act(async () => finish[0]?.({ rows: [measured(VOICE)] }));
+    expect(vi.mocked(api.keepScreenOn).mock.calls).toEqual([[true], [false], [true]]);
+    expect(api.listModels).toHaveBeenCalledTimes(lists);
+    expect(screen.queryByRole("article")).toBeNull();
+
+    await act(async () => finish[1]?.({ rows: [measured(VOICE)] }));
+    expect(vi.mocked(api.keepScreenOn).mock.calls).toEqual([[true], [false], [true], [false]]);
+    expect(api.listModels).toHaveBeenCalledTimes(lists + 1);
+  });
+
+  it.each([
+    ["left and opened again", hidePage],
+    ["still hidden", async () => { vi.spyOn(document, "hidden", "get").mockReturnValue(true); }],
+  ] as const)("starts nothing when the app was hidden before the run begins: %s", async (_, hide) => {
+    await openVoices();
+    let ready: () => void = () => undefined;
+    vi.mocked(api.keepScreenOn).mockImplementationOnce(() => new Promise((resolve) => { ready = resolve; }));
+    fireEvent.click(runButton());
+    try {
+      await hide();
+      await act(async () => ready());
+    } finally {
+      vi.spyOn(document, "hidden", "get").mockRestore();
+    }
+    expect(api.ttsCompareRun).not.toHaveBeenCalled();
+    expect(vi.mocked(api.keepScreenOn).mock.calls).toEqual([[true], [false]]);
+    // Ready for another try.
+    await runWith(measured(VOICE));
+    expect(screen.getByRole("button", { name: "Play sample" })).toBeTruthy();
+  });
+
+  /** The real keepScreenOn, up to a phone that answers when told to. `sent` is what reached it. */
+  function slowScreenLock() {
+    vi.mocked(api.keepScreenOn).mockReset(); // back to the real one
+    const sent: boolean[] = [];
+    const answers: (() => void)[] = [];
+    vi.mocked(invoke).mockImplementation((command, args) => {
+      if (command !== "keep_screen_on") return Promise.reject(new Error(`unexpected ${command}`));
+      sent.push((args as { on: boolean }).on);
+      return new Promise((resolve) => { answers.push(() => resolve(undefined)); });
+    });
+    const answer = () => act(async () => { answers.shift()?.(); await new Promise((resolve) => setTimeout(resolve)); });
+    return { sent, answer };
+  }
+
+  it("leaving while the screen lock is still turning on turns it off afterwards", async () => {
+    await openVoices();
+    const { sent, answer } = slowScreenLock();
+    fireEvent.click(runButton());
+    await waitFor(() => expect(sent).toEqual([true]));
+    fireEvent.click(screen.getByRole("tab", { name: "My models" }));
+    await act(async () => { await new Promise((resolve) => setTimeout(resolve)); });
+    expect(sent).toEqual([true]);
+    await answer();
+    expect(sent).toEqual([true, false]);
+    await answer();
+    expect(sent).toEqual([true, false]);
+    expect(api.ttsCompareRun).not.toHaveBeenCalled();
+  });
+
+  it("a comparison started right after leaving another keeps the screen on", async () => {
+    await openVoices();
+    const { sent, answer } = slowScreenLock();
+    vi.mocked(api.ttsCompareRun).mockResolvedValue({ rows: [measured(VOICE)] });
+    fireEvent.click(runButton());
+    await waitFor(() => expect(sent).toEqual([true]));
+    fireEvent.click(screen.getByRole("tab", { name: "My models" }));
+    fireEvent.click(screen.getByRole("tab", { name: "Compare" }));
+    fireEvent.click(runButton());
+    await answer();
+    expect(sent).toEqual([true, false]);
+    await answer();
+    expect(sent).toEqual([true, false, true]);
+    expect(api.ttsCompareRun).not.toHaveBeenCalled();
+    await answer();
+    expect(api.ttsCompareRun).toHaveBeenCalledOnce();
+    expect(sent).toEqual([true, false, true, false]); // done
+    await answer();
+    expect(await screen.findByRole("button", { name: "Run again" })).toBeTruthy();
+  });
+
+  it("starts nothing when the screen closes before the run begins", async () => {
+    await openVoices();
+    let ready: () => void = () => undefined;
+    vi.mocked(api.keepScreenOn).mockImplementationOnce(() => new Promise((resolve) => { ready = resolve; }));
+    fireEvent.click(runButton());
+    fireEvent.click(screen.getByRole("tab", { name: "My models" }));
+    await act(async () => ready());
+    expect(api.ttsCompareRun).not.toHaveBeenCalled();
+    expect(api.keepScreenOn).toHaveBeenLastCalledWith(false);
+  });
+
+  it("shows a benchmarked voice's speed, first audio and memory on its card", async () => {
+    const phone = fakePhone(undefined, { [LITE]: "active", [VOICE]: "active" });
+    phone.models = phone.models.map((model) => (model.id === VOICE
+      ? { ...model, measuredMs: 1200, measuredAudioMs: 15_000, measuredTtfaMs: 233, peakBytes: 219e6 } : model));
+    render(<App />);
+    fireEvent.click(await screen.findByRole("button", { name: "See all models" }));
+    fireEvent.click(await screen.findByRole("button", { name: "Text to speech" }));
+    const voice = card("Supertonic");
+    expect(voice.getByText("12× faster than speech")).toBeTruthy();
+    expect(voice.getByText("Starts speaking after 0.2 s on your phone")).toBeTruthy();
+    expect(voice.getByText("about 219 MB, measured on your phone")).toBeTruthy();
+    expect(voice.queryByText("Compare voices to measure it")).toBeNull();
+    fireEvent.click(screen.getByRole("tab", { name: "Add a model" }));
+    expect(card("Kokoro").queryByText(/than speech/)).toBeNull();
   });
 });
 
@@ -552,8 +973,7 @@ describe("speech to text and text to speech", () => {
     expect(card("Supertonic").getByText("Best for your phone")).toBeTruthy();
     expect(buttons("Kokoro")).toEqual(["Use this one", "Delete"]);
     expect(card("Kokoro").getByText("Testing")).toBeTruthy();
-    // Voices can't be compared yet, so nothing sends the user there.
-    expect(card("Supertonic").queryByText("Compare models to measure it")).toBeNull();
+    expect(card("Supertonic").getByText("Compare voices to measure it")).toBeTruthy();
   });
 
   it("forgets the language filter with the kind", async () => {
@@ -595,7 +1015,7 @@ describe("speech to text and text to speech", () => {
     await openModels({ [LITE]: "active", [VOICE]: "active" });
     showVoices();
     fireEvent.click(screen.getByRole("tab", { name: "Compare" }));
-    expect(screen.getByText(/Comparing voices on your phone comes in a later update/)).toBeTruthy();
+    expect(screen.getByRole("button", { name: "Run benchmark" })).toBeTruthy();
     expect(screen.queryByRole("button", { name: /Record/ })).toBeNull();
     fireEvent.click(kind("Speech to text"));
     expect(screen.getByRole("button", { name: "Record a sentence" })).toBeTruthy();

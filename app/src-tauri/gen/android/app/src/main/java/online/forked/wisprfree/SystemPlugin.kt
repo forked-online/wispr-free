@@ -6,10 +6,13 @@ import android.app.ActivityManager
 import android.content.Intent
 import android.net.Uri
 import android.os.Build
+import android.os.Handler
+import android.os.Looper
 import android.os.PowerManager
 import android.provider.Settings
 import android.util.Log
 import android.view.WindowManager
+import androidx.appcompat.app.AppCompatActivity
 import app.tauri.PermissionState
 import app.tauri.annotation.Command
 import app.tauri.annotation.Permission
@@ -31,10 +34,19 @@ import online.forked.wisprfree.dictation.compare.AndroidSharedPcm
 import online.forked.wisprfree.dictation.compare.CompareOutcome
 import online.forked.wisprfree.dictation.compare.CompareRun
 import online.forked.wisprfree.dictation.compare.ServiceModelRunner
+import online.forked.wisprfree.dictation.compare.ServiceTtsModelRunner
+import online.forked.wisprfree.dictation.compare.TtsCompareOutcome
+import online.forked.wisprfree.dictation.compare.TtsCompareRun
+import online.forked.wisprfree.dictation.compare.TtsCompareSlot
+import online.forked.wisprfree.dictation.compare.TtsPlayback
+import online.forked.wisprfree.dictation.compare.TtsSampleStore
 import online.forked.wisprfree.dictation.compare.residentBytes
 import online.forked.wisprfree.dictation.secrets.KeyVault
 import online.forked.wisprfree.dictation.service.DictationAccessibilityService
+import online.forked.wisprfree.dictation.tts.AndroidAudioFocus
+import online.forked.wisprfree.dictation.tts.AndroidPcmTrack
 import online.forked.wisprfree.dictation.tts.EXTRA_OPEN_TAB
+import online.forked.wisprfree.dictation.tts.TtsAudioPlayer
 
 private const val MICROPHONE = "microphone"
 private const val COMPARE_TAG = "WisprCompare"
@@ -63,6 +75,21 @@ class SystemPlugin(private val firstActivity: Activity) : Plugin(firstActivity) 
   private val compareWorker = Executors.newSingleThreadExecutor { runnable ->
     Thread(runnable, "wispr-compare-run").apply { isDaemon = true }
   }
+
+  // Comparing voices (#138): runs on compareWorker too, so the two comparisons never overlap.
+  private val ttsCompare = TtsCompareSlot(isPaused = { isPaused }, wipe = ::dropSamples)
+  // Kept here, because the app can be paused before the first run creates the store.
+  @Volatile private var isPaused = false
+  private val ttsSamplesOnUse: Lazy<TtsSampleStore> = lazy {
+    val main = Handler(Looper.getMainLooper())
+    TtsSampleStore(
+      TtsAudioPlayer(::AndroidPcmTrack, { main.post(it) }, { Log.i(COMPARE_TAG, it) }),
+      // Every loss of focus is a negative number; a short sample need not come back after it.
+      AndroidAudioFocus(firstActivity.applicationContext, main) { if (it < 0) ttsSamples.silence() },
+      isPaused = { isPaused },
+    )
+  }
+  private val ttsSamples: TtsSampleStore by ttsSamplesOnUse
 
   // Android may recreate the activity; the plugin lives as long as the process.
   private val activity: Activity get() = PluginManager.activity ?: firstActivity
@@ -275,6 +302,106 @@ class SystemPlugin(private val firstActivity: Activity) : Plugin(firstActivity) 
     compareRecording = null
     compareRun?.cancel()
     invoke.resolve()
+  }
+
+  /**
+   * Speaks the fixed sample with each voice in [ids]; the samples stay here, in memory. Skips them
+   * all when a cancel, a wipe or a newer run got here first, or the app is paused.
+   */
+  @Command
+  fun ttsCompareRun(invoke: Invoke) {
+    val ids = invoke.getArgs().getJSONArray("ids")
+    val models = (0 until ids.length()).map { ids.getString(it) }
+    var samples = 0L // the store's number for this run
+    // Ends one left behind by a closed screen; this one then waits for it on the worker.
+    val run = ttsCompare.start(invoke.getArgs().getLong("seq")) {
+      samples = ttsSamples.begin()
+      val mine = samples
+      TtsCompareRun(
+        helper = ServiceTtsModelRunner(activity.applicationContext),
+        canRetainSample = { ttsSamples.wants(mine) },
+        retainSample = { id, sample -> ttsSamples.keep(mine, id, sample) },
+        log = { Log.i(COMPARE_TAG, it) },
+      )
+    }
+    if (run == null) {
+      val rows = JSArray()
+      for (id in models) rows.put(ttsCompareRow(id, TtsCompareOutcome.Skipped, hasSample = false))
+      invoke.resolve(JSObject().put("rows", rows))
+      return
+    }
+    compareWorker.execute {
+      try {
+        val results = run.run(models)
+        val playable = ttsSamples.playable(samples)
+        val rows = JSArray()
+        for (row in results) rows.put(ttsCompareRow(row.modelId, row.outcome, hasSample = row.modelId in playable))
+        invoke.resolve(JSObject().put("rows", rows))
+      } catch (error: Exception) {
+        Log.w(COMPARE_TAG, "compare voices error=${error.javaClass.simpleName}")
+        invoke.reject("the comparison failed")
+      } finally {
+        ttsCompare.finish(run)
+      }
+    }
+  }
+
+  /** Answers when the sample was heard or stopped, or that it is gone or a later command got here first. */
+  @Command
+  fun ttsComparePlay(invoke: Invoke) {
+    val args = invoke.getArgs()
+    val id = args.getString("id")
+    val inTime = ttsCompare.play(args.getLong("seq")) {
+      ttsSamples.play(id) { result ->
+        if (result == TtsPlayback.FAILED) invoke.reject("the sample can't be played")
+        else invoke.resolve(JSObject().put("played", result == TtsPlayback.HEARD))
+      }
+    }
+    if (!inTime) invoke.resolve(JSObject().put("played", false))
+  }
+
+  @Command
+  fun ttsCompareStop(invoke: Invoke) {
+    val args = invoke.getArgs()
+    val seq = args.getLong("seq")
+    if (args.getBoolean("keep")) ttsCompare.silence(seq, ttsSamples::silence) else ttsCompare.wipeBefore(seq)
+    invoke.resolve()
+  }
+
+  @Command
+  fun ttsCompareCancel(invoke: Invoke) {
+    ttsCompare.cancelBefore(invoke.getArgs().getLong("seq"))
+    invoke.resolve()
+  }
+
+  /** The samples go when the app does. A comparison in progress goes on, but brings only numbers. */
+  override fun onPause(activity: AppCompatActivity) {
+    isPaused = true // first, so that a run beginning right now is either refused samples or wiped
+    dropSamples()
+  }
+
+  override fun onResume(activity: AppCompatActivity) {
+    isPaused = false
+  }
+
+  private fun dropSamples() {
+    if (ttsSamplesOnUse.isInitialized()) ttsSamples.stop()
+  }
+
+  private fun ttsCompareRow(id: String, outcome: TtsCompareOutcome, hasSample: Boolean): JSObject {
+    val row = JSObject().put("id", id)
+    when (outcome) {
+      is TtsCompareOutcome.Measured -> row.put("outcome", "measured")
+        .put("loadMs", outcome.loadMs)
+        .put("ttfaMs", outcome.ttfaMs)
+        .put("synthMs", outcome.synthMs)
+        .put("audioMs", outcome.audioMs)
+        .put("peakBytes", outcome.peakBytes ?: JSONObject.NULL)
+        .put("hasSample", hasSample)
+      TtsCompareOutcome.Failed -> row.put("outcome", "failed")
+      TtsCompareOutcome.Skipped -> row.put("outcome", "skipped")
+    }
+    return row
   }
 
   private fun compareRow(id: String, outcome: CompareOutcome): JSObject {

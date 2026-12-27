@@ -3,8 +3,9 @@ import { invoke } from "@tauri-apps/api/core";
 import {
   activateModel, aiSettings, ApiError, cancelDownload, checkHfModel, clearAiKey, deleteModel, deleteProfile, downloadModel,
   hasAiKey, isApiError, keepScreenOn, listModels, onDownloadProgress, openSettings, requestMicrophone, saveAiKey,
-  saveProfile, setActiveProfile, setAiEnabled, setAiProvider, saveTtsSettings, storageUsed, systemStatus, testAiKey, ttsSettings,
-  type AiKeyTestResult, type AiSettings, type DownloadProgress, type ModelView, type SystemStatus, type TtsSettings,
+  saveProfile, setActiveProfile, setAiEnabled, setAiProvider, saveTtsSettings, storageUsed, systemStatus, testAiKey, ttsCompareCancel,
+  ttsComparePlay, ttsCompareRun, ttsCompareStop, ttsSettings,
+  type AiKeyTestResult, type AiSettings, type DownloadProgress, type ModelView, type SystemStatus, type TtsCompareRun, type TtsSettings,
 } from "./api";
 import aiKeyTestFixture from "../fixtures/ai-key-test.json";
 import aiProfilesFixture from "../fixtures/ai-profiles.json";
@@ -139,6 +140,83 @@ describe("typed model API", () => {
     ]);
   });
 
+  it("compares voices with the Tauri command names and arguments", async () => {
+    const run = {
+      rows: [
+        { outcome: "measured", id: "a", loadMs: 384, ttfaMs: 233, synthMs: 977, audioMs: 16715, peakBytes: null, hasSample: true },
+        { outcome: "failed", id: "b" },
+        { outcome: "skipped", id: "c" },
+      ],
+    } satisfies TtsCompareRun;
+    vi.mocked(invoke).mockResolvedValueOnce(run).mockResolvedValueOnce(false).mockResolvedValue(undefined);
+    await expect(ttsCompareRun(["a", "b", "c"])).resolves.toEqual(run);
+    await expect(ttsComparePlay("a")).resolves.toBe(false);
+    await ttsCompareStop({ keep: true });
+    await ttsCompareStop();
+    await ttsCompareCancel();
+    const seq = expect.any(Number) as number;
+    expect(vi.mocked(invoke).mock.calls).toEqual([
+      ["tts_compare_run", { seq, ids: ["a", "b", "c"] }],
+      ["tts_compare_play", { seq, id: "a" }],
+      ["tts_compare_stop", { seq, keep: true }],
+      ["tts_compare_stop", { seq, keep: false }],
+      ["tts_compare_cancel", { seq }],
+    ]);
+  });
+
+  it("numbers the voice commands in the order they are called, also after a reload", async () => {
+    vi.useFakeTimers({ now: 1_800_000_000_000 });
+    try {
+      vi.mocked(invoke).mockReturnValue(new Promise(() => undefined));
+      const sent = () => vi.mocked(invoke).mock.calls.map(([, args]) => (args as { seq: number }).seq);
+      // Nothing is awaited: the numbers are there as soon as the calls return.
+      void ttsCompareRun(["a"]);
+      void ttsComparePlay("a");
+      void ttsCompareStop({ keep: true });
+      void ttsCompareStop();
+      void ttsCompareCancel();
+      void ttsCompareRun(["a"]);
+      vi.setSystemTime(1_700_000_000_000); // the clock was set back
+      void ttsCompareCancel();
+      const before = sent();
+      expect(before).toHaveLength(7);
+      expect(before.every((seq, i) => Number.isSafeInteger(seq) && seq > (before[i - 1] ?? 0))).toBe(true);
+
+      // Rust and Kotlin remember the last number when Android reloads the page.
+      // The clock is still behind.
+      vi.resetModules();
+      const reloaded = await import("./api");
+      void reloaded.ttsCompareRun(["a"]);
+      expect(sent()[7]).toBeGreaterThan(before[6] ?? Infinity);
+    } finally {
+      vi.useRealTimers();
+      sessionStorage.clear();
+    }
+  });
+
+  it.each([
+    ["is blocked", (): string => { throw new Error("denied"); }],
+    ["holds nonsense", (): string => "NaN"],
+  ] as const)("numbers the voice commands by the clock when storage %s", async (_, getItem) => {
+    const warn = vi.spyOn(console, "warn").mockImplementation(() => undefined);
+    const storage = { getItem, setItem: () => { throw new Error("denied"); } };
+    vi.stubGlobal("sessionStorage", storage);
+    try {
+      vi.resetModules();
+      const fresh = await import("./api");
+      vi.mocked(invoke).mockReturnValue(new Promise(() => undefined));
+      const start = Date.now();
+      void fresh.ttsCompareRun(["a"]);
+      void fresh.ttsCompareCancel();
+      const [run = 0, cancel = 0] = vi.mocked(invoke).mock.calls.map(([, args]) => (args as { seq: number }).seq);
+      expect(run).toBeGreaterThanOrEqual(start);
+      expect(cancel).toBeGreaterThan(run);
+    } finally {
+      vi.unstubAllGlobals();
+      warn.mockRestore();
+    }
+  });
+
   it("keeps the shared contract fixtures type checked", () => {
     expect(modelFixture).toEqual(models);
     expect(errorFixture).toEqual(apiError);
@@ -184,6 +262,30 @@ describe("typed system API", () => {
       ["open_settings", { target: "appInfo" }],
       ["keep_screen_on", { on: true }],
     ]);
+  });
+
+  it("sends one screen lock change at a time, in order, also after one that failed", async () => {
+    const settle: { ok: () => void; fail: (reason: unknown) => void }[] = [];
+    vi.mocked(invoke).mockImplementation(() => new Promise((resolve, reject) => {
+      settle.push({ ok: () => resolve(undefined), fail: reject });
+    }));
+    const sent = () => vi.mocked(invoke).mock.calls.map(([, args]) => (args as { on: boolean }).on);
+    const flush = () => new Promise((resolve) => setTimeout(resolve));
+    const first = keepScreenOn(true);
+    const second = keepScreenOn(false);
+    const third = keepScreenOn(true);
+    await flush();
+    expect(sent()).toEqual([true]);
+    settle[0]?.fail({ kind: "internal", message: "no window" });
+    await expect(first).rejects.toMatchObject({ message: "no window" });
+    await flush();
+    expect(sent()).toEqual([true, false]);
+    settle[1]?.ok();
+    await second;
+    await flush();
+    expect(sent()).toEqual([true, false, true]);
+    settle[2]?.ok();
+    await third;
   });
 
   it("keeps the shared status fixture type checked", () => {
