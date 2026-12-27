@@ -2,7 +2,7 @@ import { useEffect, useRef, useState, type FormEvent, type ReactNode } from "rea
 import { useAction, type Download } from "./actions";
 import {
   activateModel, checkHfModel, compareCancel, compareRecord, compareRun, deleteModel, keepScreenOn, refreshCatalog,
-  systemStatus, toApiError, openSettings, type CompareRow, type CompareRun, type HfPreview, type ModelKind, type ModelView,
+  systemStatus, toApiError, openSettings, type CompareRow, type CompareRun, type HfPreview, type HfProblem, type ModelKind, type ModelView,
   type SystemStatus,
 } from "./api";
 import {
@@ -178,6 +178,7 @@ type HfState =
   | { phase: "idle" }
   | { phase: "checking" }
   | { phase: "preview"; preview: HfPreview }
+  | { phase: "refused"; problem: HfProblem }
   | { phase: "problem"; text: string };
 
 /** Hugging Face is contacted only when the user taps Check. */
@@ -198,7 +199,7 @@ function AddFromHuggingFace({ kind, setup, download, refresh, ramAvailableBytes 
     try {
       const answer = await checkHfModel(link.trim());
       setState("preview" in answer ? { phase: "preview", preview: answer.preview }
-        : { phase: "problem", text: hfProblemText(answer.problem) });
+        : { phase: "refused", problem: answer.problem });
     } catch (reason: unknown) {
       console.error(reason);
       setState({ phase: "problem", text: errorText(toApiError(reason)) });
@@ -219,6 +220,7 @@ function AddFromHuggingFace({ kind, setup, download, refresh, ramAvailableBytes 
         </div>
         <button type="submit" className="btn go" disabled={state.phase === "checking" || link.trim() === ""}>Check</button>
         {state.phase === "checking" && <p role="status">Checking the link…</p>}
+        {state.phase === "refused" && <p role="status" className="fine">{hfProblemText(state.problem, kind)}</p>}
         {state.phase === "problem" && <p role="status" className="fine">{state.text}</p>}
       </form>
       <Notice>{search.problem}</Notice>

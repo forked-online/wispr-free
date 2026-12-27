@@ -186,7 +186,7 @@ export function deleteText(model: ModelView): string {
 export const COMPARE_VOICES_LATER = "Comparing voices on your phone comes in a later update.";
 export const READ_ALOUD_LATER = "Coming soon: select text in any app, tap Speak, and hear it read aloud.";
 
-const HF_PROBLEMS: Record<HfProblem, string> = {
+const HF_PROBLEMS: Record<Exclude<HfProblem, "trainingWeights">, string> = {
   badLink: "That isn’t a Hugging Face model link. Paste one like https://huggingface.co/owner/model.",
   notFound: "We couldn’t find that model on Hugging Face. Check the link.",
   private: "That model is private. Only public models can be added.",
@@ -195,14 +195,16 @@ const HF_PROBLEMS: Record<HfProblem, string> = {
   moonshineV1: "This looks like Moonshine v1. Moonshine v1 is not supported; try a Moonshine v2 model.",
   noEngine: "This repo holds no speech model we can run.",
   missingLexicon: "This voice needs an English lexicon file, and the repo has none. Look for a Kokoro repo with lexicon-us-en.txt.",
-  trainingWeights: "These are training weights, not a ready-to-run model. Tap Find models that work and look for a sherpa-onnx version.",
   severalModels: "This repo holds several models; link to one folder.",
   tooLarge: "Its files are too large for the app (more than 2 GB).",
   offline: "We couldn’t reach Hugging Face. Check your internet connection, then try again.",
   alreadyAdded: "You already added this model. It’s in My models.",
   badResponse: "Hugging Face sent an answer we couldn’t use. Try again later.",
 };
-export const hfProblemText = (problem: HfProblem): string => HF_PROBLEMS[problem];
+/** `kind` is the one on screen: the text may name its search button. */
+export const hfProblemText = (problem: HfProblem, kind: ModelKind): string => problem === "trainingWeights"
+  ? `These are training weights, not a ready-to-run model. Tap ${KINDS[kind].search.label} and look for a sherpa-onnx version.`
+  : HF_PROBLEMS[problem];
 
 export const AI_MAX_NAME_CHARS = 40;
 export const AI_MAX_PROMPT_CHARS = 4000;

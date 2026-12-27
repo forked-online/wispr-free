@@ -262,21 +262,31 @@ fn list_models_at(
     let recommended = [ModelKind::Stt, ModelKind::Tts].map(|kind| {
         wispr_core::compare::recommend_for(manifest, kind, ram, &measured).map(ModelEntry::id)
     });
-    let dropped: Vec<ModelEntry> = store
+    let installed: Vec<ModelEntry> = store
         .installed(manifest)
         .iter()
-        .filter(|id| !manifest.models().iter().any(|entry| entry.id() == *id))
         .filter_map(|id| store.entry(manifest, id))
         .collect();
-    manifest
+    let on_phone = |id: &ModelId| installed.iter().find(|entry| entry.id() == id);
+    // A list that reuses an installed id for the other kind means a different model. The one on
+    // the phone is what runs, so it is shown, as one the list dropped, until it is deleted.
+    let listed: Vec<&ModelEntry> = manifest
         .models()
         .iter()
-        .map(|entry| (entry, true))
-        .chain(dropped.iter().map(|entry| (entry, false)))
+        .filter(|entry| on_phone(entry.id()).is_none_or(|own| own.kind() == entry.kind()))
+        .collect();
+    let dropped = installed
+        .iter()
+        .filter(|own| !listed.iter().any(|entry| entry.id() == own.id()));
+    listed
+        .iter()
+        .map(|entry| (*entry, true))
+        .chain(dropped.map(|entry| (entry, false)))
         .map(|(entry, in_catalog)| {
+            let own = on_phone(entry.id());
             let state = if active.iter().flatten().any(|id| id == entry.id()) {
                 ModelState::Active
-            } else if store.entry(manifest, entry.id()).is_some() {
+            } else if own.is_some() {
                 ModelState::Ready
             } else {
                 ModelState::NotDownloaded
@@ -298,9 +308,11 @@ fn list_models_at(
                 languages: entry.languages().to_vec(),
                 license: entry.license().to_owned(),
                 attribution: entry.attribution().to_owned(),
-                size_bytes: size_bytes(entry).ok_or(CoreError::TooLarge { limit: u64::MAX })?,
+                // The files on the phone, which a newer list entry may no longer describe.
+                size_bytes: size_bytes(own.unwrap_or(entry))
+                    .ok_or(CoreError::TooLarge { limit: u64::MAX })?,
                 state,
-                recommended: recommended.contains(&Some(entry.id())),
+                recommended: in_catalog && recommended.contains(&Some(entry.id())),
                 in_catalog,
                 measured_ms: measured
                     .iter()
@@ -737,6 +749,118 @@ mod tests {
             activate_at(&store, &manifest, &id("voice-one")),
             Err(CoreError::ModelNotInstalled(_))
         ));
+    }
+
+    /// Installs `entry` as a download does, with its own entry saved next to the files.
+    fn install_with_entry(root: &std::path::Path, entry: &ModelEntry) {
+        install_test_model(root, entry.id().as_str());
+        let dir = root.join("models").join(entry.id().as_str());
+        std::fs::write(
+            dir.join(wispr_core::store::ENTRY_FILE),
+            entry.to_json().expect("entry"),
+        )
+        .expect("saved entry");
+    }
+
+    /// `manifest`, with the model `id` changed by `change`, as a refreshed list may do.
+    fn relisted(
+        manifest: &ModelManifest,
+        id: &str,
+        change: impl Fn(&mut serde_json::Value),
+    ) -> ModelManifest {
+        let mut list: serde_json::Value =
+            serde_json::from_str(&manifest.to_json().expect("json")).expect("value");
+        let models = list["models"].as_array_mut().expect("models");
+        change(
+            models
+                .iter_mut()
+                .find(|model| model["id"] == id)
+                .expect("listed"),
+        );
+        ModelManifest::parse(&list.to_string()).expect("valid new list")
+    }
+
+    #[test]
+    fn an_installed_model_keeps_its_kind_when_the_list_reuses_its_id_for_the_other() {
+        let old = manifest_with_voices();
+        let speech = serde_json::to_value(old.models()[0].engine()).expect("engine");
+        let voice = serde_json::to_value(old.models()[2].engine()).expect("engine");
+        // Each id is the recommended model of its new kind, so nothing else hides a mix-up.
+        for (reused, engine, kind, file, other_file) in [
+            (
+                "voice-one",
+                &speech,
+                ModelKind::Tts,
+                "active-tts-model.json",
+                "active-model.json",
+            ),
+            (
+                "small-lite",
+                &voice,
+                ModelKind::Stt,
+                "active-model.json",
+                "active-tts-model.json",
+            ),
+        ] {
+            let root = tempfile::tempdir().expect("temp dir");
+            let entry = old
+                .models()
+                .iter()
+                .find(|entry| entry.id().as_str() == reused)
+                .expect("listed");
+            install_with_entry(root.path(), entry);
+            let new = relisted(&old, reused, |model| {
+                model["engine"] = engine.clone();
+                model["recommend_min_ram_bytes"] = 5u64.into();
+            });
+            let row = || {
+                let views = list_models_at(root.path(), &new, 7).expect("views");
+                let mut rows: Vec<_> = views.into_iter().filter(|v| v.id == reused).collect();
+                assert_eq!(rows.len(), 1, "{reused} is shown once");
+                rows.remove(0)
+            };
+            let ready = row();
+            assert_eq!(
+                (ready.kind, ready.state, ready.recommended, ready.in_catalog),
+                (kind, ModelState::Ready, false, false),
+                "{reused}"
+            );
+
+            activate_at(&ModelStore::new(root.path()), &new, &id(reused)).expect("activate");
+            assert!(root.path().join(file).is_file(), "{reused}");
+            assert!(!root.path().join(other_file).exists(), "{reused}");
+            let active = row();
+            assert_eq!((active.kind, active.state), (kind, ModelState::Active));
+
+            // Deleting it brings the list's own entry back.
+            ModelStore::new(root.path())
+                .delete(&new, &id(reused))
+                .expect("delete");
+            let listed = row();
+            assert_ne!(listed.kind, kind);
+            assert_eq!(
+                (listed.state, listed.recommended, listed.in_catalog),
+                (ModelState::NotDownloaded, true, true)
+            );
+        }
+    }
+
+    #[test]
+    fn an_installed_model_shows_its_own_size_and_the_lists_newer_words() {
+        let root = tempfile::tempdir().expect("temp dir");
+        let old = manifest_with_voices();
+        install_with_entry(root.path(), &old.models()[2]);
+        let new = relisted(&old, "voice-one", |model| {
+            model["license"] = "OpenRAIL-M".into();
+            model["files"][0]["size_bytes"] = 9u64.into();
+        });
+        let views = list_models_at(root.path(), &new, 0).expect("views");
+        let voice = views.iter().find(|v| v.id == "voice-one").expect("voice");
+        assert_eq!(
+            (voice.size_bytes, voice.license.as_str(), voice.in_catalog),
+            (1, "OpenRAIL-M", true)
+        );
+        assert_eq!(voice.state, ModelState::Ready);
     }
 
     #[test]

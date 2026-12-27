@@ -609,6 +609,29 @@ describe("speech to text and text to speech", () => {
     expect(api.openSettings).toHaveBeenCalledWith("voiceSearch");
   });
 
+  it.each([
+    ["Speech to text", "Find models that work"],
+    ["Text to speech", "Find voices that work"],
+  ] as const)("under %s, a link to training weights is refused naming that search button", async (name, label) => {
+    await openModels();
+    fireEvent.click(kind(name));
+    vi.mocked(api.checkHfModel).mockResolvedValue({ problem: "trainingWeights" });
+    fireEvent.change(screen.getByLabelText("Hugging Face link"), { target: { value: "o/r" } });
+    fireEvent.click(screen.getByRole("button", { name: "Check" }));
+    expect(await screen.findByText(`These are training weights, not a ready-to-run model. Tap ${label} and look for a sherpa-onnx version.`)).toBeTruthy();
+    expect(screen.getByRole("button", { name: label })).toBeTruthy();
+  });
+
+  it("renames the search button in that refusal when the other kind is chosen", async () => {
+    await openModels();
+    vi.mocked(api.checkHfModel).mockResolvedValue({ problem: "trainingWeights" });
+    fireEvent.change(screen.getByLabelText("Hugging Face link"), { target: { value: "o/r" } });
+    fireEvent.click(screen.getByRole("button", { name: "Check" }));
+    expect(await screen.findByText(/^These are training weights.*Tap Find models that work/)).toBeTruthy();
+    showVoices();
+    expect(screen.getByText(/^These are training weights.*Tap Find voices that work/)).toBeTruthy();
+  });
+
   it("says when no voice is downloaded yet", async () => {
     await openModels({ [LITE]: "active" }, undefined, undefined, "My models");
     showVoices();
