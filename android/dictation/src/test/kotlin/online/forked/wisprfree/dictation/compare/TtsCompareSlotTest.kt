@@ -1,8 +1,10 @@
 package online.forked.wisprfree.dictation.compare
 
 import org.junit.Assert.assertEquals
+import org.junit.Assert.assertFalse
 import org.junit.Assert.assertNotNull
 import org.junit.Assert.assertNull
+import org.junit.Assert.assertTrue
 import org.junit.Test
 
 class TtsCompareSlotTest {
@@ -77,5 +79,50 @@ class TtsCompareSlotTest {
         assertEquals(1, wipes)
         slot.cancelBefore(2)
         assertCancelled(true, run)
+    }
+
+    private val sounds = mutableListOf<String>()
+    private fun play(number: Long) = slot.play(number) { sounds += "play $number" }
+    private fun silence(number: Long) = slot.silence(number) { sounds += "silence $number" }
+
+    @Test fun aSampleThatItsStopOvertookNeverPlays() {
+        silence(2)
+        assertFalse(play(1))
+        assertTrue(play(3))
+        assertEquals(listOf("silence 2", "play 3"), sounds)
+    }
+
+    @Test fun aLateStopLeavesTheNewerSampleAlone() {
+        play(2)
+        silence(1)
+        assertEquals(listOf("play 2"), sounds)
+        silence(3)
+        assertEquals(listOf("play 2", "silence 3"), sounds)
+    }
+
+    @Test fun aSampleThatAnyLaterCommandOvertookNeverPlays() {
+        assertTrue(play(2))
+        assertFalse("another sample", play(1))
+        slot.wipeBefore(4)
+        assertFalse("a wipe", play(3))
+        slot.cancelBefore(6)
+        assertFalse("a cancel", play(5))
+        start(8)
+        assertFalse("a run, whose own sample it would play", play(7))
+        assertEquals(listOf("play 2"), sounds)
+    }
+
+    @Test fun aStopStillEndsAnOlderSampleAfterARunThatWasRefused() {
+        play(1)
+        paused = true
+        assertNull(start(3))
+        silence(2)
+        assertEquals(listOf("play 1", "silence 2"), sounds)
+    }
+
+    @Test fun startingAndStoppingSamplesRefusesNoRun() {
+        play(2)
+        silence(3)
+        assertNotNull(start(1))
     }
 }

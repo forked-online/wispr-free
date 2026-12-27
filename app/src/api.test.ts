@@ -157,37 +157,63 @@ describe("typed model API", () => {
     const seq = expect.any(Number) as number;
     expect(vi.mocked(invoke).mock.calls).toEqual([
       ["tts_compare_run", { seq, ids: ["a", "b", "c"] }],
-      ["tts_compare_play", { id: "a" }],
-      ["tts_compare_stop", { seq: null }],
-      ["tts_compare_stop", { seq }],
+      ["tts_compare_play", { seq, id: "a" }],
+      ["tts_compare_stop", { seq, keep: true }],
+      ["tts_compare_stop", { seq, keep: false }],
       ["tts_compare_cancel", { seq }],
     ]);
   });
 
-  it("numbers voice runs, cancels and wipes in the order they are called, also after a reload", async () => {
+  it("numbers the voice commands in the order they are called, also after a reload", async () => {
     vi.useFakeTimers({ now: 1_800_000_000_000 });
     try {
       vi.mocked(invoke).mockReturnValue(new Promise(() => undefined));
       const sent = () => vi.mocked(invoke).mock.calls.map(([, args]) => (args as { seq: number }).seq);
       // Nothing is awaited: the numbers are there as soon as the calls return.
       void ttsCompareRun(["a"]);
+      void ttsComparePlay("a");
+      void ttsCompareStop({ keep: true });
       void ttsCompareStop();
       void ttsCompareCancel();
       void ttsCompareRun(["a"]);
       vi.setSystemTime(1_700_000_000_000); // the clock was set back
       void ttsCompareCancel();
       const before = sent();
-      expect(before).toHaveLength(5);
+      expect(before).toHaveLength(7);
       expect(before.every((seq, i) => Number.isSafeInteger(seq) && seq > (before[i - 1] ?? 0))).toBe(true);
 
       // Rust and Kotlin remember the last number when Android reloads the page.
-      vi.setSystemTime(1_800_000_001_000);
+      // The clock is still behind.
       vi.resetModules();
       const reloaded = await import("./api");
       void reloaded.ttsCompareRun(["a"]);
-      expect(sent()[5]).toBeGreaterThan(before[4] ?? Infinity);
+      expect(sent()[7]).toBeGreaterThan(before[6] ?? Infinity);
     } finally {
       vi.useRealTimers();
+      sessionStorage.clear();
+    }
+  });
+
+  it.each([
+    ["is blocked", (): string => { throw new Error("denied"); }],
+    ["holds nonsense", (): string => "NaN"],
+  ] as const)("numbers the voice commands by the clock when storage %s", async (_, getItem) => {
+    const warn = vi.spyOn(console, "warn").mockImplementation(() => undefined);
+    const storage = { getItem, setItem: () => { throw new Error("denied"); } };
+    vi.stubGlobal("sessionStorage", storage);
+    try {
+      vi.resetModules();
+      const fresh = await import("./api");
+      vi.mocked(invoke).mockReturnValue(new Promise(() => undefined));
+      const start = Date.now();
+      void fresh.ttsCompareRun(["a"]);
+      void fresh.ttsCompareCancel();
+      const [run = 0, cancel = 0] = vi.mocked(invoke).mock.calls.map(([, args]) => (args as { seq: number }).seq);
+      expect(run).toBeGreaterThanOrEqual(start);
+      expect(cancel).toBeGreaterThan(run);
+    } finally {
+      vi.unstubAllGlobals();
+      warn.mockRestore();
     }
   });
 

@@ -573,6 +573,8 @@ function CompareVoices({ setup, voices, refresh }: { setup: Setup; voices: Model
 
   async function run() {
     wiped.current = false;
+    playback.current++; // the run silences a sample that plays; its answer no longer counts
+    setPlaying(null);
     setProblem(null);
     setResult(null);
     setRunning(true);

@@ -271,24 +271,23 @@ pub(crate) mod platform {
 
     pub async fn tts_compare_run(
         app: &AppHandle,
-        number: u64,
+        seq: u64,
         ids: &[String],
     ) -> ApiResult<TtsCompareRun> {
-        call(app, "ttsCompareRun", json!({ "run": number, "ids": ids })).await
+        call(app, "ttsCompareRun", json!({ "seq": seq, "ids": ids })).await
     }
 
-    pub async fn tts_compare_play(app: &AppHandle, id: &str) -> ApiResult<bool> {
-        let answer: Played = call(app, "ttsComparePlay", json!({ "id": id })).await?;
+    pub async fn tts_compare_play(app: &AppHandle, seq: u64, id: &str) -> ApiResult<bool> {
+        let answer: Played = call(app, "ttsComparePlay", json!({ "seq": seq, "id": id })).await?;
         Ok(answer.played)
     }
 
-    /// Wipes the samples of the runs before that number; with `None` it only goes silent.
-    pub async fn tts_compare_stop(app: &AppHandle, wipe_before: Option<u64>) -> ApiResult<()> {
-        call(app, "ttsCompareStop", json!({ "wipeBefore": wipe_before })).await
+    pub async fn tts_compare_stop(app: &AppHandle, seq: u64, keep: bool) -> ApiResult<()> {
+        call(app, "ttsCompareStop", json!({ "seq": seq, "keep": keep })).await
     }
 
-    pub async fn tts_compare_cancel(app: &AppHandle, before: u64) -> ApiResult<()> {
-        call(app, "ttsCompareCancel", json!({ "before": before })).await
+    pub async fn tts_compare_cancel(app: &AppHandle, seq: u64) -> ApiResult<()> {
+        call(app, "ttsCompareCancel", json!({ "seq": seq })).await
     }
 }
 
@@ -379,21 +378,21 @@ pub(crate) mod platform {
 
     pub async fn tts_compare_run(
         _app: &AppHandle,
-        _number: u64,
+        _seq: u64,
         _ids: &[String],
     ) -> ApiResult<TtsCompareRun> {
         Err(unsupported())
     }
 
-    pub async fn tts_compare_play(_app: &AppHandle, _id: &str) -> ApiResult<bool> {
+    pub async fn tts_compare_play(_app: &AppHandle, _seq: u64, _id: &str) -> ApiResult<bool> {
         Err(unsupported())
     }
 
-    pub async fn tts_compare_stop(_app: &AppHandle, _wipe_before: Option<u64>) -> ApiResult<()> {
+    pub async fn tts_compare_stop(_app: &AppHandle, _seq: u64, _keep: bool) -> ApiResult<()> {
         Err(unsupported())
     }
 
-    pub async fn tts_compare_cancel(_app: &AppHandle, _before: u64) -> ApiResult<()> {
+    pub async fn tts_compare_cancel(_app: &AppHandle, _seq: u64) -> ApiResult<()> {
         Err(unsupported())
     }
 }

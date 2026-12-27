@@ -200,21 +200,41 @@ export const compareRun = (ids: string[]): Promise<CompareRun> => call("compare_
 /** Drops the recording, or stops the comparison before the next model. */
 export const compareCancel = (): Promise<void> => call("compare_cancel");
 
-let lastSeq = 0;
+const SEQ_KEY = "wispr.voiceSeq";
+
+function storedSeq(): number {
+  try {
+    const seq = Number(sessionStorage.getItem(SEQ_KEY));
+    return Number.isSafeInteger(seq) && seq > 0 ? seq : 0;
+  } catch (error: unknown) {
+    console.warn("No session storage; voice commands are numbered by the clock alone.", error);
+    return 0;
+  }
+}
+
+let lastSeq = storedSeq();
 
 /**
- * Numbers voice runs, cancels and wipes in the order they are called, for they can arrive in another:
- * a run doesn't start after a later cancel. Starts at the clock, because Rust and Kotlin remember the
- * last number when Android reloads this page.
+ * Numbers the voice commands in the order they are called, for they can arrive in another: a run
+ * doesn't start after a later cancel, nor a sample after its stop. Rust and Kotlin remember the last
+ * number when this page is reloaded, so it goes on from there: from storage, or else from the clock.
  */
-const nextSeq = (): number => (lastSeq = Math.max(lastSeq + 1, Date.now()));
+function nextSeq(): number {
+  lastSeq = Math.max(lastSeq + 1, Date.now());
+  try {
+    sessionStorage.setItem(SEQ_KEY, String(lastSeq));
+  } catch (error: unknown) {
+    console.warn("The number of a voice command wasn't stored.", error);
+  }
+  return lastSeq;
+}
 
 /** Speaks a fixed sample with each voice, one at a time. */
 export const ttsCompareRun = (ids: string[]): Promise<TtsCompareRun> => call("tts_compare_run", { seq: nextSeq(), ids });
-/** Plays a voice's sample from the last run: true once it was heard or stopped, false when it is no longer there. */
-export const ttsComparePlay = (id: string): Promise<boolean> => call("tts_compare_play", { id });
+/** Plays a voice's sample from the last run: true once it was heard or stopped, false when it is no longer there or a later command overtook it. */
+export const ttsComparePlay = (id: string): Promise<boolean> => call("tts_compare_play", { seq: nextSeq(), id });
 /** Goes silent and wipes the samples; with `keep` they can be played again. */
-export const ttsCompareStop = ({ keep }: { keep: boolean } = { keep: false }): Promise<void> => call("tts_compare_stop", { seq: keep ? null : nextSeq() });
+export const ttsCompareStop = ({ keep }: { keep: boolean } = { keep: false }): Promise<void> => call("tts_compare_stop", { seq: nextSeq(), keep });
 /** Ends the voice in progress, skips the rest and wipes the samples. */
 export const ttsCompareCancel = (): Promise<void> => call("tts_compare_cancel", { seq: nextSeq() });
 

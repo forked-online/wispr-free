@@ -314,7 +314,7 @@ class SystemPlugin(private val firstActivity: Activity) : Plugin(firstActivity) 
     val models = (0 until ids.length()).map { ids.getString(it) }
     var samples = 0L // the store's number for this run
     // Ends one left behind by a closed screen; this one then waits for it on the worker.
-    val run = ttsCompare.start(invoke.getArgs().getLong("run")) {
+    val run = ttsCompare.start(invoke.getArgs().getLong("seq")) {
       samples = ttsSamples.begin()
       val mine = samples
       TtsCompareRun(
@@ -346,25 +346,31 @@ class SystemPlugin(private val firstActivity: Activity) : Plugin(firstActivity) 
     }
   }
 
-  /** Answers when the sample was heard or stopped, or that it is gone. */
+  /** Answers when the sample was heard or stopped, or that it is gone or a later command got here first. */
   @Command
   fun ttsComparePlay(invoke: Invoke) {
-    ttsSamples.play(invoke.getArgs().getString("id")) { result ->
-      if (result == TtsPlayback.FAILED) invoke.reject("the sample can't be played")
-      else invoke.resolve(JSObject().put("played", result == TtsPlayback.HEARD))
+    val args = invoke.getArgs()
+    val id = args.getString("id")
+    val inTime = ttsCompare.play(args.getLong("seq")) {
+      ttsSamples.play(id) { result ->
+        if (result == TtsPlayback.FAILED) invoke.reject("the sample can't be played")
+        else invoke.resolve(JSObject().put("played", result == TtsPlayback.HEARD))
+      }
     }
+    if (!inTime) invoke.resolve(JSObject().put("played", false))
   }
 
   @Command
   fun ttsCompareStop(invoke: Invoke) {
     val args = invoke.getArgs()
-    if (args.isNull("wipeBefore")) ttsSamples.silence() else ttsCompare.wipeBefore(args.getLong("wipeBefore"))
+    val seq = args.getLong("seq")
+    if (args.getBoolean("keep")) ttsCompare.silence(seq, ttsSamples::silence) else ttsCompare.wipeBefore(seq)
     invoke.resolve()
   }
 
   @Command
   fun ttsCompareCancel(invoke: Invoke) {
-    ttsCompare.cancelBefore(invoke.getArgs().getLong("before"))
+    ttsCompare.cancelBefore(invoke.getArgs().getLong("seq"))
     invoke.resolve()
   }
 

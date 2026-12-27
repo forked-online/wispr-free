@@ -624,6 +624,19 @@ describe("comparing voices on your phone", () => {
     expect(result("Kokoro").getByRole("button", { name: "Play sample" })).toBeTruthy();
   });
 
+  it("a sample cut off by a new run is no problem to report", async () => {
+    await openVoices();
+    await runWith(measured(VOICE));
+    let answer: (played: boolean) => void = () => undefined;
+    vi.mocked(api.ttsComparePlay).mockImplementation(() => new Promise((resolve) => { answer = resolve; }));
+    fireEvent.click(result("Supertonic").getByRole("button", { name: "Play sample" }));
+    await runWith(measured(VOICE));
+    expect(result("Supertonic").getByRole("button", { name: /sample$/ }).textContent).toBe("Play sample");
+    await act(async () => answer(false)); // the run overtook it
+    expect(screen.queryByText(/That sample is gone/)).toBeNull();
+    expect(result("Supertonic").getByRole("button", { name: "Play sample" })).toBeTruthy();
+  });
+
   async function hidePage() {
     const hidden = vi.spyOn(document, "hidden", "get").mockReturnValue(true);
     const state = vi.spyOn(document, "visibilityState", "get").mockReturnValue("hidden");

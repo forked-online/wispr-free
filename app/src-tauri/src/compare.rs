@@ -81,13 +81,17 @@ pub(crate) struct Played {
     pub(crate) played: bool,
 }
 
-/// Keeps voice runs, cancels and wipes in the order the UI numbered them (`seq` in api.ts). Tauri
+/// Keeps the voice commands in the order the UI numbered them (`seq` in api.ts). Tauri
 /// starts every command on its own, so they get here, and to Kotlin's `TtsCompareSlot`, in any order.
 struct TtsCompareGate {
     /// The highest number seen. A run below it was cancelled, wiped or replaced.
     latest: AtomicU64,
     /// The number of the latest run handed to Kotlin.
     dispatched: AtomicU64,
+    /// The highest number seen of any command, also of those that only start or stop a sample.
+    latest_of_all: AtomicU64,
+    /// The number of the latest sample handed to Kotlin to play.
+    played: AtomicU64,
 }
 
 /// Lives as long as the process, like the numbers in `TtsCompareSlot`.
@@ -98,11 +102,14 @@ impl TtsCompareGate {
         Self {
             latest: AtomicU64::new(0),
             dispatched: AtomicU64::new(0),
+            latest_of_all: AtomicU64::new(0),
+            played: AtomicU64::new(0),
         }
     }
 
     /// Notes a new run. False when something newer got here first.
     fn begin(&self, run: u64) -> bool {
+        self.latest_of_all.fetch_max(run, Ordering::SeqCst);
         self.latest.fetch_max(run, Ordering::SeqCst) < run
     }
 
@@ -117,8 +124,24 @@ impl TtsCompareGate {
 
     /// Notes a cancel or a wipe. False when Kotlin has a newer run, which it must leave alone.
     fn invalidate(&self, seq: u64) -> bool {
+        self.latest_of_all.fetch_max(seq, Ordering::SeqCst);
         self.latest.fetch_max(seq, Ordering::SeqCst);
         seq > self.dispatched.load(Ordering::SeqCst)
+    }
+
+    /// Whether a sample may start. Not after a stop, another sample, a run or a wipe sent later.
+    fn play(&self, seq: u64) -> bool {
+        let newest = self.latest_of_all.fetch_max(seq, Ordering::SeqCst) < seq;
+        if newest {
+            self.played.fetch_max(seq, Ordering::SeqCst);
+        }
+        newest
+    }
+
+    /// Notes a stop that keeps the samples. False when Kotlin plays a newer one, which goes on.
+    fn silence(&self, seq: u64) -> bool {
+        self.latest_of_all.fetch_max(seq, Ordering::SeqCst);
+        seq > self.played.load(Ordering::SeqCst)
     }
 }
 
@@ -259,20 +282,29 @@ pub async fn tts_compare_run(
 }
 
 /// Plays a voice's sample from the last run. True once it was heard or stopped, false when it is
-/// no longer there.
+/// no longer there or a later command got here first.
 #[tauri::command]
-pub async fn tts_compare_play(app: AppHandle, id: String) -> ApiResult<bool> {
-    platform::tts_compare_play(&app, &id).await
+pub async fn tts_compare_play(app: AppHandle, seq: NonZeroU64, id: String) -> ApiResult<bool> {
+    if !TTS_GATE.play(seq.get()) {
+        return Ok(false);
+    }
+    platform::tts_compare_play(&app, seq.get(), &id).await
 }
 
-/// Goes silent and wipes the samples of every run before `seq`. Without `seq` they can be played again.
+/// Goes silent and wipes the samples of every run before `seq`, unless `keep` is true: then they can
+/// be played again.
 #[tauri::command]
-pub async fn tts_compare_stop(app: AppHandle, seq: Option<NonZeroU64>) -> ApiResult<()> {
-    let wipe_before = seq.map(NonZeroU64::get);
-    if wipe_before.is_some_and(|seq| !TTS_GATE.invalidate(seq)) {
+pub async fn tts_compare_stop(app: AppHandle, seq: NonZeroU64, keep: bool) -> ApiResult<()> {
+    let seq = seq.get();
+    let due = if keep {
+        TTS_GATE.silence(seq)
+    } else {
+        TTS_GATE.invalidate(seq)
+    };
+    if !due {
         return Ok(());
     }
-    platform::tts_compare_stop(&app, wipe_before).await
+    platform::tts_compare_stop(&app, seq, keep).await
 }
 
 /// Of the runs before `seq`, ends the voice in progress, skips the rest and wipes the samples. The
@@ -438,6 +470,40 @@ mod tests {
         // Run 5 fails on its ids, so Kotlin still has run 1, and the wipe before it is due.
         assert!(gate.begin(5));
         assert!(gate.invalidate(4));
+    }
+
+    #[test]
+    fn a_sample_that_a_later_command_overtook_never_plays() {
+        let gate = TtsCompareGate::new();
+        assert!(gate.silence(2));
+        assert!(!gate.play(1), "stopped");
+        assert!(gate.play(4));
+        assert!(!gate.play(3), "another sample took over");
+        assert!(gate.invalidate(6));
+        assert!(!gate.play(5), "wiped");
+        assert!(gate.begin(8));
+        assert!(!gate.play(7), "or it would play the new run's sample");
+        assert!(gate.play(9));
+    }
+
+    #[test]
+    fn a_late_stop_leaves_a_newer_sample_alone_but_ends_an_older_one() {
+        let gate = TtsCompareGate::new();
+        assert!(gate.play(2));
+        assert!(!gate.silence(1));
+        // Run 4 may fail on its ids; then sample 2 still plays and its stop is due.
+        assert!(gate.begin(4));
+        assert!(gate.silence(3));
+    }
+
+    #[test]
+    fn starting_and_stopping_samples_does_not_put_a_run_out_of_date() {
+        let gate = TtsCompareGate::new();
+        let (_, started) = voices(&gate, 1, || {
+            gate.play(2);
+            gate.silence(3);
+        });
+        assert!(started);
     }
 
     #[test]
