@@ -4,6 +4,7 @@
 use crate::kokoro_lexicon::KokoroLexicon;
 use crate::manifest::{Engine, ModelEntry, ModelKind};
 use crate::store::ModelStore;
+use crate::supertonic_text::{check_voice, SupertonicIndexer};
 use crate::tts_prefs::{MAX_SPEED, MIN_SPEED};
 use crate::{CoreError, Result};
 use sherpa_onnx::{
@@ -25,10 +26,18 @@ pub trait TtsSynthesizer {
 pub struct SherpaTts {
     tts: OfflineTts,
     model_id: String,
-    /// Kokoro only: it gets phonemes instead of text.
-    lexicon: Option<KokoroLexicon>,
+    front_end: FrontEnd,
     sample_rate: u32,
     num_speakers: u32,
+}
+
+/// What turns text into the engine's input. The library logs words and sentences when it can't read
+/// them, which on a phone puts them into logcat, so it must not see text it could fail on.
+enum FrontEnd {
+    /// Gets phonemes instead of text: the library would log every word the lexicon lacks.
+    Kokoro(KokoroLexicon),
+    /// Gets only characters the voice knows.
+    Supertonic(SupertonicIndexer),
 }
 
 impl SherpaTts {
@@ -42,11 +51,21 @@ impl SherpaTts {
         }
         let dir = store.model_dir(entry.id());
         let config = build_tts_config(&dir, entry.engine(), threads)?;
-        let lexicon = match entry.engine() {
+        let front_end = match entry.engine() {
             Engine::Kokoro { lexicon, .. } => {
-                Some(KokoroLexicon::load(&dir.join(lexicon.as_str()))?)
+                FrontEnd::Kokoro(KokoroLexicon::load(&dir.join(lexicon.as_str()))?)
             }
-            _ => None,
+            Engine::Supertonic {
+                unicode_indexer,
+                voice_style,
+                ..
+            } => {
+                check_voice(&dir.join(voice_style.as_str()))?;
+                FrontEnd::Supertonic(SupertonicIndexer::load(
+                    &dir.join(unicode_indexer.as_str()),
+                )?)
+            }
+            _ => return Err(CoreError::WrongModelKind),
         };
         let tts = OfflineTts::create(&config).ok_or_else(|| {
             CoreError::Synthesis(format!(
@@ -59,13 +78,24 @@ impl SherpaTts {
             .filter(|&sr| sr > 0)
             .ok_or_else(|| CoreError::Synthesis("invalid sample rate from TTS engine".into()))?;
         let num_speakers = u32::try_from(tts.num_speakers().max(1)).unwrap_or(1);
-        Ok(Self {
+        let loaded = Self {
             tts,
             model_id: entry.id().to_string(),
-            lexicon,
+            front_end,
             sample_rate,
             num_speakers,
-        })
+        };
+        // Files that don't fit together fail only when something is read, and Supertonic then logs
+        // the sentence or ends the process. So the first sentence is not the user's.
+        if matches!(loaded.front_end, FrontEnd::Supertonic(_))
+            && loaded.synthesize("hi", 1.0, 0)?.is_empty()
+        {
+            return Err(CoreError::Synthesis(format!(
+                "model {} makes no sound",
+                loaded.model_id
+            )));
+        }
+        Ok(loaded)
     }
 
     pub fn model_id(&self) -> &str {
@@ -103,24 +133,30 @@ impl TtsSynthesizer for SherpaTts {
             sid: clamped_sid,
             ..GenerationConfig::default()
         };
-        // Kokoro gets no text at all: it would log every word its lexicon lacks.
-        let mut spoken = trimmed;
-        if let Some(lexicon) = &self.lexicon {
-            let phonemes = lexicon.phonemes(trimmed);
-            if phonemes.is_empty() {
-                return Ok(Vec::new());
+        let spoken = match &self.front_end {
+            FrontEnd::Kokoro(lexicon) => {
+                let phonemes = lexicon.phonemes(trimmed);
+                if phonemes.is_empty() {
+                    return Ok(Vec::new());
+                }
+                gen_config.phoneme_codepoints = Some(vec![phonemes]);
+                String::new()
             }
-            gen_config.phoneme_codepoints = Some(vec![phonemes]);
-            spoken = "";
-        } else {
-            let mut extra = HashMap::new();
-            extra.insert("lang".to_owned(), serde_json::json!("en"));
-            gen_config.extra = Some(extra);
-            gen_config.num_steps = 5;
-        }
+            FrontEnd::Supertonic(indexer) => {
+                let known = indexer.speakable(trimmed);
+                if known.is_empty() {
+                    return Ok(Vec::new());
+                }
+                let mut extra = HashMap::new();
+                extra.insert("lang".to_owned(), serde_json::json!("en"));
+                gen_config.extra = Some(extra);
+                gen_config.num_steps = 5;
+                known
+            }
+        };
         let audio = self
             .tts
-            .generate_with_config(spoken, &gen_config, None::<fn(&[f32], f32) -> bool>)
+            .generate_with_config(&spoken, &gen_config, None::<fn(&[f32], f32) -> bool>)
             .ok_or_else(|| {
                 CoreError::Synthesis(format!("synthesis failed for model {}", self.model_id))
             })?;

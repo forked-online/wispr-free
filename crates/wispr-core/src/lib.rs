@@ -21,6 +21,8 @@ pub mod sherpa;
 #[cfg(feature = "sherpa")]
 pub mod sherpa_tts;
 pub mod store;
+#[cfg(feature = "sherpa")]
+mod supertonic_text;
 pub mod text;
 pub mod transcribe;
 pub mod tts_compare;
