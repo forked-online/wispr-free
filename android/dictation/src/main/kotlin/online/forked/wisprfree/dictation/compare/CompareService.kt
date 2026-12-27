@@ -44,6 +44,8 @@ private const val MSG_STARTED = 4
 /** Speaks the fixed sample with one voice (#138). Also answers with MSG_STARTED first. */
 private const val MSG_RUN_TTS = 5
 private const val MSG_SPOKEN = 6
+/** From the app: it has read the answer, so the helper can end. */
+private const val MSG_ACK = 7
 private const val KEY_PCM = "pcm"
 private const val KEY_LENGTH = "length"
 private const val KEY_MODEL = "model"
@@ -73,18 +75,31 @@ private const val EXIT_TIMEOUT_SECONDS = 5L
 class CompareService : Service() {
     private val worker = HandlerThread("wispr-compare")
     private lateinit var messenger: Messenger
+    private lateinit var exit: HelperExit
 
     override fun onCreate() {
         super.onCreate()
         worker.start()
-        messenger = Messenger(Handler(worker.looper) { message -> handle(message); true })
+        val handler = Handler(worker.looper) { message -> handle(message); true }
+        messenger = Messenger(handler)
+        exit = HelperExit({ delay, task -> handler.postDelayed(task, delay) }) {
+            // The next model gets a fresh process, so its peak memory is its own.
+            stopSelf()
+            Process.killProcess(Process.myPid())
+        }
     }
 
     override fun onBind(intent: Intent): IBinder = messenger.binder
 
     private fun handle(message: Message) {
-        if (message.what == MSG_RUN_TTS) return speak(message)
-        if (message.what != MSG_RUN) return
+        when (message.what) {
+            MSG_RUN -> transcribe(message)
+            MSG_RUN_TTS -> speak(message)
+            MSG_ACK -> exit.acknowledged()
+        }
+    }
+
+    private fun transcribe(message: Message) {
         val replyTo = message.replyTo
         val shared = message.data.getParcelable(KEY_PCM, SharedMemory::class.java)
         val length = message.data.getInt(KEY_LENGTH, -1)
@@ -103,12 +118,10 @@ class CompareService : Service() {
             shared?.close()
         }
         reply(replyTo, answer)
-        // The next model gets a fresh process, so its peak memory is its own.
-        stopSelf()
-        Process.killProcess(Process.myPid())
+        exit.answered()
     }
 
-    /** Like [handle] for one voice, but the audio goes the other way. */
+    /** Like [transcribe] for one voice, but the audio goes the other way. */
     private fun speak(message: Message) {
         val replyTo = message.replyTo
         val model = message.data.getString(KEY_MODEL)
@@ -144,28 +157,24 @@ class CompareService : Service() {
             Log.w(TAG, "compare voice=$model error=${error.javaClass.simpleName}")
             Message.obtain(null, MSG_FAILED)
         }
-        reply(replyTo, answer)
-        sample?.close() // the reply carries its own handle
-        stopSelf()
-        Process.killProcess(Process.myPid())
+        sample.use { reply(replyTo, answer) } // the reply carries its own handle
+        exit.answered()
     }
 
     /** A copy of [pcm] in shared memory that nobody can write to any more. */
     private fun sealed(pcm: ByteArray): SharedMemory {
         val memory = SharedMemory.create("wispr-tts-sample", pcm.size)
-        try {
-            val mapping = memory.mapReadWrite()
-            try {
-                mapping.put(pcm)
-            } finally {
-                SharedMemory.unmap(mapping)
-            }
-            memory.setProtect(OsConstants.PROT_READ)
-        } catch (error: Exception) {
-            memory.close()
-            throw error
-        }
-        return memory
+        return memory.sealedAfter(
+            write = {
+                val mapping = memory.mapReadWrite()
+                try {
+                    mapping.put(pcm)
+                } finally {
+                    SharedMemory.unmap(mapping)
+                }
+            },
+            protect = { memory.setProtect(OsConstants.PROT_READ) },
+        )
     }
 
     private fun reply(replyTo: Messenger?, message: Message) {
@@ -196,6 +205,15 @@ class CompareService : Service() {
                 peakBytes(File("/proc/self/status").readText())?.let { putLong(KEY_PEAK_BYTES, it) }
             }
         }
+    }
+}
+
+/** Tells the helper that its answer was read. */
+private fun acknowledge(service: IBinder?) {
+    try {
+        service?.let { Messenger(it).send(Message.obtain(null, MSG_ACK)) }
+    } catch (error: RemoteException) {
+        Log.w(TAG, "compare helper is already gone")
     }
 }
 
@@ -258,12 +276,14 @@ class ServiceModelRunner(private val context: Context) : (SharedPcm, String) -> 
         val pid = AtomicInteger(0)
         val gone = CountDownLatch(1)
         val service = AtomicReference<IBinder?>(null) // held so the death link below stays alive
+        val main = Handler(Looper.getMainLooper())
+        val answer = HelperAnswer<CompareOutcome>({ main.post(it) }, CompareOutcome.Failed) { result.complete(it) }
         val replies = Messenger(Handler(Looper.getMainLooper()) { message ->
             if (message.what == MSG_STARTED) {
                 pid.set(message.arg1)
             } else {
                 answered.set(true)
-                result.complete(outcome(message))
+                answer.replied({ outcome(message) }) { acknowledge(service.get()) }
             }
             true
         })
@@ -273,7 +293,7 @@ class ServiceModelRunner(private val context: Context) : (SharedPcm, String) -> 
                 try {
                     binder.linkToDeath({
                         gone.countDown()
-                        result.complete(CompareOutcome.Failed)
+                        answer.died()
                     }, 0)
                     Messenger(binder).send(Message.obtain(null, MSG_RUN).apply {
                         replyTo = replies
@@ -290,13 +310,11 @@ class ServiceModelRunner(private val context: Context) : (SharedPcm, String) -> 
                 }
             }
 
-            override fun onServiceDisconnected(name: ComponentName) {
-                result.complete(CompareOutcome.Failed)
-            }
+            override fun onServiceDisconnected(name: ComponentName) = answer.died()
 
             override fun onBindingDied(name: ComponentName) {
                 gone.countDown()
-                result.complete(CompareOutcome.Failed)
+                answer.died()
             }
 
             override fun onNullBinding(name: ComponentName) {
@@ -346,8 +364,8 @@ class ServiceModelRunner(private val context: Context) : (SharedPcm, String) -> 
  * Replies arrive on the main looper, so [start] and closing its result belong on a worker thread.
  */
 class ServiceTtsModelRunner(private val context: Context) : TtsHelper {
-    override fun start(modelId: String, answer: (TtsCompareOutcome) -> Unit): AutoCloseable {
-        val process = VoiceProcess(modelId, answer)
+    override fun start(modelId: String, roomBytes: Int, answer: (TtsCompareOutcome) -> Unit): AutoCloseable {
+        val process = VoiceProcess(modelId, roomBytes, answer)
         if (!context.bindService(Intent(context, CompareService::class.java), process, Context.BIND_AUTO_CREATE)) {
             answer(TtsCompareOutcome.Failed)
         }
@@ -356,8 +374,11 @@ class ServiceTtsModelRunner(private val context: Context) : TtsHelper {
 
     private inner class VoiceProcess(
         private val modelId: String,
-        private val answer: (TtsCompareOutcome) -> Unit,
+        private val roomBytes: Int,
+        answer: (TtsCompareOutcome) -> Unit,
     ) : ServiceConnection, AutoCloseable {
+        private val main = Handler(Looper.getMainLooper())
+        private val answer = HelperAnswer<TtsCompareOutcome>({ main.post(it) }, TtsCompareOutcome.Failed, answer)
         private val gone = CountDownLatch(1)
         private val replies = Messenger(Handler(Looper.getMainLooper()) { message -> onReply(message); true })
         // Guarded by this object: the helper may say its pid while [close] gives up on it. 0 once it answered.
@@ -379,13 +400,13 @@ class ServiceTtsModelRunner(private val context: Context) : TtsHelper {
             }
         }
 
-        override fun onServiceDisconnected(name: ComponentName) = answer(TtsCompareOutcome.Failed)
+        override fun onServiceDisconnected(name: ComponentName) = answer.died()
         override fun onBindingDied(name: ComponentName) = onGone()
         override fun onNullBinding(name: ComponentName) = onGone()
 
         private fun onGone() {
             gone.countDown()
-            answer(TtsCompareOutcome.Failed) // counts for nothing after the real answer
+            answer.died()
         }
 
         private fun onReply(message: Message) {
@@ -396,7 +417,7 @@ class ServiceTtsModelRunner(private val context: Context) : TtsHelper {
                 }
             } else {
                 synchronized(this) { pid = 0 }
-                answer(spoken(message))
+                answer.replied({ spoken(message, roomBytes) }) { acknowledge(service) }
             }
         }
 
@@ -418,8 +439,11 @@ class ServiceTtsModelRunner(private val context: Context) : TtsHelper {
         }
     }
 
-    /** Copies the sample out of the shared memory, which the app could not wipe: it is read-only. */
-    private fun spoken(message: Message): TtsCompareOutcome {
+    /**
+     * Copies the sample out of the shared memory, which the app could not wipe: it is read-only.
+     * One larger than [roomBytes] stays there, and only its numbers count.
+     */
+    private fun spoken(message: Message, roomBytes: Int): TtsCompareOutcome {
         if (message.what != MSG_SPOKEN) return TtsCompareOutcome.Failed
         val data = message.data
         val shared = data.getParcelable(KEY_PCM, SharedMemory::class.java) ?: return TtsCompareOutcome.Failed
@@ -437,7 +461,7 @@ class ServiceTtsModelRunner(private val context: Context) : TtsHelper {
                     audioMs = data.getLong(KEY_AUDIO_MS),
                     peakBytes = if (data.containsKey(KEY_PEAK_BYTES)) data.getLong(KEY_PEAK_BYTES) else null,
                     sampleRate = rate,
-                    pcm16 = readOnlyCopy(shared, length),
+                    pcm16 = if (length <= roomBytes) readOnlyCopy(shared, length) else ByteArray(0),
                 )
             } catch (error: ErrnoException) {
                 Log.w(TAG, "compare sample error=${error.javaClass.simpleName}")

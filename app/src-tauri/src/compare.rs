@@ -62,6 +62,8 @@ pub enum TtsCompareRow {
         synth_ms: u64,
         audio_ms: u64,
         peak_bytes: Option<u64>,
+        /// Whether it can be played. Not after a cancel or a pause, or when memory for samples ran out.
+        has_sample: bool,
     },
     /// The helper process crashed, timed out or reported an error.
     Failed { id: String },
@@ -81,6 +83,7 @@ fn save_tts_numbers(root: &Path, run: &TtsCompareRun, now: u64) -> CoreResult<()
                 synth_ms,
                 audio_ms,
                 peak_bytes,
+                has_sample: _,
             } => measured.push(TtsMeasurement {
                 id: id.clone(),
                 load_ms: *load_ms,
@@ -185,7 +188,7 @@ pub async fn tts_compare_stop(app: AppHandle, keep: Option<bool>) -> ApiResult<(
     platform::tts_compare_stop(&app, keep.unwrap_or(false)).await
 }
 
-/// Ends the voice in progress and skips the rest. What was measured stays.
+/// Ends the voice in progress, skips the rest and wipes the samples. The numbers stay.
 #[tauri::command]
 pub async fn tts_compare_cancel(app: AppHandle) -> ApiResult<()> {
     platform::tts_compare_cancel(&app).await
@@ -254,8 +257,8 @@ mod tests {
 
     fn kotlin_voices() -> serde_json::Value {
         json!({"rows": [
-            {"outcome": "measured", "id": "a", "loadMs": 900, "ttfaMs": 230, "synthMs": 1200, "audioMs": 15_000, "peakBytes": 219_000_000},
-            {"outcome": "measured", "id": "b", "loadMs": 1200, "ttfaMs": 1165, "synthMs": 16_000, "audioMs": 14_900, "peakBytes": null},
+            {"outcome": "measured", "id": "a", "loadMs": 900, "ttfaMs": 230, "synthMs": 1200, "audioMs": 15_000, "peakBytes": 219_000_000, "hasSample": true},
+            {"outcome": "measured", "id": "b", "loadMs": 1200, "ttfaMs": 1165, "synthMs": 16_000, "audioMs": 14_900, "peakBytes": null, "hasSample": false},
             {"outcome": "failed", "id": "c"},
             {"outcome": "skipped", "id": "d"},
         ]})

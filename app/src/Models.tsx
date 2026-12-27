@@ -10,7 +10,7 @@ import {
   COMPARE_VOICES, deleteText, engineName, errorText, formatBytes, HF_PRIVACY, hfProblemText, isUserModel, KINDS,
   languageName, languageNames,
   MEASURE_HINT, memoryText, memoryWarning, modelInfo, ramText, UNKNOWN,
-  MODEL_CATALOG_TITLE, MODEL_HF_TITLE, MODEL_TAB_ADD, SAMPLE_PROBLEM, VOICE_SLOW, voiceSpeed,
+  MODEL_CATALOG_TITLE, MODEL_HF_TITLE, MODEL_TAB_ADD, NO_SAMPLE, SAMPLE_PROBLEM, VOICE_SLOW, voiceSpeed,
 } from "./copy";
 import { memoryNeed, spaceNeeded, type Setup } from "./setup";
 import { BackButton, DownloadProgress, DownloadResult, Notice, Title } from "./ui";
@@ -484,40 +484,51 @@ function CompareVoices({ setup, voices, refresh }: { setup: Setup; voices: Model
   const [problem, setProblem] = useState<string | null>(null);
   const [playing, setPlaying] = useState<string | null>(null);
   const action = useAction(refresh);
-  // Refs, because a closed screen no longer sees new state. False once cancelled or closed.
-  const wanted = useRef(false);
+  // Refs, because a closed screen no longer sees new state. The run that owns the screen lock, if any:
+  const active = useRef<symbol | null>(null);
+  const cancelled = useRef(false);
   const playback = useRef(0);
 
-  // Leaving wipes the samples and ends a run that nobody will see.
+  // Leaving wipes the samples and ends a run that nobody will see. Its lock goes back here, because
+  // by the time the run answers, a newer one may hold it.
   useEffect(() => () => {
-    if (wanted.current) void ttsCompareCancel().catch(console.error);
-    wanted.current = false;
+    if (active.current !== null) {
+      active.current = null;
+      void ttsCompareCancel().catch(console.error);
+      void keepScreenOn(false).catch(console.error);
+    }
     void ttsCompareStop().catch(console.error);
   }, []);
 
   async function run() {
-    wanted.current = true;
+    const mine = Symbol("run");
+    active.current = mine;
+    cancelled.current = false;
     setProblem(null);
     setResult(null);
     setRunning(true);
     // Voices take a while each; Android may freeze the app once the screen goes off.
     await keepScreenOn(true).catch(console.error);
+    if (active.current !== mine) return;
     try {
-      if (wanted.current) {
-        setResult(await ttsCompareRun(voices.map((voice) => voice.id)));
+      if (!cancelled.current) {
+        const answer = await ttsCompareRun(voices.map((voice) => voice.id));
+        if (active.current !== mine) return;
+        setResult(answer);
         await refresh();
       }
     } catch (reason: unknown) {
       console.error(reason);
-      setProblem("The comparison didn’t finish. Try again.");
+      if (active.current === mine) setProblem("The comparison didn’t finish. Try again.");
     }
-    wanted.current = false;
+    if (active.current !== mine) return;
+    active.current = null;
     await keepScreenOn(false).catch(console.error);
     setRunning(false);
   }
 
   function cancel() {
-    wanted.current = false;
+    cancelled.current = true;
     // The run then answers with the voices it skipped.
     void ttsCompareCancel().catch(console.error);
   }
@@ -591,8 +602,10 @@ function VoiceResult({ row, model, playing, onPlay, onStop, busy, onUse }: {
             {row.peakBytes !== null && <div><dt>Peak memory</dt><dd>{formatBytes(row.peakBytes)}</dd></div>}
           </dl>
           {speed?.slow && <p className="fine">{VOICE_SLOW}</p>}
-          <button type="button" className="btn" aria-describedby={titleId}
-            onClick={playing ? onStop : onPlay}>{playing ? "Stop sample" : "Play sample"}</button>
+          {row.hasSample
+            ? <button type="button" className="btn" aria-describedby={titleId}
+                onClick={playing ? onStop : onPlay}>{playing ? "Stop sample" : "Play sample"}</button>
+            : <p className="fine">{NO_SAMPLE}</p>}
           {model?.state === "active"
             ? <p className="badges"><span className="badge on">In use</span></p>
             : <button type="button" className="btn go" aria-describedby={titleId} disabled={busy} onClick={onUse}>Use this one</button>}

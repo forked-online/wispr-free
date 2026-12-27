@@ -143,7 +143,7 @@ describe("typed model API", () => {
   it("compares voices with the Tauri command names and arguments", async () => {
     const run = {
       rows: [
-        { outcome: "measured", id: "a", loadMs: 384, ttfaMs: 233, synthMs: 977, audioMs: 16715, peakBytes: null },
+        { outcome: "measured", id: "a", loadMs: 384, ttfaMs: 233, synthMs: 977, audioMs: 16715, peakBytes: null, hasSample: true },
         { outcome: "failed", id: "b" },
         { outcome: "skipped", id: "c" },
       ],

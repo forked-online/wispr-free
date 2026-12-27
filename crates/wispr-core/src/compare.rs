@@ -71,12 +71,29 @@ pub(crate) fn load_results<T: DeserializeOwned>(
     }
 }
 
-pub(crate) fn save_results<T: Serialize>(root: &Path, name: &str, results: Vec<T>) -> Result<()> {
-    let bytes = serde_json::to_vec(&ResultsFile {
+/// Leaves out the oldest results when the file would be too large for [`load_results`].
+pub(crate) fn save_results<T: Serialize>(
+    root: &Path,
+    name: &str,
+    results: Vec<T>,
+    date: impl Fn(&T) -> u64,
+) -> Result<()> {
+    let mut file = ResultsFile {
         version: 1,
         results,
-    })
-    .map_err(|error| CoreError::InvalidManifest(error.to_string()))?;
+    };
+    let bytes = loop {
+        let bytes = serde_json::to_vec(&file)
+            .map_err(|error| CoreError::InvalidManifest(error.to_string()))?;
+        if u64::try_from(bytes.len()).is_ok_and(|len| len <= MAX_RESULTS_BYTES) {
+            break bytes;
+        }
+        let oldest = file.results.iter().enumerate().min_by_key(|(_, m)| date(m));
+        match oldest.map(|(index, _)| index) {
+            Some(index) => drop(file.results.remove(index)),
+            None => break bytes, // an empty list always fits
+        }
+    };
     fs::create_dir_all(root)?;
     crate::install::atomic_write(&root.join(name), &bytes)
 }
@@ -88,7 +105,7 @@ pub fn record(root: &Path, measured: &[Measurement], failed: &[&str]) -> Result<
         !failed.contains(&old.id.as_str()) && !measured.iter().any(|new| new.id == old.id)
     });
     results.extend_from_slice(measured);
-    save_results(root, RESULTS_FILE, results)
+    save_results(root, RESULTS_FILE, results, |m| m.date)
 }
 
 /// The speech-to-text model to suggest; see [`recommend_for`].
@@ -200,6 +217,31 @@ mod tests {
         }
         record(root.path(), &[measurement("a", 1, 1)], &[]).unwrap();
         assert_eq!(load(root.path()).len(), 1, "a broken file is replaced");
+    }
+
+    #[test]
+    fn a_full_file_drops_its_oldest_results_and_stays_readable() {
+        let root = tempfile::tempdir().unwrap();
+        let many: Vec<_> = (0..700u64)
+            .map(|n| Measurement {
+                // The newest come first, so that the date decides and not the position.
+                date: 10_000 - n,
+                ..measurement(&format!("{n:0>64}"), 1, 1)
+            })
+            .collect();
+        record(root.path(), &many, &[]).unwrap();
+        let saved = load(root.path());
+        assert!(saved.len() > 100, "kept {}", saved.len());
+        assert_eq!(saved, many[..saved.len()], "the newest ones");
+
+        let latest = Measurement {
+            date: 20_000,
+            ..measurement("latest", 1, 1)
+        };
+        record(root.path(), std::slice::from_ref(&latest), &[]).unwrap();
+        let saved = load(root.path());
+        assert_eq!(saved.last(), Some(&latest));
+        assert_eq!(saved.first(), many.first());
     }
 
     fn manifest() -> ModelManifest {

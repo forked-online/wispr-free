@@ -45,9 +45,12 @@ export interface CompareRun {
   rows: CompareRow[];
 }
 
-/** One voice's result. The sample itself stays on the Android side, in memory. */
+/**
+ * One voice's result. The sample itself stays on the Android side, in memory; `hasSample` is false
+ * after a cancel or a pause, or when memory for samples ran out.
+ */
 export type TtsCompareRow =
-  | { outcome: "measured"; id: string; loadMs: number; ttfaMs: number; synthMs: number; audioMs: number; peakBytes: number | null }
+  | { outcome: "measured"; id: string; loadMs: number; ttfaMs: number; synthMs: number; audioMs: number; peakBytes: number | null; hasSample: boolean }
   | { outcome: "failed"; id: string }
   | { outcome: "skipped"; id: string };
 
@@ -203,7 +206,7 @@ export const ttsCompareRun = (ids: string[]): Promise<TtsCompareRun> => call("tt
 export const ttsComparePlay = (id: string): Promise<void> => call("tts_compare_play", { id });
 /** Goes silent and wipes the samples; with `keep` they can be played again. */
 export const ttsCompareStop = ({ keep }: { keep: boolean } = { keep: false }): Promise<void> => call("tts_compare_stop", { keep });
-/** Ends the voice in progress and skips the rest. */
+/** Ends the voice in progress, skips the rest and wipes the samples. */
 export const ttsCompareCancel = (): Promise<void> => call("tts_compare_cancel");
 
 export const systemStatus = (): Promise<SystemStatus> => call("system_status");

@@ -39,7 +39,7 @@ pub fn record(root: &Path, measured: &[TtsMeasurement], failed: &[&str]) -> Resu
         !failed.contains(&old.id.as_str()) && !measured.iter().any(|new| new.id == old.id)
     });
     results.extend_from_slice(measured);
-    save_results(root, RESULTS_FILE, results)
+    save_results(root, RESULTS_FILE, results, |m| m.date)
 }
 
 /// The voice to suggest. A measured, stable voice that spoke at least as fast as it is heard on
@@ -156,6 +156,31 @@ mod tests {
         record(root.path(), &[measurement("b", 1, 1)], &[]).unwrap();
         assert_eq!(load(root.path()), [measurement("b", 1, 1)]);
         assert_eq!(load(elsewhere.path()), [measurement("a", 1, 1)]);
+    }
+
+    #[test]
+    fn a_full_file_drops_its_oldest_results_and_stays_readable() {
+        let root = tempfile::tempdir().unwrap();
+        let many: Vec<_> = (0..700u64)
+            .map(|n| TtsMeasurement {
+                // The newest come first, so that the date decides and not the position.
+                date: 10_000 - n,
+                ..measurement(&format!("{n:0>64}"), 1, 1)
+            })
+            .collect();
+        record(root.path(), &many, &[]).unwrap();
+        let saved = load(root.path());
+        assert!(saved.len() > 100, "kept {}", saved.len());
+        assert_eq!(saved, many[..saved.len()], "the newest ones");
+
+        let latest = TtsMeasurement {
+            date: 20_000,
+            ..measurement("latest", 1, 1)
+        };
+        record(root.path(), std::slice::from_ref(&latest), &[]).unwrap();
+        let saved = load(root.path());
+        assert_eq!(saved.last(), Some(&latest));
+        assert_eq!(saved.first(), many.first());
     }
 
     fn manifest() -> ModelManifest {

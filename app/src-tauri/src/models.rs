@@ -1,5 +1,5 @@
 use serde::Serialize;
-use std::collections::HashMap;
+use std::collections::{HashMap, HashSet};
 use std::io::Read;
 use std::path::PathBuf;
 use std::sync::atomic::{AtomicBool, Ordering};
@@ -110,7 +110,7 @@ impl ModelsState {
     }
 
     /// For Compare, which transcribes. Ids come from the WebView: each must be a speech-to-text
-    /// model installed on this phone.
+    /// model installed on this phone. A repeated id counts once.
     pub(crate) fn installed_ids(&self, raw: &[String]) -> ApiResult<Vec<String>> {
         self.installed_of(ModelKind::Stt, raw)
     }
@@ -122,7 +122,9 @@ impl ModelsState {
 
     fn installed_of(&self, kind: ModelKind, raw: &[String]) -> ApiResult<Vec<String>> {
         let (store, manifest) = (ModelStore::new(&self.root), self.catalog());
+        let mut seen = HashSet::new();
         raw.iter()
+            .filter(|raw| seen.insert(raw.as_str()))
             .map(|raw| {
                 let id = installed_or_listed_id(&store, &manifest, raw)?;
                 match store.entry(&manifest, &id) {
@@ -1042,6 +1044,16 @@ mod tests {
         );
         assert_eq!(
             state.installed_tts_ids(&["voice-one".into()]).expect("tts"),
+            ["voice-one"]
+        );
+        // A repeated id would run, and keep a sample, twice.
+        let twice = |id: &str| [id.to_owned(), id.to_owned()];
+        assert_eq!(
+            state.installed_ids(&twice("small-lite")).expect("stt"),
+            ["small-lite"]
+        );
+        assert_eq!(
+            state.installed_tts_ids(&twice("voice-one")).expect("tts"),
             ["voice-one"]
         );
         for (wrong, kind) in [

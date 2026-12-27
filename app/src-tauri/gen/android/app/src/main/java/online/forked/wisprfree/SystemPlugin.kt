@@ -311,9 +311,9 @@ class SystemPlugin(private val firstActivity: Activity) : Plugin(firstActivity) 
     compareWorker.execute {
       try {
         val results = run.run(models)
+        val kept = ttsSamples.keep(samples, results)
         val rows = JSArray()
-        for (row in results) rows.put(ttsCompareRow(row.modelId, row.outcome))
-        ttsSamples.keep(samples, results)
+        for (row in results) rows.put(ttsCompareRow(row.modelId, row.outcome, hasSample = row.modelId in kept))
         invoke.resolve(JSObject().put("rows", rows))
       } catch (error: Exception) {
         Log.w(COMPARE_TAG, "compare voices error=${error.javaClass.simpleName}")
@@ -334,22 +334,25 @@ class SystemPlugin(private val firstActivity: Activity) : Plugin(firstActivity) 
 
   @Command
   fun ttsCompareStop(invoke: Invoke) {
-    if (invoke.getArgs().getBoolean("keep")) ttsSamples.silence() else ttsSamples.stop()
+    if (invoke.getArgs().getBoolean("keep")) ttsSamples.silence() else dropSamples()
     invoke.resolve()
   }
 
   @Command
   fun ttsCompareCancel(invoke: Invoke) {
     ttsCompareRun?.cancel()
+    dropSamples()
     invoke.resolve()
   }
 
-  /** The samples go when the app does; a comparison in progress goes on and brings new ones. */
-  override fun onPause(activity: AppCompatActivity) {
-    if (ttsSamplesOnUse.isInitialized()) ttsSamples.wipe()
+  /** The samples go when the app does. A comparison in progress goes on, but brings only numbers. */
+  override fun onPause(activity: AppCompatActivity) = dropSamples()
+
+  private fun dropSamples() {
+    if (ttsSamplesOnUse.isInitialized()) ttsSamples.stop()
   }
 
-  private fun ttsCompareRow(id: String, outcome: TtsCompareOutcome): JSObject {
+  private fun ttsCompareRow(id: String, outcome: TtsCompareOutcome, hasSample: Boolean): JSObject {
     val row = JSObject().put("id", id)
     when (outcome) {
       is TtsCompareOutcome.Measured -> row.put("outcome", "measured")
@@ -358,6 +361,7 @@ class SystemPlugin(private val firstActivity: Activity) : Plugin(firstActivity) 
         .put("synthMs", outcome.synthMs)
         .put("audioMs", outcome.audioMs)
         .put("peakBytes", outcome.peakBytes ?: JSONObject.NULL)
+        .put("hasSample", hasSample)
       TtsCompareOutcome.Failed -> row.put("outcome", "failed")
       TtsCompareOutcome.Skipped -> row.put("outcome", "skipped")
     }
