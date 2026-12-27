@@ -558,3 +558,123 @@ fn parses_and_round_trips_whisper_engine() {
     unsafe_name["engine"]["encoder"] = serde_json::json!("../encoder.onnx");
     assert!(ModelManifest::parse(&manifest_with(unsafe_name)).is_err());
 }
+
+fn supertonic_entry() -> serde_json::Value {
+    entry(
+        "supertonic-tts-int8",
+        serde_json::json!({
+            "type": "supertonic",
+            "duration_predictor": "duration_predictor.int8.onnx",
+            "text_encoder": "text_encoder.int8.onnx",
+            "vector_estimator": "vector_estimator.int8.onnx",
+            "vocoder": "vocoder.int8.onnx",
+            "tts_json": "tts.json",
+            "unicode_indexer": "unicode_indexer.bin",
+            "voice_style": "voice.bin"
+        }),
+        [
+            "duration_predictor.int8.onnx",
+            "text_encoder.int8.onnx",
+            "vector_estimator.int8.onnx",
+            "vocoder.int8.onnx",
+            "tts.json",
+            "unicode_indexer.bin",
+            "voice.bin",
+        ]
+        .into_iter()
+        .map(|name| {
+            file(
+                name,
+                &format!("https://huggingface.co/example/supertonic/resolve/0123456789abcdef0123456789abcdef01234567/{name}"),
+                1024,
+            )
+        })
+        .collect(),
+    )
+}
+
+fn kokoro_entry() -> serde_json::Value {
+    entry(
+        "kokoro-int8-en-v1-0",
+        serde_json::json!({
+            "type": "kokoro",
+            "model": "model.int8.onnx",
+            "voices": "voices.bin",
+            "tokens": "tokens.txt",
+            "lexicon": "lexicon-us-en.txt"
+        }),
+        [
+            "model.int8.onnx",
+            "voices.bin",
+            "tokens.txt",
+            "lexicon-us-en.txt",
+        ]
+        .into_iter()
+        .map(|name| {
+            file(
+                name,
+                &format!("https://huggingface.co/example/kokoro/resolve/0123456789abcdef0123456789abcdef01234567/{name}"),
+                1024,
+            )
+        })
+        .collect(),
+    )
+}
+
+#[test]
+fn parses_and_round_trips_supertonic_and_kokoro_tts_engines() {
+    use wispr_core::manifest::ModelKind;
+
+    let mut stt = whisper_entry();
+    stt["recommend_min_ram_bytes"] = serde_json::json!(0);
+    let mut sup = supertonic_entry();
+    sup["recommend_min_ram_bytes"] = serde_json::json!(0);
+    let mut kok = kokoro_entry();
+    kok["status"] = serde_json::json!("testing");
+    kok["recommend_min_ram_bytes"] = serde_json::json!(null);
+
+    let json = serde_json::json!({
+        "version": 1,
+        "models": [stt, sup, kok]
+    })
+    .to_string();
+    let parsed = ModelManifest::parse(&json).expect("mixed STT and TTS manifest parses");
+    assert_eq!(parsed.models()[0].kind(), ModelKind::Stt);
+    assert_eq!(parsed.models()[1].kind(), ModelKind::Tts);
+    assert_eq!(parsed.models()[2].kind(), ModelKind::Tts);
+
+    assert_eq!(
+        parsed.recommend(4_000_000_000).map(|m| m.id().as_str()),
+        Some("whisper-tiny-en")
+    );
+    assert_eq!(
+        parsed
+            .recommend_for(ModelKind::Tts, 4_000_000_000)
+            .map(|m| m.id().as_str()),
+        Some("supertonic-tts-int8")
+    );
+
+    // Round-trip keeps no extra top-level "kind" field on serialized entries (v0.1.0 compat).
+    let serialized = parsed.to_json().expect("serialize");
+    let raw: serde_json::Value = serde_json::from_str(&serialized).expect("json");
+    for model in raw["models"].as_array().expect("models array") {
+        assert!(
+            model.get("kind").is_none(),
+            "entries must not carry a top-level kind field that breaks v0.1.0 deny_unknown_fields"
+        );
+    }
+    assert_eq!(ModelManifest::parse(&serialized).expect("reparse"), parsed);
+
+    // Missing engine role file fails.
+    let mut broken = kokoro_entry();
+    broken["engine"]["lexicon"] = serde_json::json!("missing.txt");
+    let err = ModelManifest::parse(
+        &serde_json::json!({
+            "version": 1,
+            "models": [whisper_entry(), broken]
+        })
+        .to_string(),
+    )
+    .expect_err("missing lexicon file");
+    assert!(err.to_string().contains("engine"), "{err}");
+}

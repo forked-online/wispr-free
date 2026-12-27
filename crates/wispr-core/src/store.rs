@@ -6,7 +6,7 @@
 use crate::download::{
     model_directory_complete, remove_path_without_following_symlink, sync_directory,
 };
-use crate::manifest::{ModelEntry, ModelId, ModelManifest};
+use crate::manifest::{ModelEntry, ModelId, ModelKind, ModelManifest};
 use crate::{CoreError, Result};
 use serde::Deserialize;
 use std::fs::{self, File};
@@ -99,8 +99,26 @@ impl ModelStore {
             .filter(|entry| entry.id() == id)
     }
 
-    fn active_id(&self) -> Option<ModelId> {
-        let path = self.root.join("active-model.json");
+    /// Installed models of `kind`: those of `catalog` first, in its order, then unlisted ones.
+    pub fn installed_for(&self, catalog: &ModelManifest, kind: ModelKind) -> Vec<ModelId> {
+        self.installed(catalog)
+            .into_iter()
+            .filter(|id| {
+                self.entry(catalog, id)
+                    .is_some_and(|entry| entry.kind() == kind)
+            })
+            .collect()
+    }
+
+    fn active_file(&self, kind: ModelKind) -> PathBuf {
+        self.root.join(match kind {
+            ModelKind::Stt => "active-model.json",
+            ModelKind::Tts => "active-tts-model.json",
+        })
+    }
+
+    fn active_id(&self, kind: ModelKind) -> Option<ModelId> {
+        let path = self.active_file(kind);
         let metadata = fs::symlink_metadata(&path).ok()?;
         if !metadata.is_file()
             || metadata.file_type().is_symlink()
@@ -124,21 +142,38 @@ impl ModelStore {
     }
 
     pub fn active(&self, catalog: &ModelManifest) -> Option<ModelEntry> {
-        self.entry(catalog, &self.active_id()?)
+        self.active_for(catalog, ModelKind::Stt)
+    }
+
+    pub fn active_for(&self, catalog: &ModelManifest, kind: ModelKind) -> Option<ModelEntry> {
+        self.entry(catalog, &self.active_id(kind)?)
+            .filter(|entry| entry.kind() == kind)
     }
 
     pub fn activate(&self, catalog: &ModelManifest, id: &ModelId) -> Result<()> {
-        if self.entry(catalog, id).is_none() {
-            return Err(if catalog.models().iter().any(|entry| entry.id() == id) {
+        self.activate_for(catalog, ModelKind::Stt, id)
+    }
+
+    pub fn activate_for(
+        &self,
+        catalog: &ModelManifest,
+        kind: ModelKind,
+        id: &ModelId,
+    ) -> Result<()> {
+        let entry = self.entry(catalog, id).ok_or_else(|| {
+            if catalog.models().iter().any(|entry| entry.id() == id) {
                 CoreError::ModelNotInstalled(id.to_string())
             } else {
                 CoreError::UnknownModel(id.to_string())
-            });
+            }
+        })?;
+        if entry.kind() != kind {
+            return Err(CoreError::WrongModelKind);
         }
         fs::create_dir_all(&self.root)?;
         let bytes = serde_json::to_vec(&serde_json::json!({"version": 1, "id": id.as_str()}))
             .map_err(|error| CoreError::InvalidManifest(error.to_string()))?;
-        crate::install::atomic_write(&self.root.join("active-model.json"), &bytes)
+        crate::install::atomic_write(&self.active_file(kind), &bytes)
     }
 
     pub fn delete(&self, catalog: &ModelManifest, id: &ModelId) -> Result<()> {
@@ -167,14 +202,17 @@ impl ModelStore {
     }
 
     fn clear_active(&self, id: &ModelId) -> Result<()> {
-        if self.active_id().as_ref() != Some(id) {
-            return Ok(());
+        for kind in [ModelKind::Stt, ModelKind::Tts] {
+            if self.active_id(kind).as_ref() != Some(id) {
+                continue;
+            }
+            match fs::remove_file(self.active_file(kind)) {
+                Ok(()) => sync_directory(&self.root)?,
+                Err(error) if error.kind() == std::io::ErrorKind::NotFound => {}
+                Err(error) => return Err(error.into()),
+            }
         }
-        match fs::remove_file(self.root.join("active-model.json")) {
-            Ok(()) => sync_directory(&self.root),
-            Err(error) if error.kind() == std::io::ErrorKind::NotFound => Ok(()),
-            Err(error) => Err(error.into()),
-        }
+        Ok(())
     }
 
     pub fn bytes_used(&self) -> Result<u64> {

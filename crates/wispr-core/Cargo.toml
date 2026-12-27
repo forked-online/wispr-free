@@ -22,5 +22,9 @@ sherpa-onnx = { version = "=2.0.4", optional = true }
 name = "wispr-bench"
 required-features = ["bench", "sherpa"]
 
+[[example]]
+name = "wispr-tts-bench"
+required-features = ["bench", "sherpa"]
+
 [dev-dependencies]
 tempfile.workspace = true

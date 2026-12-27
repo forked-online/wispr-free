@@ -209,9 +209,12 @@ fn api_error(error: CoreError) -> ApiError {
         CoreError::Io(_)
         | CoreError::InvalidManifest(_)
         | CoreError::InvalidProfiles(_)
+        | CoreError::InvalidTtsSettings(_)
+        | CoreError::WrongModelKind
         | CoreError::InvalidAudio
         | CoreError::NoSpeech
-        | CoreError::Transcription(_) => ErrorKind::Internal,
+        | CoreError::Transcription(_)
+        | CoreError::Synthesis(_) => ErrorKind::Internal,
     };
     ApiError {
         kind,

@@ -4,7 +4,7 @@ use std::sync::{Arc, Mutex};
 use thiserror::Error;
 use wispr_core::audio::AudioBuffer;
 use wispr_core::insertion as core_insertion;
-use wispr_core::manifest::{ModelEntry, ModelId, ModelManifest, Status};
+use wispr_core::manifest::{ModelEntry, ModelId, ModelKind, ModelManifest, Status};
 use wispr_core::profiles::{AiSettings as CoreAiSettings, Profile as CoreProfile, ProfileStore};
 use wispr_core::rewrite as core_rewrite;
 use wispr_core::store::ModelStore;
@@ -249,6 +249,9 @@ fn map_error(error: CoreError) -> BindError {
         | CoreError::Io(_)
         | CoreError::ChecksumMismatch
         | CoreError::Transcription(_)
+        | CoreError::Synthesis(_)
+        | CoreError::WrongModelKind
+        | CoreError::InvalidTtsSettings(_)
         | CoreError::TooLarge { .. }
         | CoreError::Cancelled
         | CoreError::Http(_)
@@ -345,7 +348,8 @@ pub struct InstalledModel {
     pub active: bool,
 }
 
-/// Downloaded models, those of the bundled list first, then ones it no longer has.
+/// Downloaded speech-to-text models, those of the bundled list first, then ones it no longer has.
+/// Voices are left out: dictation can't use them.
 #[uniffi::export]
 pub fn installed_models(root: String) -> Vec<InstalledModel> {
     let Ok(manifest) = ModelManifest::bundled() else {
@@ -355,7 +359,7 @@ pub fn installed_models(root: String) -> Vec<InstalledModel> {
     let store = ModelStore::new(root);
     let active = store.active(&manifest).map(|entry| entry.id().clone());
     store
-        .installed(&manifest)
+        .installed_for(&manifest, ModelKind::Stt)
         .iter()
         .filter_map(|id| store.entry(&manifest, id))
         .map(|entry| {
@@ -637,6 +641,31 @@ mod tests {
                 },
             ]
         );
+    }
+
+    #[test]
+    fn installed_models_leaves_out_voices_that_dictation_cannot_use() {
+        let root = tempfile::tempdir().unwrap();
+        let path = root.path().to_string_lossy().into_owned();
+        install(root.path(), "moonshine-tiny-en-v2", serde_json::json!({}));
+        install(
+            root.path(),
+            "a-voice",
+            serde_json::json!({"engine": {
+                "type": "kokoro", "model": "model.bin", "voices": "model.bin",
+                "tokens": "model.bin", "lexicon": "model.bin"
+            }}),
+        );
+        let store = ModelStore::new(root.path());
+        assert_eq!(
+            store
+                .installed_for(&ModelManifest::bundled().unwrap(), ModelKind::Tts)
+                .len(),
+            1,
+            "the voice itself is installed"
+        );
+        let ids: Vec<String> = installed_models(path).into_iter().map(|m| m.id).collect();
+        assert_eq!(ids, ["moonshine-tiny-en-v2"]);
     }
 
     #[test]
