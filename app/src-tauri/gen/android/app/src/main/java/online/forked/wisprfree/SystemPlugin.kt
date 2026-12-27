@@ -77,12 +77,15 @@ class SystemPlugin(private val firstActivity: Activity) : Plugin(firstActivity) 
 
   // Comparing voices (#138): runs on compareWorker too, so the two comparisons never overlap.
   @Volatile private var ttsCompareRun: TtsCompareRun? = null
+  // Kept here, because the app can be paused before the first run creates the store.
+  @Volatile private var isPaused = false
   private val ttsSamplesOnUse: Lazy<TtsSampleStore> = lazy {
     val main = Handler(Looper.getMainLooper())
     TtsSampleStore(
       TtsAudioPlayer(::AndroidPcmTrack, { main.post(it) }, { Log.i(COMPARE_TAG, it) }),
       // Every loss of focus is a negative number; a short sample need not come back after it.
       AndroidAudioFocus(firstActivity.applicationContext, main) { if (it < 0) ttsSamples.silence() },
+      isPaused = { isPaused },
     )
   }
   private val ttsSamples: TtsSampleStore by ttsSamplesOnUse
@@ -353,7 +356,14 @@ class SystemPlugin(private val firstActivity: Activity) : Plugin(firstActivity) 
   }
 
   /** The samples go when the app does. A comparison in progress goes on, but brings only numbers. */
-  override fun onPause(activity: AppCompatActivity) = dropSamples()
+  override fun onPause(activity: AppCompatActivity) {
+    isPaused = true // first, so that a run beginning right now is either refused samples or wiped
+    dropSamples()
+  }
+
+  override fun onResume(activity: AppCompatActivity) {
+    isPaused = false
+  }
 
   private fun dropSamples() {
     if (ttsSamplesOnUse.isInitialized()) ttsSamples.stop()

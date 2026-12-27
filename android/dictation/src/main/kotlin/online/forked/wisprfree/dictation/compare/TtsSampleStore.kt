@@ -15,7 +15,12 @@ enum class TtsPlayback {
 }
 
 /** What the voices of the last comparison said, in memory only, and the one that plays. */
-class TtsSampleStore(private val player: SpeechPlayer, private val focus: AudioFocus) {
+class TtsSampleStore(
+    private val player: SpeechPlayer,
+    private val focus: AudioFocus,
+    /** The app is not in front, so nothing may be kept. */
+    private val isPaused: () -> Boolean,
+) {
     private val samples = HashMap<String, TtsCompareOutcome.Measured>()
 
     /** Changes with every wipe, so that a run started before it can't bring samples back. */
@@ -23,14 +28,17 @@ class TtsSampleStore(private val player: SpeechPlayer, private val focus: AudioF
     private var playback = 0L
     private var whenDone: ((TtsPlayback) -> Unit)? = null
 
-    /** Makes room for a new run. Only [keep] with the number returned here adds samples. */
+    /**
+     * Makes room for a new run. Only [keep] with the number returned here adds samples. A run that
+     * begins while paused keeps none, also after the app is back: the pause that wipes came before it.
+     */
     @Synchronized fun begin(): Long {
         stop()
-        return run
+        return if (isPaused()) KEEPS_NONE else run
     }
 
-    /** False once a newer run began or [stop] was called. */
-    @Synchronized fun wants(run: Long) = run == this.run
+    /** False once a newer run began or [stop] was called, and while paused. */
+    @Synchronized fun wants(run: Long) = run == this.run && !isPaused()
 
     /** Takes over [sample], or wipes it when [run] is no longer wanted. */
     @Synchronized fun keep(run: Long, id: String, sample: TtsCompareOutcome.Measured) {
@@ -76,5 +84,10 @@ class TtsSampleStore(private val player: SpeechPlayer, private val focus: AudioF
         player.stop() // also frees the output after the last of it was heard
         focus.abandon()
         done?.invoke(result)
+    }
+
+    private companion object {
+        /** The number of no run: they count up from 0. */
+        const val KEEPS_NONE = -1L
     }
 }

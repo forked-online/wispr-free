@@ -413,6 +413,64 @@ describe("compare on your phone", () => {
     expect(within(screen.getByRole("article", { name: "Balanced" })).getByText("Cancelled.")).toBeTruthy();
   });
 
+  it.each([
+    ["another tab", () => fireEvent.click(screen.getByRole("tab", { name: "My models" }))],
+    ["the other kind", () => fireEvent.click(screen.getByRole("button", { name: "Text to speech" }))],
+  ] as const)("drops a recording that starts only after leaving to %s", async (_, leave) => {
+    vi.useFakeTimers({ shouldAdvanceTime: true });
+    try {
+      await openCompare({ [LITE]: "active", [VOICE]: "active" });
+      let started: () => void = () => undefined;
+      vi.mocked(api.compareRecord).mockImplementation(() => new Promise((resolve) => { started = resolve; }));
+      fireEvent.click(screen.getByRole("button", { name: "Record a sentence" }));
+      leave();
+      expect(api.compareCancel).toHaveBeenCalledOnce();
+      // That cancel may have reached the phone before the recording did.
+      await act(async () => started());
+      expect(api.compareCancel).toHaveBeenCalledTimes(2);
+      await act(async () => { vi.advanceTimersByTime(15_000); });
+      expect(api.compareRun).not.toHaveBeenCalled();
+      expect(api.keepScreenOn).not.toHaveBeenCalled();
+    } finally {
+      vi.useRealTimers();
+    }
+  });
+
+  it("a recording left behind does not cancel a newer one", async () => {
+    await openCompare();
+    const started: (() => void)[] = [];
+    vi.mocked(api.compareRecord).mockImplementation(() => new Promise((resolve) => { started.push(resolve); }));
+    fireEvent.click(screen.getByRole("button", { name: "Record a sentence" }));
+    fireEvent.click(screen.getByRole("tab", { name: "My models" }));
+    fireEvent.click(screen.getByRole("tab", { name: "Compare" }));
+    fireEvent.click(screen.getByRole("button", { name: "Record a sentence" }));
+    await act(async () => started[1]?.());
+    await act(async () => started[0]?.());
+    expect(api.compareCancel).toHaveBeenCalledOnce();
+    expect(screen.getByRole("button", { name: "Stop and compare" })).toBeTruthy();
+  });
+
+  it("opens the microphone once however often Record is pressed", async () => {
+    await openCompare();
+    vi.mocked(api.compareRecord).mockReturnValue(new Promise(() => undefined));
+    fireEvent.click(screen.getByRole("button", { name: "Record a sentence" }));
+    fireEvent.click(screen.getByRole("button", { name: "Record a sentence" }));
+    expect(api.compareRecord).toHaveBeenCalledOnce();
+  });
+
+  it("compares nothing when cancelled just before the comparison starts", async () => {
+    await openCompare();
+    let ready: () => void = () => undefined;
+    vi.mocked(api.keepScreenOn).mockImplementationOnce(() => new Promise((resolve) => { ready = resolve; }));
+    fireEvent.click(screen.getByRole("button", { name: "Record a sentence" }));
+    fireEvent.click(await screen.findByRole("button", { name: "Stop and compare" }));
+    fireEvent.click(await screen.findByRole("button", { name: "Cancel" }));
+    await act(async () => ready());
+    expect(api.compareRun).not.toHaveBeenCalled();
+    expect(api.keepScreenOn).toHaveBeenLastCalledWith(false);
+    expect(screen.getByRole("button", { name: "Record a sentence" })).toBeTruthy();
+  });
+
   it("needs a downloaded model and the microphone", async () => {
     const phone = await openCompare({ [LITE]: "active" });
     phone.setState(LITE, "notDownloaded");
@@ -677,6 +735,27 @@ describe("comparing voices on your phone", () => {
     await act(async () => finish[1]?.({ rows: [measured(VOICE)] }));
     expect(vi.mocked(api.keepScreenOn).mock.calls).toEqual([[true], [false], [true], [false]]);
     expect(api.listModels).toHaveBeenCalledTimes(lists + 1);
+  });
+
+  it.each([
+    ["left and opened again", hidePage],
+    ["still hidden", async () => { vi.spyOn(document, "hidden", "get").mockReturnValue(true); }],
+  ] as const)("starts nothing when the app was hidden before the run begins: %s", async (_, hide) => {
+    await openVoices();
+    let ready: () => void = () => undefined;
+    vi.mocked(api.keepScreenOn).mockImplementationOnce(() => new Promise((resolve) => { ready = resolve; }));
+    fireEvent.click(runButton());
+    try {
+      await hide();
+      await act(async () => ready());
+    } finally {
+      vi.spyOn(document, "hidden", "get").mockRestore();
+    }
+    expect(api.ttsCompareRun).not.toHaveBeenCalled();
+    expect(vi.mocked(api.keepScreenOn).mock.calls).toEqual([[true], [false]]);
+    // Ready for another try.
+    await runWith(measured(VOICE));
+    expect(screen.getByRole("button", { name: "Play sample" })).toBeTruthy();
   });
 
   it("starts nothing when the screen closes before the run begins", async () => {

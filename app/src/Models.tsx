@@ -385,6 +385,9 @@ function useRunOwner(onLeave: () => void = () => undefined) {
 
 type Phase = "idle" | "recording" | "running";
 
+/** The phone has one recording. The latest to claim it, on whichever Compare screen. */
+let latestRecording: symbol | null = null;
+
 /** Records one sentence and runs it through every downloaded model, one helper process each. */
 function Compare({ setup, models, refresh }: { setup: Setup; models: ModelView[]; refresh: () => Promise<void> }) {
   const [phase, setPhase] = useState<Phase>("idle");
@@ -392,41 +395,57 @@ function Compare({ setup, models, refresh }: { setup: Setup; models: ModelView[]
   const [problem, setProblem] = useState(false);
   const action = useAction(refresh);
   const timer = useRef<number | undefined>(undefined);
-  const recording = useRef(false);
+  /** Claimed before the microphone opens, and held until the comparison takes the recording. */
+  const recording = useRef<symbol | null>(null);
   const owner = useRunOwner();
   const microphone = setup.status.microphone === "granted";
 
-  // Leaving the tab mid-recording drops the recording.
+  // Leaving the tab drops a recording, also one that is about to start.
   useEffect(() => () => {
     window.clearTimeout(timer.current);
-    if (recording.current) void compareCancel().catch(console.error);
+    if (recording.current === null) return;
+    recording.current = null;
+    void compareCancel().catch(console.error);
   }, []);
 
   async function record() {
+    if (recording.current !== null) return;
+    const mine = Symbol("recording");
+    recording.current = mine;
+    latestRecording = mine;
     setProblem(false);
     setResult(null);
     try {
       await compareRecord();
     } catch (reason: unknown) {
       console.error(reason);
+      if (recording.current !== mine) return;
+      recording.current = null;
       setProblem(true);
       return;
     }
-    recording.current = true;
+    if (recording.current !== mine) {
+      // Left meanwhile. The cancel sent then may have reached the phone before the recording did,
+      // so send another, unless a newer recording replaced this one.
+      if (latestRecording === mine) await compareCancel().catch(console.error);
+      return;
+    }
     setPhase("recording");
     timer.current = window.setTimeout(() => void run(), COMPARE_MAX_MS);
   }
 
   async function run() {
     window.clearTimeout(timer.current);
-    recording.current = false;
+    const mine = recording.current;
     setPhase("running");
     const current = await owner.start();
-    if (!current()) {
-      // Left before the comparison took the recording.
-      await compareCancel().catch(console.error);
+    if (!current()) return;
+    if (recording.current !== mine) {
+      // Cancelled before the comparison took the recording.
+      await owner.finish();
       return;
     }
+    recording.current = null;
     try {
       const answer = await compareRun(models.map((model) => model.id));
       if (!current()) return;
@@ -443,8 +462,8 @@ function Compare({ setup, models, refresh }: { setup: Setup; models: ModelView[]
 
   async function cancel() {
     window.clearTimeout(timer.current);
-    const wasRecording = recording.current;
-    recording.current = false;
+    const wasRecording = recording.current !== null;
+    recording.current = null;
     try {
       await compareCancel();
     } catch (reason: unknown) {
@@ -526,8 +545,7 @@ function CompareVoices({ setup, voices, refresh }: { setup: Setup; voices: Model
   const [playing, setPlaying] = useState<string | null>(null);
   const action = useAction(refresh);
   const owner = useRunOwner(() => void ttsCompareCancel().catch(console.error));
-  const cancelled = useRef(false);
-  /** The phone wiped the samples since the run began, also those of an answer still on its way. */
+  /** Cancelled, or the app was left, since the run began: the phone keeps no samples of it. */
   const wiped = useRef(false);
   const playback = useRef(0);
 
@@ -552,7 +570,6 @@ function CompareVoices({ setup, voices, refresh }: { setup: Setup; voices: Model
   }, []);
 
   async function run() {
-    cancelled.current = false;
     wiped.current = false;
     setProblem(null);
     setResult(null);
@@ -560,7 +577,8 @@ function CompareVoices({ setup, voices, refresh }: { setup: Setup; voices: Model
     const current = await owner.start();
     if (!current()) return;
     try {
-      if (!cancelled.current) {
+      // Nothing to start for once it was cancelled or the app was left.
+      if (!wiped.current && !document.hidden) {
         const answer = await ttsCompareRun(voices.map((voice) => voice.id));
         if (!current()) return;
         setResult(wiped.current ? withoutSamples(answer) : answer);
@@ -576,7 +594,6 @@ function CompareVoices({ setup, voices, refresh }: { setup: Setup; voices: Model
   }
 
   function cancel() {
-    cancelled.current = true;
     wiped.current = true;
     forgetSamples();
     // The run then answers with the voices it skipped.

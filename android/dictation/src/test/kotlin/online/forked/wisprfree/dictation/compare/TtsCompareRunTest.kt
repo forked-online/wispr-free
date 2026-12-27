@@ -229,7 +229,8 @@ class MeasureVoiceTest {
 class TtsSampleStoreTest {
     private val player = FakePlayer()
     private val focus = FakeFocus()
-    private val store = TtsSampleStore(player, focus)
+    private var paused = false
+    private val store = TtsSampleStore(player, focus) { paused }
     private val results = mutableListOf<String>()
 
     private class FakePlayer : SpeechPlayer {
@@ -387,6 +388,39 @@ class TtsSampleStoreTest {
         }
         val rows = TtsCompareRun(helper, { store.wants(number) }, { id, it -> store.keep(number, id, it) }).run(listOf("a"))
         assertTrue(rows.single().outcome is TtsCompareOutcome.Measured)
+        assertEquals(listOf<Byte>(0, 0), sample.pcm)
+    }
+
+    /** The app can be left before a run reaches the phone; no pause follows that would wipe its samples. */
+    @Test fun aRunThatBeginsWhilePausedKeepsNoSampleEvenAfterTheAppIsBack() {
+        paused = true
+        val number = store.begin()
+        val rooms = mutableListOf<Int>()
+        val samples = mutableListOf<TtsCompareOutcome.Measured>()
+        val helper = object : TtsHelper {
+            override fun start(modelId: String, room: () -> Int, answer: (TtsCompareOutcome) -> Unit): AutoCloseable {
+                if (modelId == "b") paused = false
+                rooms += room()
+                answer(measured(1, 2).also { samples += it })
+                return AutoCloseable {}
+            }
+        }
+        TtsCompareRun(helper, { store.wants(number) }, { id, sample -> store.keep(number, id, sample) }).run(listOf("a", "b"))
+        assertEquals(listOf(0, 0), rooms)
+        samples.forEach { assertEquals(listOf<Byte>(0, 0), it.pcm) }
+        assertEquals(emptySet<String>(), store.playable(number))
+
+        val next = store.begin()
+        store.keep(next, "a", measured(3, 4))
+        assertEquals("the next run has samples again", setOf("a"), store.playable(next))
+    }
+
+    @Test fun nothingIsKeptWhilePaused() {
+        val number = store.begin()
+        paused = true
+        assertFalse(store.wants(number))
+        val sample = measured(1, 2)
+        store.keep(number, "a", sample)
         assertEquals(listOf<Byte>(0, 0), sample.pcm)
     }
 
