@@ -1,0 +1,311 @@
+package online.forked.wisprfree.dictation.compare
+
+import java.util.concurrent.CopyOnWriteArrayList
+import kotlin.concurrent.thread
+import online.forked.wisprfree.core.TtsEngine
+import online.forked.wisprfree.core.prepareTtsSentences
+import online.forked.wisprfree.dictation.tts.AudioFocus
+import online.forked.wisprfree.dictation.tts.RustSpeechSynthesizer
+import online.forked.wisprfree.dictation.tts.SpeechPlayer
+import online.forked.wisprfree.dictation.tts.SpeechSynthesizer
+import org.junit.Assert.assertArrayEquals
+import org.junit.Assert.assertEquals
+import org.junit.Assert.assertNotSame
+import org.junit.Assert.assertThrows
+import org.junit.Assert.assertTrue
+import org.junit.Assume.assumeTrue
+import org.junit.Test
+
+private const val RATE = 1_000 // two bytes per millisecond
+
+private fun measured(vararg pcm: Byte = byteArrayOf(1, 2)) =
+    TtsCompareOutcome.Measured(900, 230, 1_200, 15_000, 219_000_000, RATE, pcm)
+
+private val TtsCompareOutcome.pcm get() = (this as TtsCompareOutcome.Measured).pcm16.toList()
+
+/** Stands in for the `:compare` process; [answers] decides what each voice does. */
+private class FakeHelper(private val answers: (String, (TtsCompareOutcome) -> Unit) -> Unit) : TtsHelper {
+    val events = CopyOnWriteArrayList<String>()
+    override fun start(modelId: String, answer: (TtsCompareOutcome) -> Unit): AutoCloseable {
+        events += "start $modelId"
+        answers(modelId, answer)
+        return AutoCloseable { events += "end $modelId" }
+    }
+}
+
+class TtsCompareRunTest {
+    private val lines = CopyOnWriteArrayList<String>()
+
+    private fun run(helper: TtsHelper, timeoutMillis: Long = 5_000) = TtsCompareRun(helper, lines::add, timeoutMillis)
+
+    @Test fun runsEachVoiceInOrderAndEndsItsHelperBeforeTheNextStarts() {
+        val helper = FakeHelper { _, answer -> answer(measured()) }
+        val rows = run(helper).run(listOf("b", "a"))
+        assertEquals(listOf("start b", "end b", "start a", "end a"), helper.events)
+        assertEquals(listOf("b", "a"), rows.map { it.modelId })
+        val outcome = rows[0].outcome as TtsCompareOutcome.Measured
+        assertEquals(listOf(900L, 230L, 1_200L, 15_000L), listOf(outcome.loadMs, outcome.ttfaMs, outcome.synthMs, outcome.audioMs))
+        assertEquals(219_000_000L, outcome.peakBytes)
+        assertEquals(RATE, outcome.sampleRate)
+    }
+
+    @Test fun aFailingVoiceFailsOnlyItsOwnRow() {
+        val rows = run(FakeHelper { id, answer ->
+            when (id) {
+                "dies" -> answer(TtsCompareOutcome.Failed)
+                "throws" -> error("binding failed")
+                else -> answer(measured())
+            }
+        }).run(listOf("dies", "throws", "fine"))
+        assertEquals(TtsCompareOutcome.Failed, rows[0].outcome)
+        assertEquals(TtsCompareOutcome.Failed, rows[1].outcome)
+        assertEquals(listOf<Byte>(1, 2), rows[2].outcome.pcm)
+    }
+
+    @Test fun aVoiceThatTakesTooLongFailsAndItsLateSampleIsWiped() {
+        lateinit var late: (TtsCompareOutcome) -> Unit
+        val helper = FakeHelper { id, answer -> if (id == "slow") late = answer else answer(measured()) }
+        val rows = run(helper, timeoutMillis = 30).run(listOf("slow", "fine"))
+        assertEquals(TtsCompareOutcome.Failed, rows[0].outcome)
+        assertTrue(rows[1].outcome is TtsCompareOutcome.Measured)
+        assertEquals(listOf("start slow", "end slow", "start fine", "end fine"), helper.events)
+        val sample = measured()
+        late(sample)
+        assertEquals(listOf<Byte>(0, 0), sample.pcm)
+    }
+
+    @Test fun cancelEndsTheVoiceInProgressAndSkipsTheRest() {
+        lateinit var compare: TtsCompareRun
+        val helper = FakeHelper { id, answer ->
+            if (id == "first") answer(measured()) else thread { compare.cancel() } // never answers
+        }
+        compare = run(helper)
+        val rows = compare.run(listOf("first", "second", "third"))
+        assertEquals(listOf("start first", "end first", "start second", "end second"), helper.events)
+        assertTrue(rows[0].outcome is TtsCompareOutcome.Measured)
+        assertEquals(listOf(TtsCompareOutcome.Skipped, TtsCompareOutcome.Skipped), rows.drop(1).map { it.outcome })
+    }
+
+    @Test fun cancelBeforeTheStartRunsNothing() {
+        val helper = FakeHelper { _, _ -> error("must not run") }
+        val rows = run(helper).apply { cancel() }.run(listOf("a"))
+        assertEquals(listOf(TtsCompareOutcome.Skipped), rows.map { it.outcome })
+        assertTrue(helper.events.isEmpty())
+    }
+
+    @Test fun aHelperThatCannotBeEndedDoesNotLoseTheResults() {
+        val helper = object : TtsHelper {
+            override fun start(modelId: String, answer: (TtsCompareOutcome) -> Unit): AutoCloseable {
+                answer(measured())
+                return AutoCloseable { error("unbind failed") }
+            }
+        }
+        val rows = run(helper).run(listOf("a", "b"))
+        assertTrue(rows.all { it.outcome is TtsCompareOutcome.Measured })
+        assertEquals(2, lines.count { "IllegalStateException" in it })
+    }
+
+    @Test fun logsHoldNumbersButNoSample() {
+        run(FakeHelper { _, answer -> answer(measured(77, 88)) }).run(listOf("a"))
+        assertTrue(lines.single(), "synthMs=1200" in lines.single())
+        assertTrue(lines.single(), "77" !in lines.single())
+    }
+}
+
+/** Says [chunks] one after the other; [clock] moves on with every step, as time would. */
+private class FakeVoice(private val clock: LongArray, private vararg val chunks: ByteArray) : SpeechSynthesizer {
+    override val modelId = "fake"
+    override val sampleRate = RATE
+    override val numSpeakers = 3
+    val asked = mutableListOf<Triple<String, Float, Int>>()
+    var closed = 0
+    override fun synthesizePcm16(text: String, speed: Float, sid: Int): ByteArray {
+        asked += Triple(text, speed, sid)
+        clock[0] += 100_000_000L
+        return chunks[asked.size - 1]
+    }
+    override fun close() { closed++ }
+}
+
+class MeasureVoiceTest {
+    private val clock = longArrayOf(0)
+
+    private fun measure(voice: FakeVoice, speaker: Int = 0, maxBytes: Int = 1_000) = measureVoice(
+        load = { clock[0] += 700_000_000L; voice },
+        sentences = listOf("One.", "Two.", "Three."),
+        speaker = speaker,
+        maxBytes = maxBytes,
+        nanos = { clock[0] },
+    )
+
+    @Test fun timesLoadingTheFirstAudioAndAllOfIt() {
+        val chunks = arrayOf(ByteArray(0), byteArrayOf(1, 2, 3, 4), byteArrayOf(5, 6))
+        val voice = FakeVoice(clock, *chunks)
+        val speech = measure(voice, speaker = 2)
+        assertEquals(700, speech.loadMs)
+        assertEquals("the first sentence made no sound", 200, speech.ttfaMs)
+        assertEquals(300, speech.synthMs)
+        assertEquals(3, speech.audioMs)
+        assertEquals(RATE, speech.sampleRate)
+        assertArrayEquals(byteArrayOf(1, 2, 3, 4, 5, 6), speech.pcm16)
+        assertEquals(listOf("One.", "Two.", "Three.").map { Triple(it, 1f, 2) }, voice.asked)
+        assertEquals(1, voice.closed)
+        assertTrue("the pieces are wiped", chunks.all { piece -> piece.all { it == 0.toByte() } })
+    }
+
+    @Test fun theSampleIsCappedButTheLengthCountsAllOfIt() {
+        val speech = measure(FakeVoice(clock, ByteArray(400) { 1 }, ByteArray(400) { 2 }, ByteArray(400) { 3 }), maxBytes = 601)
+        assertEquals("whole frames only", 600, speech.pcm16.size)
+        assertEquals(600, speech.audioMs)
+        assertEquals(2.toByte(), speech.pcm16.last())
+    }
+
+    @Test fun aSpeakerTheVoiceDoesNotHaveBecomesTheFirst() {
+        for (speaker in listOf(3, -1)) {
+            val voice = FakeVoice(clock, byteArrayOf(1, 2), byteArrayOf(1, 2), byteArrayOf(1, 2))
+            measure(voice, speaker)
+            assertTrue(voice.asked.all { it.third == 0 })
+        }
+    }
+
+    @Test fun aSilentVoiceIsAFailureAndIsStillClosed() {
+        val voice = FakeVoice(clock, ByteArray(0), ByteArray(0), ByteArray(0))
+        assertThrows(IllegalStateException::class.java) { measure(voice) }
+        assertEquals(1, voice.closed)
+    }
+
+    @Test fun theSampleTextIsAlreadyClean() {
+        val sentences = prepareTtsSentences(TTS_SAMPLE_TEXT, true)
+        assertTrue(sentences.size >= 3)
+        assertEquals(TTS_SAMPLE_TEXT, sentences.joinToString(" "))
+    }
+
+    /** Runs only with `WISPR_TTS_ROOT=<models root>` and `WISPR_TTS_IDS=<id>,<id>`. */
+    @Test fun realVoicesSpeakTheSample() {
+        val root = System.getenv("WISPR_TTS_ROOT")
+        val ids = System.getenv("WISPR_TTS_IDS")
+        assumeTrue(root != null && ids != null)
+        for (id in ids!!.split(",")) {
+            val speech = measureVoice({ RustSpeechSynthesizer(TtsEngine.loadModel(root!!, id)) }, prepareTtsSentences(TTS_SAMPLE_TEXT, true), 0)
+            println("$id $speech")
+            assertTrue("about 15 s", speech.audioMs in 11_000..21_000)
+            assertTrue(speech.ttfaMs in 1..speech.synthMs)
+            assertTrue(speech.pcm16.any { it != 0.toByte() })
+        }
+    }
+}
+
+class TtsSampleStoreTest {
+    private val player = FakePlayer()
+    private val focus = FakeFocus()
+    private val store = TtsSampleStore(player, focus)
+    private val results = mutableListOf<String>()
+
+    private class FakePlayer : SpeechPlayer {
+        val played = mutableListOf<ByteArray>()
+        var done: ((Boolean) -> Unit)? = null
+        var stops = 0
+        override fun play(pcm16: ByteArray, sampleRate: Int, done: (Boolean) -> Unit) {
+            assertEquals(RATE, sampleRate)
+            played += pcm16
+            this.done = done
+        }
+        override fun stop() { stops++ }
+        override fun pause() = Unit
+        override fun resume() = Unit
+        override fun duck(on: Boolean) = Unit
+        override fun shutdown() = Unit
+    }
+
+    private class FakeFocus : AudioFocus {
+        var granted = true
+        var held = false
+        override fun request() = granted.also { held = it }
+        override fun abandon() { held = false }
+    }
+
+    private fun play(id: String) = store.play(id) { results += "$id $it" }
+
+    private fun filled(vararg samples: Pair<String, TtsCompareOutcome>) =
+        store.keep(store.begin(), samples.map { TtsCompareRow(it.first, it.second) })
+
+    @Test fun playsACopyAndSaysWhenItWasHeard() {
+        val sample = measured(1, 2)
+        filled("a" to sample, "b" to TtsCompareOutcome.Failed)
+        play("a")
+        assertTrue(focus.held)
+        assertNotSame("the player wipes what it gets", sample.pcm16, player.played.single())
+        assertEquals(listOf<Byte>(1, 2), player.played.single().toList())
+        assertTrue(results.isEmpty())
+        player.done!!(true)
+        assertEquals(listOf("a true"), results)
+        assertTrue("the output is freed", player.stops > 0 && !focus.held)
+        play("a")
+        player.done!!(false)
+        assertEquals(listOf("a true", "a false"), results)
+    }
+
+    @Test fun anotherSampleCutsTheOneThatPlays() {
+        filled("a" to measured(1, 1), "b" to measured(2, 2))
+        play("a")
+        val first = player.done!!
+        play("b")
+        assertEquals(listOf("a true"), results)
+        first(false) // too late to count
+        assertEquals(listOf("a true"), results)
+        assertTrue(focus.held)
+    }
+
+    @Test fun silenceKeepsTheSamplesAndStopWipesThem() {
+        val sample = measured(1, 2)
+        filled("a" to sample)
+        play("a")
+        store.silence()
+        assertEquals(listOf("a true"), results)
+        play("a")
+        store.stop()
+        assertEquals(listOf("a true", "a true"), results)
+        assertEquals(listOf<Byte>(0, 0), sample.pcm)
+        play("a")
+        assertEquals("nothing left to play", "a false", results.last())
+        assertEquals(2, player.played.size)
+    }
+
+    @Test fun aNewRunWipesTheOldSamplesAndAnOldRunCannotAddAny() {
+        val old = measured(1, 2)
+        filled("a" to old)
+        val first = store.begin()
+        assertEquals(listOf<Byte>(0, 0), old.pcm)
+        val second = store.begin()
+        val stale = measured(3, 4)
+        store.keep(first, listOf(TtsCompareRow("a", stale)))
+        assertEquals(listOf<Byte>(0, 0), stale.pcm)
+        val fresh = measured(5, 6)
+        store.keep(second, listOf(TtsCompareRow("a", fresh)))
+        assertEquals(listOf<Byte>(5, 6), fresh.pcm)
+    }
+
+    @Test fun leavingTheScreenDuringARunDropsItsSamplesButAPauseDoesNot() {
+        val paused = measured(1, 2)
+        val running = store.begin()
+        store.wipe()
+        store.keep(running, listOf(TtsCompareRow("a", paused)))
+        assertEquals(listOf<Byte>(1, 2), paused.pcm)
+        store.wipe()
+        assertEquals(listOf<Byte>(0, 0), paused.pcm)
+
+        val left = measured(1, 2)
+        val abandoned = store.begin()
+        store.stop()
+        store.keep(abandoned, listOf(TtsCompareRow("a", left)))
+        assertEquals(listOf<Byte>(0, 0), left.pcm)
+    }
+
+    @Test fun aRefusedOutputPlaysNothing() {
+        filled("a" to measured())
+        focus.granted = false
+        play("a")
+        assertEquals(listOf("a false"), results)
+        assertTrue(player.played.isEmpty())
+    }
+}

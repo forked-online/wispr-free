@@ -3,8 +3,9 @@ import { invoke } from "@tauri-apps/api/core";
 import {
   activateModel, aiSettings, ApiError, cancelDownload, checkHfModel, clearAiKey, deleteModel, deleteProfile, downloadModel,
   hasAiKey, isApiError, keepScreenOn, listModels, onDownloadProgress, openSettings, requestMicrophone, saveAiKey,
-  saveProfile, setActiveProfile, setAiEnabled, setAiProvider, saveTtsSettings, storageUsed, systemStatus, testAiKey, ttsSettings,
-  type AiKeyTestResult, type AiSettings, type DownloadProgress, type ModelView, type SystemStatus, type TtsSettings,
+  saveProfile, setActiveProfile, setAiEnabled, setAiProvider, saveTtsSettings, storageUsed, systemStatus, testAiKey, ttsCompareCancel,
+  ttsComparePlay, ttsCompareRun, ttsCompareStop, ttsSettings,
+  type AiKeyTestResult, type AiSettings, type DownloadProgress, type ModelView, type SystemStatus, type TtsCompareRun, type TtsSettings,
 } from "./api";
 import aiKeyTestFixture from "../fixtures/ai-key-test.json";
 import aiProfilesFixture from "../fixtures/ai-profiles.json";
@@ -136,6 +137,29 @@ describe("typed model API", () => {
     await saveTtsSettings(voiceSettings);
     expect(vi.mocked(invoke).mock.calls).toEqual([
       ["tts_settings", undefined], ["save_tts_settings", { settings: voiceSettings }],
+    ]);
+  });
+
+  it("compares voices with the Tauri command names and arguments", async () => {
+    const run = {
+      rows: [
+        { outcome: "measured", id: "a", loadMs: 384, ttfaMs: 233, synthMs: 977, audioMs: 16715, peakBytes: null },
+        { outcome: "failed", id: "b" },
+        { outcome: "skipped", id: "c" },
+      ],
+    } satisfies TtsCompareRun;
+    vi.mocked(invoke).mockResolvedValueOnce(run).mockResolvedValue(undefined);
+    await expect(ttsCompareRun(["a", "b", "c"])).resolves.toEqual(run);
+    await ttsComparePlay("a");
+    await ttsCompareStop({ keep: true });
+    await ttsCompareStop();
+    await ttsCompareCancel();
+    expect(vi.mocked(invoke).mock.calls).toEqual([
+      ["tts_compare_run", { ids: ["a", "b", "c"] }],
+      ["tts_compare_play", { id: "a" }],
+      ["tts_compare_stop", { keep: true }],
+      ["tts_compare_stop", { keep: false }],
+      ["tts_compare_cancel", undefined],
     ]);
   });
 

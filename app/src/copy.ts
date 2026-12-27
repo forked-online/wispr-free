@@ -84,7 +84,21 @@ export const ramText = (available: number | null, total: number | null): string 
 export const memoryText = (need: MemoryNeed): string =>
   need.measured ? `about ${formatBytes(need.bytes)}, measured on your phone` : `at least ${formatBytes(need.bytes)}`;
 
-export const MEASURE_HINT = "Compare models to measure it";
+export const MEASURE_HINT: Record<ModelKind, string> = {
+  stt: "Compare models to measure it",
+  tts: "Compare voices to measure it",
+};
+
+/** How fast a voice speaks; null when it was never measured or made no audio. */
+export function voiceSpeed(synthMs: number | undefined, audioMs: number | undefined): { rtf: string; text: string; slow: boolean } | null {
+  if (synthMs === undefined || !audioMs) return null;
+  const times = audioMs / Math.max(synthMs, 1);
+  const slow = synthMs > audioMs;
+  const text = slow ? "slower than speech"
+    : times < 1.1 ? "about as fast as speech"
+      : `${times >= 10 ? Math.floor(times) : times.toFixed(1).replace(".0", "")}× faster than speech`;
+  return { rtf: `${(synthMs / audioMs).toFixed(2)}×`, text, slow };
+}
 
 export const memoryWarning = (available: number, need: MemoryNeed): string =>
   `Your phone has ${formatBytes(available)} free; this model needs about ${formatBytes(need.bytes)}. It may be slow or close other apps.`;
@@ -187,7 +201,10 @@ export function deleteText(model: ModelView): string {
     : `Deleting ${name} stops dictation until you choose another model. It ${frees}`;
 }
 
-export const COMPARE_VOICES_LATER = "Comparing voices on your phone comes in a later update.";
+export const COMPARE_VOICES =
+  "Each voice on your phone speaks the same short text, one after another; no microphone needed. Then listen to each one. The samples are deleted when you leave.";
+export const VOICE_SLOW = "It will pause between sentences on this phone.";
+export const SAMPLE_PROBLEM = "The sample didn’t play. Run the benchmark again to hear it.";
 export const READ_ALOUD_HOW =
   "Select text in any app and tap Speak. Or share it to Speak with Wispr or Add to Wispr queue.";
 

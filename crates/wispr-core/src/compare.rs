@@ -1,6 +1,6 @@
 //! Numbers from "Compare on your phone" (#93). Never the text: only times and memory.
 
-use serde::{Deserialize, Serialize};
+use serde::{de::DeserializeOwned, Deserialize, Serialize};
 use std::fs::{self, File};
 use std::io::Read;
 use std::path::Path;
@@ -27,14 +27,23 @@ pub struct Measurement {
 const MAX_RESULTS_BYTES: u64 = 64 * 1024;
 
 #[derive(Deserialize, Serialize)]
-struct ResultsFile {
+struct ResultsFile<T> {
     version: u32,
-    results: Vec<Measurement>,
+    results: Vec<T>,
 }
 
 /// A missing, oversized, broken or unknown-version file counts as no measurements.
 pub fn load(root: &Path) -> Vec<Measurement> {
-    let path = root.join(RESULTS_FILE);
+    load_results(root, RESULTS_FILE, |m: &Measurement| &m.id)
+}
+
+/// Shared with `tts_compare`, which keeps other numbers in its own file.
+pub(crate) fn load_results<T: DeserializeOwned>(
+    root: &Path,
+    name: &str,
+    id: impl Fn(&T) -> &str,
+) -> Vec<T> {
+    let path = root.join(name);
     let Ok(metadata) = fs::symlink_metadata(&path) else {
         return Vec::new();
     };
@@ -45,21 +54,31 @@ pub fn load(root: &Path) -> Vec<Measurement> {
     if let Err(error) =
         File::open(&path).and_then(|file| file.take(MAX_RESULTS_BYTES).read_to_string(&mut json))
     {
-        eprintln!("Could not read {RESULTS_FILE}: {error}");
+        eprintln!("Could not read {name}: {error}");
         return Vec::new();
     }
-    match serde_json::from_str::<ResultsFile>(&json) {
+    match serde_json::from_str::<ResultsFile<T>>(&json) {
         Ok(file)
             if file.version == 1
                 && file
                     .results
                     .iter()
-                    .all(|m| ModelId::try_from(m.id.clone()).is_ok()) =>
+                    .all(|m| ModelId::try_from(id(m).to_owned()).is_ok()) =>
         {
             file.results
         }
         _ => Vec::new(),
     }
+}
+
+pub(crate) fn save_results<T: Serialize>(root: &Path, name: &str, results: Vec<T>) -> Result<()> {
+    let bytes = serde_json::to_vec(&ResultsFile {
+        version: 1,
+        results,
+    })
+    .map_err(|error| CoreError::InvalidManifest(error.to_string()))?;
+    fs::create_dir_all(root)?;
+    crate::install::atomic_write(&root.join(name), &bytes)
 }
 
 /// Keeps one measurement per model: a new one replaces the old, a failed model loses its old one.
@@ -69,13 +88,7 @@ pub fn record(root: &Path, measured: &[Measurement], failed: &[&str]) -> Result<
         !failed.contains(&old.id.as_str()) && !measured.iter().any(|new| new.id == old.id)
     });
     results.extend_from_slice(measured);
-    let bytes = serde_json::to_vec(&ResultsFile {
-        version: 1,
-        results,
-    })
-    .map_err(|error| CoreError::InvalidManifest(error.to_string()))?;
-    fs::create_dir_all(root)?;
-    crate::install::atomic_write(&root.join(RESULTS_FILE), &bytes)
+    save_results(root, RESULTS_FILE, results)
 }
 
 /// The speech-to-text model to suggest; see [`recommend_for`].
@@ -105,15 +118,18 @@ pub fn recommend_for<'a>(
                 .iter()
                 .any(|m| m.id == entry.id().as_str() && m.transcribe_ms <= m.audio_ms)
         })
-        .max_by_key(|entry| {
-            let accuracy = match entry.tier() {
-                Tier::High => 2,
-                Tier::Standard => 1,
-                Tier::Lite => 0,
-            };
-            (accuracy, entry.recommend_min_ram_bytes())
-        })
+        .max_by_key(|entry| rank(entry))
         .or_else(|| manifest.recommend_for(kind, total_ram_bytes))
+}
+
+/// How the list ranks a model: by tier, then by RAM threshold.
+pub(crate) fn rank(entry: &ModelEntry) -> (u8, Option<u64>) {
+    let tier = match entry.tier() {
+        Tier::High => 2,
+        Tier::Standard => 1,
+        Tier::Lite => 0,
+    };
+    (tier, entry.recommend_min_ram_bytes())
 }
 
 #[cfg(test)]

@@ -346,7 +346,7 @@ pub struct InstalledModel {
     /// One of the drawings the overlay has (`bird`, `moon`, `deva`, `tamil`, `globe`).
     pub icon: Option<String>,
     pub testing: bool,
-    /// Transcription time from the last "Compare on your phone".
+    /// Time the last "Compare on your phone" took to transcribe or, for a voice, to speak.
     pub measured_ms: Option<u64>,
     pub active: bool,
 }
@@ -366,10 +366,18 @@ pub fn installed_models(root: String) -> Vec<InstalledModel> {
     models
 }
 
-/// Downloaded voices, in the same order. `measured_ms` is always `None`: Compare has no voices yet.
+/// Downloaded voices, in the same order.
 #[uniffi::export]
 pub fn installed_tts_models(root: String) -> Vec<InstalledModel> {
-    installed_of(root, ModelKind::Tts)
+    let measured = wispr_core::tts_compare::load(Path::new(&root));
+    let mut models = installed_of(root, ModelKind::Tts);
+    for model in &mut models {
+        model.measured_ms = measured
+            .iter()
+            .find(|m| m.id == model.id)
+            .map(|m| m.synth_ms);
+    }
+    models
 }
 
 fn installed_of(root: String, kind: ModelKind) -> Vec<InstalledModel> {
@@ -869,7 +877,7 @@ mod tests {
         install(root.path(), "b-voice", a_voice());
         activate_model(path.clone(), "moonshine-tiny-en-v2".into()).unwrap();
         activate_tts_model(path.clone(), "supertonic-tts-int8".into()).unwrap();
-        // Compare measures speech-to-text only; a stray number must not reach a voice.
+        // Each kind has its own results; a stray number must not reach the other.
         wispr_core::compare::record(
             root.path(),
             &[wispr_core::compare::Measurement {
@@ -880,6 +888,22 @@ mod tests {
                 audio_ms: 3,
                 date: 0,
             }],
+            &[],
+        )
+        .unwrap();
+        wispr_core::tts_compare::record(
+            root.path(),
+            &["b-voice", "moonshine-tiny-en-v2"].map(|id| {
+                wispr_core::tts_compare::TtsMeasurement {
+                    id: id.into(),
+                    load_ms: 1,
+                    ttfa_ms: 2,
+                    synth_ms: 1_200,
+                    audio_ms: 15_000,
+                    peak_bytes: None,
+                    date: 0,
+                }
+            }),
             &[],
         )
         .unwrap();
@@ -896,14 +920,19 @@ mod tests {
                     None,
                     true
                 ),
-                ("b-voice".to_owned(), "b-voice".to_owned(), None, false),
+                (
+                    "b-voice".to_owned(),
+                    "b-voice".to_owned(),
+                    Some(1_200),
+                    false
+                ),
             ]
         );
         let stt: Vec<_> = installed_models(path.clone())
             .into_iter()
-            .map(|m| (m.id, m.active))
+            .map(|m| (m.id, m.measured_ms, m.active))
             .collect();
-        assert_eq!(stt, [("moonshine-tiny-en-v2".to_owned(), true)]);
+        assert_eq!(stt, [("moonshine-tiny-en-v2".to_owned(), None, true)]);
         assert_eq!(
             active_tts_model(path.clone()).as_deref(),
             Some("supertonic-tts-int8")

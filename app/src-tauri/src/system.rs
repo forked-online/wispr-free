@@ -178,7 +178,7 @@ pub(crate) mod platform {
     use wispr_core::rewrite::Provider;
 
     use super::{AiKeyTestResult, Microphone, OpenTab, SettingsTarget, SystemStatus};
-    use crate::compare::CompareRun;
+    use crate::compare::{CompareRun, TtsCompareRun};
     use crate::error::{ApiError, ApiResult, ErrorKind};
 
     #[derive(Deserialize)]
@@ -268,6 +268,22 @@ pub(crate) mod platform {
     pub async fn compare_cancel(app: &AppHandle) -> ApiResult<()> {
         call(app, "compareCancel", json!({})).await
     }
+
+    pub async fn tts_compare_run(app: &AppHandle, ids: &[String]) -> ApiResult<TtsCompareRun> {
+        call(app, "ttsCompareRun", json!({ "ids": ids })).await
+    }
+
+    pub async fn tts_compare_play(app: &AppHandle, id: &str) -> ApiResult<()> {
+        call(app, "ttsComparePlay", json!({ "id": id })).await
+    }
+
+    pub async fn tts_compare_stop(app: &AppHandle, keep: bool) -> ApiResult<()> {
+        call(app, "ttsCompareStop", json!({ "keep": keep })).await
+    }
+
+    pub async fn tts_compare_cancel(app: &AppHandle) -> ApiResult<()> {
+        call(app, "ttsCompareCancel", json!({})).await
+    }
 }
 
 #[cfg(not(target_os = "android"))]
@@ -277,7 +293,7 @@ pub(crate) mod platform {
     use wispr_core::rewrite::Provider;
 
     use super::{AiKeyTestResult, Microphone, Platform, SettingsTarget, SystemStatus};
-    use crate::compare::CompareRun;
+    use crate::compare::{CompareRun, TtsCompareRun};
     use crate::error::{ApiError, ApiResult, ErrorKind};
 
     pub fn desktop_status() -> SystemStatus {
@@ -352,6 +368,22 @@ pub(crate) mod platform {
     }
 
     pub async fn compare_cancel(_app: &AppHandle) -> ApiResult<()> {
+        Err(unsupported())
+    }
+
+    pub async fn tts_compare_run(_app: &AppHandle, _ids: &[String]) -> ApiResult<TtsCompareRun> {
+        Err(unsupported())
+    }
+
+    pub async fn tts_compare_play(_app: &AppHandle, _id: &str) -> ApiResult<()> {
+        Err(unsupported())
+    }
+
+    pub async fn tts_compare_stop(_app: &AppHandle, _keep: bool) -> ApiResult<()> {
+        Err(unsupported())
+    }
+
+    pub async fn tts_compare_cancel(_app: &AppHandle) -> ApiResult<()> {
         Err(unsupported())
     }
 }

@@ -37,9 +37,15 @@ pub struct ModelView {
     recommended: bool,
     /// False for a downloaded model that the current list no longer offers.
     in_catalog: bool,
-    /// Transcription time of the last "Compare on your phone" run, if any.
+    /// Time the last "Compare on your phone" run took to transcribe or, for a voice, to speak.
     #[serde(skip_serializing_if = "Option::is_none")]
     measured_ms: Option<u64>,
+    /// Voices only: length of the speech made in `measured_ms`.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    measured_audio_ms: Option<u64>,
+    /// Voices only: time to the first audio.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    measured_ttfa_ms: Option<u64>,
     /// Peak memory of the last Compare run; absent when not measured or not reported.
     #[serde(skip_serializing_if = "Option::is_none")]
     peak_bytes: Option<u64>,
@@ -106,15 +112,24 @@ impl ModelsState {
     /// For Compare, which transcribes. Ids come from the WebView: each must be a speech-to-text
     /// model installed on this phone.
     pub(crate) fn installed_ids(&self, raw: &[String]) -> ApiResult<Vec<String>> {
+        self.installed_of(ModelKind::Stt, raw)
+    }
+
+    /// The same for the comparison of voices.
+    pub(crate) fn installed_tts_ids(&self, raw: &[String]) -> ApiResult<Vec<String>> {
+        self.installed_of(ModelKind::Tts, raw)
+    }
+
+    fn installed_of(&self, kind: ModelKind, raw: &[String]) -> ApiResult<Vec<String>> {
         let (store, manifest) = (ModelStore::new(&self.root), self.catalog());
         raw.iter()
             .map(|raw| {
                 let id = installed_or_listed_id(&store, &manifest, raw)?;
                 match store.entry(&manifest, &id) {
-                    Some(entry) if entry.kind() == ModelKind::Stt => Ok(id.to_string()),
+                    Some(entry) if entry.kind() == kind => Ok(id.to_string()),
                     _ => Err(ApiError {
                         kind: ErrorKind::NotInstalled,
-                        message: "not a downloaded speech-to-text model".into(),
+                        message: "not a downloaded model of this kind".into(),
                     }),
                 }
             })
@@ -257,16 +272,9 @@ fn list_models_at(
             .map(|entry| entry.id().clone())
     };
     let active = [active(ModelKind::Stt), active(ModelKind::Tts)];
-    let measured = wispr_core::compare::load(root);
-    // Compare only transcribes so far, so its results say nothing about a voice (#138).
-    let results = |kind| match kind {
-        ModelKind::Stt => measured.as_slice(),
-        ModelKind::Tts => &[],
-    };
+    let speech = wispr_core::compare::load(root);
+    let voices = wispr_core::tts_compare::load(root);
     let bundled = ModelManifest::bundled()?;
-    let recommended = [ModelKind::Stt, ModelKind::Tts].map(|kind| {
-        wispr_core::compare::recommend_for(manifest, kind, ram, results(kind)).map(ModelEntry::id)
-    });
     let installed: Vec<ModelEntry> = store
         .installed(manifest)
         .iter()
@@ -275,23 +283,33 @@ fn list_models_at(
     let on_phone = |id: &ModelId| installed.iter().find(|entry| entry.id() == id);
     // A list that reuses an installed id for the other kind means a different model. The one on
     // the phone is what runs, so it is shown, as one the list dropped, until it is deleted.
-    let listed: Vec<&ModelEntry> = manifest
-        .models()
-        .iter()
-        .filter(|entry| on_phone(entry.id()).is_none_or(|own| own.kind() == entry.kind()))
-        .collect();
+    let visible = manifest
+        .clone()
+        .filtered(|entry| on_phone(entry.id()).is_none_or(|own| own.kind() == entry.kind()));
+    let listed = visible.models();
+    // Only among those, or a hidden winner would leave its kind without a recommendation.
+    let recommended = [
+        wispr_core::compare::recommend(&visible, ram, &speech),
+        wispr_core::tts_compare::recommend(&visible, ram, &voices),
+    ]
+    .map(|entry| entry.map(ModelEntry::id));
     let dropped = installed
         .iter()
         .filter(|own| !listed.iter().any(|entry| entry.id() == own.id()));
     listed
         .iter()
-        .map(|entry| (*entry, true))
+        .map(|entry| (entry, true))
         .chain(dropped.map(|entry| (entry, false)))
         .map(|(entry, in_catalog)| {
             let own = on_phone(entry.id());
-            let result = results(entry.kind())
+            // Each kind has its own results; the other's say nothing about a model.
+            let id = entry.id().as_str();
+            let speech = speech
                 .iter()
-                .find(|m| m.id == entry.id().as_str());
+                .find(|m| entry.kind() == ModelKind::Stt && m.id == id);
+            let voice = voices
+                .iter()
+                .find(|m| entry.kind() == ModelKind::Tts && m.id == id);
             let state = if active.iter().flatten().any(|id| id == entry.id()) {
                 ModelState::Active
             } else if own.is_some() {
@@ -322,8 +340,13 @@ fn list_models_at(
                 state,
                 recommended: in_catalog && recommended.contains(&Some(entry.id())),
                 in_catalog,
-                measured_ms: result.map(|m| m.transcribe_ms),
-                peak_bytes: result.and_then(|m| m.peak_bytes),
+                measured_ms: speech
+                    .map(|m| m.transcribe_ms)
+                    .or(voice.map(|m| m.synth_ms)),
+                measured_audio_ms: voice.map(|m| m.audio_ms),
+                measured_ttfa_ms: voice.map(|m| m.ttfa_ms),
+                peak_bytes: speech
+                    .map_or_else(|| voice.and_then(|m| m.peak_bytes), |m| m.peak_bytes),
             })
         })
         .collect()
@@ -413,6 +436,8 @@ fn hf_preview(entry: &ModelEntry) -> CoreResult<HfPreview> {
             recommended: false,
             in_catalog: false,
             measured_ms: None,
+            measured_audio_ms: None,
+            measured_ttfa_ms: None,
             peak_bytes: None,
         },
         repo: entry
@@ -702,7 +727,15 @@ mod tests {
 
     /// The ids `list_models` marks as active, and those it marks as recommended.
     fn marked(root: &std::path::Path, manifest: &ModelManifest) -> (Vec<String>, Vec<String>) {
-        let views = list_models_at(root, manifest, 0).expect("views");
+        marked_with(root, manifest, 0)
+    }
+
+    fn marked_with(
+        root: &std::path::Path,
+        manifest: &ModelManifest,
+        ram: u64,
+    ) -> (Vec<String>, Vec<String>) {
+        let views = list_models_at(root, manifest, ram).expect("views");
         let ids = |keep: &dyn Fn(&ModelView) -> bool| {
             views
                 .iter()
@@ -825,6 +858,18 @@ mod tests {
             assert_eq!(
                 (ready.kind, ready.state, ready.recommended, ready.in_catalog),
                 (kind, ModelState::Ready, false, false),
+                "{reused}"
+            );
+            // The list's own entry is hidden, so the best one that can be seen gets the badge.
+            let runner_up = if kind == ModelKind::Tts {
+                "small-lite"
+            } else {
+                "voice-one"
+            };
+            assert!(
+                marked_with(root.path(), &new, 7)
+                    .1
+                    .contains(&runner_up.to_owned()),
                 "{reused}"
             );
 
@@ -972,7 +1017,7 @@ mod tests {
     }
 
     #[test]
-    fn compare_takes_speech_to_text_models_only() {
+    fn each_comparison_takes_installed_models_of_its_own_kind_only() {
         let root = tempfile::tempdir().expect("temp dir");
         install_test_model(root.path(), "small-lite");
         install_test_model(root.path(), "voice-one");
@@ -995,6 +1040,24 @@ mod tests {
                 .kind,
             ErrorKind::NotInstalled
         );
+        assert_eq!(
+            state.installed_tts_ids(&["voice-one".into()]).expect("tts"),
+            ["voice-one"]
+        );
+        for (wrong, kind) in [
+            ("small-lite", ErrorKind::NotInstalled),
+            ("voice-two", ErrorKind::NotInstalled),
+            ("../x", ErrorKind::UnknownModel),
+        ] {
+            assert_eq!(
+                state
+                    .installed_tts_ids(&["voice-one".into(), wrong.into()])
+                    .expect_err("not an installed voice")
+                    .kind,
+                kind,
+                "{wrong}"
+            );
+        }
     }
 
     #[test]
@@ -1224,6 +1287,57 @@ mod tests {
             .expect("json")
             .get("peakBytes")
             .is_none());
+    }
+
+    #[test]
+    fn a_measured_voice_shows_its_own_numbers_and_beats_the_ram_guess() {
+        let root = tempfile::tempdir().expect("temp dir");
+        let manifest = manifest_with_voices();
+        let measured = |id: &str| wispr_core::tts_compare::TtsMeasurement {
+            id: id.into(),
+            load_ms: 700,
+            ttfa_ms: 230,
+            synth_ms: 1_200,
+            audio_ms: 15_000,
+            peak_bytes: Some(9),
+            date: 1,
+        };
+        // A stray number for a speech-to-text model must not reach it.
+        wispr_core::tts_compare::record(
+            root.path(),
+            &[measured("voice-two"), measured("small-standard")],
+            &[],
+        )
+        .expect("record");
+        let views = list_models_at(root.path(), &manifest, 0).expect("views");
+        let json = |id: &str| {
+            let view = views.iter().find(|view| view.id == id).expect("listed");
+            serde_json::to_value(view).expect("json")
+        };
+        let voice = json("voice-two");
+        assert_eq!(
+            [
+                &voice["measuredMs"],
+                &voice["measuredAudioMs"],
+                &voice["measuredTtfaMs"],
+                &voice["peakBytes"]
+            ],
+            [1_200, 15_000, 230, 9]
+        );
+        for id in ["small-standard", "voice-one"] {
+            for key in [
+                "measuredMs",
+                "measuredAudioMs",
+                "measuredTtfaMs",
+                "peakBytes",
+            ] {
+                assert!(json(id).get(key).is_none(), "{id} {key}");
+            }
+        }
+        assert_eq!(
+            marked(root.path(), &manifest).1,
+            ["small-lite", "voice-two"]
+        );
     }
 
     #[test]

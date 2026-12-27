@@ -6,6 +6,7 @@ use std::path::Path;
 use std::time::{SystemTime, UNIX_EPOCH};
 use tauri::{AppHandle, State};
 use wispr_core::compare::{self as core_compare, Measurement};
+use wispr_core::tts_compare::{self as core_tts_compare, TtsMeasurement};
 use wispr_core::Result as CoreResult;
 
 use crate::error::ApiResult;
@@ -40,6 +41,62 @@ pub enum CompareRow {
     Skipped { id: String },
 }
 
+/// What `SystemPlugin.ttsCompareRun` answers (#138). The samples stay in Kotlin, in memory.
+#[derive(Clone, Debug, Eq, PartialEq, Deserialize, Serialize)]
+#[serde(rename_all = "camelCase")]
+pub struct TtsCompareRun {
+    rows: Vec<TtsCompareRow>,
+}
+
+#[derive(Clone, Debug, Eq, PartialEq, Deserialize, Serialize)]
+#[serde(
+    tag = "outcome",
+    rename_all = "camelCase",
+    rename_all_fields = "camelCase"
+)]
+pub enum TtsCompareRow {
+    Measured {
+        id: String,
+        load_ms: u64,
+        ttfa_ms: u64,
+        synth_ms: u64,
+        audio_ms: u64,
+        peak_bytes: Option<u64>,
+    },
+    /// The helper process crashed, timed out or reported an error.
+    Failed { id: String },
+    /// Cancelled before this voice was done.
+    Skipped { id: String },
+}
+
+fn save_tts_numbers(root: &Path, run: &TtsCompareRun, now: u64) -> CoreResult<()> {
+    let mut measured = Vec::new();
+    let mut failed = Vec::new();
+    for row in &run.rows {
+        match row {
+            TtsCompareRow::Measured {
+                id,
+                load_ms,
+                ttfa_ms,
+                synth_ms,
+                audio_ms,
+                peak_bytes,
+            } => measured.push(TtsMeasurement {
+                id: id.clone(),
+                load_ms: *load_ms,
+                ttfa_ms: *ttfa_ms,
+                synth_ms: *synth_ms,
+                audio_ms: *audio_ms,
+                peak_bytes: *peak_bytes,
+                date: now,
+            }),
+            TtsCompareRow::Failed { id } => failed.push(id.as_str()),
+            TtsCompareRow::Skipped { .. } => {}
+        }
+    }
+    core_tts_compare::record(root, &measured, &failed)
+}
+
 fn save_numbers(root: &Path, run: &CompareRun, now: u64) -> CoreResult<()> {
     let mut measured = Vec::new();
     let mut failed = Vec::new();
@@ -66,6 +123,12 @@ fn save_numbers(root: &Path, run: &CompareRun, now: u64) -> CoreResult<()> {
     core_compare::record(root, &measured, &failed)
 }
 
+fn seconds_since_1970() -> u64 {
+    SystemTime::now()
+        .duration_since(UNIX_EPOCH)
+        .map_or(0, |since| since.as_secs())
+}
+
 /// Starts recording one sentence (at most 15 s, kept in memory).
 #[tauri::command]
 pub async fn compare_record(app: AppHandle) -> ApiResult<()> {
@@ -82,9 +145,7 @@ pub async fn compare_run(
     let ids = state.installed_ids(&ids)?;
     let run = platform::compare_run(&app, &ids).await?;
     let root = state.root().to_path_buf();
-    let now = SystemTime::now()
-        .duration_since(UNIX_EPOCH)
-        .map_or(0, |since| since.as_secs());
+    let now = seconds_since_1970();
     let saved = run.clone();
     blocking(move || save_numbers(&root, &saved, now)).await?;
     Ok(run)
@@ -94,6 +155,40 @@ pub async fn compare_run(
 #[tauri::command]
 pub async fn compare_cancel(app: AppHandle) -> ApiResult<()> {
     platform::compare_cancel(&app).await
+}
+
+/// Speaks a fixed sample with each voice, one helper process per voice, and saves the numbers.
+#[tauri::command]
+pub async fn tts_compare_run(
+    app: AppHandle,
+    state: State<'_, ModelsState>,
+    ids: Vec<String>,
+) -> ApiResult<TtsCompareRun> {
+    let ids = state.installed_tts_ids(&ids)?;
+    let run = platform::tts_compare_run(&app, &ids).await?;
+    let root = state.root().to_path_buf();
+    let now = seconds_since_1970();
+    let saved = run.clone();
+    blocking(move || save_tts_numbers(&root, &saved, now)).await?;
+    Ok(run)
+}
+
+/// Plays a voice's sample from the last run. Answers once it was heard or stopped.
+#[tauri::command]
+pub async fn tts_compare_play(app: AppHandle, id: String) -> ApiResult<()> {
+    platform::tts_compare_play(&app, &id).await
+}
+
+/// Goes silent and wipes every sample, unless `keep` is true: then they can be played again.
+#[tauri::command]
+pub async fn tts_compare_stop(app: AppHandle, keep: Option<bool>) -> ApiResult<()> {
+    platform::tts_compare_stop(&app, keep.unwrap_or(false)).await
+}
+
+/// Ends the voice in progress and skips the rest. What was measured stays.
+#[tauri::command]
+pub async fn tts_compare_cancel(app: AppHandle) -> ApiResult<()> {
+    platform::tts_compare_cancel(&app).await
 }
 
 #[cfg(test)]
@@ -155,5 +250,60 @@ mod tests {
         let file = std::fs::read_to_string(root.path().join(core_compare::RESULTS_FILE))
             .expect("results file");
         assert!(!file.contains("hello"), "the text is never saved");
+    }
+
+    fn kotlin_voices() -> serde_json::Value {
+        json!({"rows": [
+            {"outcome": "measured", "id": "a", "loadMs": 900, "ttfaMs": 230, "synthMs": 1200, "audioMs": 15_000, "peakBytes": 219_000_000},
+            {"outcome": "measured", "id": "b", "loadMs": 1200, "ttfaMs": 1165, "synthMs": 16_000, "audioMs": 14_900, "peakBytes": null},
+            {"outcome": "failed", "id": "c"},
+            {"outcome": "skipped", "id": "d"},
+        ]})
+    }
+
+    #[test]
+    fn voice_rows_round_trip_the_answer_kotlin_sends() {
+        let run: TtsCompareRun = serde_json::from_value(kotlin_voices()).expect("kotlin answer");
+        assert_eq!(run.rows.len(), 4);
+        assert_eq!(
+            serde_json::to_value(run).expect("serialize"),
+            kotlin_voices()
+        );
+    }
+
+    #[test]
+    fn a_voice_run_saves_numbers_drops_the_failed_and_keeps_the_skipped() {
+        let root = tempfile::tempdir().expect("temp dir");
+        let old = |id: &str| TtsMeasurement {
+            id: id.into(),
+            load_ms: 1,
+            ttfa_ms: 1,
+            synth_ms: 1,
+            audio_ms: 1,
+            peak_bytes: None,
+            date: 1,
+        };
+        core_tts_compare::record(root.path(), &[old("c"), old("d")], &[]).expect("old run");
+        let run: TtsCompareRun = serde_json::from_value(kotlin_voices()).expect("kotlin answer");
+        save_tts_numbers(root.path(), &run, 1_766_000_000).expect("save");
+        let saved = core_tts_compare::load(root.path());
+        let ids: Vec<&str> = saved.iter().map(|m| m.id.as_str()).collect();
+        assert_eq!(ids, ["d", "a", "b"]);
+        assert_eq!(
+            saved[1],
+            TtsMeasurement {
+                id: "a".into(),
+                load_ms: 900,
+                ttfa_ms: 230,
+                synth_ms: 1200,
+                audio_ms: 15_000,
+                peak_bytes: Some(219_000_000),
+                date: 1_766_000_000,
+            }
+        );
+        assert!(
+            core_compare::load(root.path()).is_empty(),
+            "speech-to-text results are another file"
+        );
     }
 }

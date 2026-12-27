@@ -24,8 +24,12 @@ export interface ModelView {
   recommended: boolean;
   /** False for a downloaded model that the current list no longer offers. */
   inCatalog: boolean;
-  /** Transcription time from the last "Compare on your phone"; absent until measured. */
+  /** Time the last "Compare on your phone" took to transcribe or, for a voice, to speak; absent until measured. */
   measuredMs?: number;
+  /** Voices only: length of the speech made in measuredMs. */
+  measuredAudioMs?: number;
+  /** Voices only: time to the first audio. */
+  measuredTtfaMs?: number;
   /** Peak memory from the last "Compare on your phone"; absent until measured or when not reported. */
   peakBytes?: number;
 }
@@ -39,6 +43,16 @@ export type CompareRow =
 export interface CompareRun {
   audioMs: number;
   rows: CompareRow[];
+}
+
+/** One voice's result. The sample itself stays on the Android side, in memory. */
+export type TtsCompareRow =
+  | { outcome: "measured"; id: string; loadMs: number; ttfaMs: number; synthMs: number; audioMs: number; peakBytes: number | null }
+  | { outcome: "failed"; id: string }
+  | { outcome: "skipped"; id: string };
+
+export interface TtsCompareRun {
+  rows: TtsCompareRow[];
 }
 
 export interface ApiError {
@@ -182,6 +196,15 @@ export const compareRecord = (): Promise<void> => call("compare_record");
 export const compareRun = (ids: string[]): Promise<CompareRun> => call("compare_run", { ids });
 /** Drops the recording, or stops the comparison before the next model. */
 export const compareCancel = (): Promise<void> => call("compare_cancel");
+
+/** Speaks a fixed sample with each voice, one at a time. */
+export const ttsCompareRun = (ids: string[]): Promise<TtsCompareRun> => call("tts_compare_run", { ids });
+/** Plays a voice's sample from the last run; resolves once it was heard or stopped. */
+export const ttsComparePlay = (id: string): Promise<void> => call("tts_compare_play", { id });
+/** Goes silent and wipes the samples; with `keep` they can be played again. */
+export const ttsCompareStop = ({ keep }: { keep: boolean } = { keep: false }): Promise<void> => call("tts_compare_stop", { keep });
+/** Ends the voice in progress and skips the rest. */
+export const ttsCompareCancel = (): Promise<void> => call("tts_compare_cancel");
 
 export const systemStatus = (): Promise<SystemStatus> => call("system_status");
 export const requestMicrophone = (): Promise<Microphone> => call("request_microphone");

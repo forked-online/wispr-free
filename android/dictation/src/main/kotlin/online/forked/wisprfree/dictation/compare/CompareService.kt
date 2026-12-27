@@ -15,6 +15,7 @@ import android.os.Messenger
 import android.os.Process
 import android.os.RemoteException
 import android.os.SharedMemory
+import android.system.ErrnoException
 import android.system.OsConstants
 import android.util.Log
 import java.io.File
@@ -28,7 +29,11 @@ import java.util.concurrent.atomic.AtomicInteger
 import java.util.concurrent.atomic.AtomicReference
 import online.forked.wisprfree.core.BindException
 import online.forked.wisprfree.core.Engine
+import online.forked.wisprfree.core.TtsEngine
+import online.forked.wisprfree.core.prepareTtsSentences
+import online.forked.wisprfree.core.ttsSettings
 import online.forked.wisprfree.dictation.engine.modelsRoot
+import online.forked.wisprfree.dictation.tts.RustSpeechSynthesizer
 
 private const val TAG = "WisprCompare"
 private const val MSG_RUN = 1
@@ -36,6 +41,9 @@ private const val MSG_MEASURED = 2
 private const val MSG_FAILED = 3
 /** First reply, before loading: arg1 is the helper's pid, so the app can end a stuck helper. */
 private const val MSG_STARTED = 4
+/** Speaks the fixed sample with one voice (#138). Also answers with MSG_STARTED first. */
+private const val MSG_RUN_TTS = 5
+private const val MSG_SPOKEN = 6
 private const val KEY_PCM = "pcm"
 private const val KEY_LENGTH = "length"
 private const val KEY_MODEL = "model"
@@ -43,9 +51,16 @@ private const val KEY_TEXT = "text"
 private const val KEY_LOAD_MS = "loadMs"
 private const val KEY_TRANSCRIBE_MS = "transcribeMs"
 private const val KEY_PEAK_BYTES = "peakBytes"
+private const val KEY_TTFA_MS = "ttfaMs"
+private const val KEY_SYNTH_MS = "synthMs"
+private const val KEY_AUDIO_MS = "audioMs"
+private const val KEY_SAMPLE_RATE = "sampleRate"
 
 /** Load and transcribe; a model that takes longer counts as failed. */
 private const val MODEL_TIMEOUT_SECONDS = 180L
+
+/** What `AudioTrack` can play. */
+private val SAMPLE_RATES = 4_000..192_000
 
 /** How long to wait for the old helper process to be gone before the next model starts. */
 private const val EXIT_TIMEOUT_SECONDS = 5L
@@ -53,6 +68,7 @@ private const val EXIT_TIMEOUT_SECONDS = 5L
 /**
  * Runs in its own process (`:compare`), one model per process: it loads the model, transcribes
  * the audio, reads its own peak memory, answers and ends the process. A crash fails only that model.
+ * A voice speaks a fixed text instead, and its audio goes back in shared memory.
  */
 class CompareService : Service() {
     private val worker = HandlerThread("wispr-compare")
@@ -67,6 +83,7 @@ class CompareService : Service() {
     override fun onBind(intent: Intent): IBinder = messenger.binder
 
     private fun handle(message: Message) {
+        if (message.what == MSG_RUN_TTS) return speak(message)
         if (message.what != MSG_RUN) return
         val replyTo = message.replyTo
         val shared = message.data.getParcelable(KEY_PCM, SharedMemory::class.java)
@@ -91,14 +108,64 @@ class CompareService : Service() {
         Process.killProcess(Process.myPid())
     }
 
-    /** The engine takes an array; the mapping is read-only and gone before transcription. */
-    private fun readOnlyCopy(shared: SharedMemory, length: Int): ByteArray {
-        val mapping = shared.mapReadOnly()
-        try {
-            return ByteArray(length).also { mapping.get(it) }
-        } finally {
-            SharedMemory.unmap(mapping)
+    /** Like [handle] for one voice, but the audio goes the other way. */
+    private fun speak(message: Message) {
+        val replyTo = message.replyTo
+        val model = message.data.getString(KEY_MODEL)
+        reply(replyTo, Message.obtain(null, MSG_STARTED, Process.myPid(), 0))
+        var sample: SharedMemory? = null
+        val answer = try {
+            if (model == null) error("missing model")
+            val root = modelsRoot(this).path
+            val speech = measureVoice(
+                load = { RustSpeechSynthesizer(TtsEngine.loadModel(root, model)) },
+                sentences = prepareTtsSentences(TTS_SAMPLE_TEXT, true),
+                speaker = ttsSettings(root).speakers[model] ?: 0,
+            )
+            val peak = peakBytes(File("/proc/self/status").readText())
+            sample = try {
+                sealed(speech.pcm16)
+            } finally {
+                speech.pcm16.fill(0)
+            }
+            Message.obtain(null, MSG_SPOKEN).apply {
+                data = Bundle().apply {
+                    putParcelable(KEY_PCM, sample)
+                    putInt(KEY_LENGTH, speech.pcm16.size)
+                    putInt(KEY_SAMPLE_RATE, speech.sampleRate)
+                    putLong(KEY_LOAD_MS, speech.loadMs)
+                    putLong(KEY_TTFA_MS, speech.ttfaMs)
+                    putLong(KEY_SYNTH_MS, speech.synthMs)
+                    putLong(KEY_AUDIO_MS, speech.audioMs)
+                    peak?.let { putLong(KEY_PEAK_BYTES, it) }
+                }
+            }
+        } catch (error: Exception) {
+            Log.w(TAG, "compare voice=$model error=${error.javaClass.simpleName}")
+            Message.obtain(null, MSG_FAILED)
         }
+        reply(replyTo, answer)
+        sample?.close() // the reply carries its own handle
+        stopSelf()
+        Process.killProcess(Process.myPid())
+    }
+
+    /** A copy of [pcm] in shared memory that nobody can write to any more. */
+    private fun sealed(pcm: ByteArray): SharedMemory {
+        val memory = SharedMemory.create("wispr-tts-sample", pcm.size)
+        try {
+            val mapping = memory.mapReadWrite()
+            try {
+                mapping.put(pcm)
+            } finally {
+                SharedMemory.unmap(mapping)
+            }
+            memory.setProtect(OsConstants.PROT_READ)
+        } catch (error: Exception) {
+            memory.close()
+            throw error
+        }
+        return memory
     }
 
     private fun reply(replyTo: Messenger?, message: Message) {
@@ -129,6 +196,16 @@ class CompareService : Service() {
                 peakBytes(File("/proc/self/status").readText())?.let { putLong(KEY_PEAK_BYTES, it) }
             }
         }
+    }
+}
+
+/** The mapping is read-only and gone when this returns. */
+private fun readOnlyCopy(shared: SharedMemory, length: Int): ByteArray {
+    val mapping = shared.mapReadOnly()
+    try {
+        return ByteArray(length).also { mapping.get(it) }
+    } finally {
+        SharedMemory.unmap(mapping)
     }
 }
 
@@ -261,5 +338,111 @@ class ServiceModelRunner(private val context: Context) : (SharedPcm, String) -> 
             transcribeMs = data.getLong(KEY_TRANSCRIBE_MS),
             peakBytes = if (data.containsKey(KEY_PEAK_BYTES)) data.getLong(KEY_PEAK_BYTES) else null,
         )
+    }
+}
+
+/**
+ * The app's side for voices: like [ServiceModelRunner], a fresh [CompareService] process for each.
+ * Replies arrive on the main looper, so [start] and closing its result belong on a worker thread.
+ */
+class ServiceTtsModelRunner(private val context: Context) : TtsHelper {
+    override fun start(modelId: String, answer: (TtsCompareOutcome) -> Unit): AutoCloseable {
+        val process = VoiceProcess(modelId, answer)
+        if (!context.bindService(Intent(context, CompareService::class.java), process, Context.BIND_AUTO_CREATE)) {
+            answer(TtsCompareOutcome.Failed)
+        }
+        return process
+    }
+
+    private inner class VoiceProcess(
+        private val modelId: String,
+        private val answer: (TtsCompareOutcome) -> Unit,
+    ) : ServiceConnection, AutoCloseable {
+        private val gone = CountDownLatch(1)
+        private val replies = Messenger(Handler(Looper.getMainLooper()) { message -> onReply(message); true })
+        // Guarded by this object: the helper may say its pid while [close] gives up on it. 0 once it answered.
+        private var pid = 0
+        private var ended = false
+        @Volatile private var service: IBinder? = null // held so the death link below stays alive
+
+        override fun onServiceConnected(name: ComponentName, binder: IBinder) {
+            service = binder
+            try {
+                binder.linkToDeath({ onGone() }, 0)
+                Messenger(binder).send(Message.obtain(null, MSG_RUN_TTS).apply {
+                    replyTo = replies
+                    data = Bundle().apply { putString(KEY_MODEL, modelId) }
+                })
+            } catch (error: RemoteException) {
+                Log.w(TAG, "compare send error=${error.javaClass.simpleName}")
+                onGone()
+            }
+        }
+
+        override fun onServiceDisconnected(name: ComponentName) = answer(TtsCompareOutcome.Failed)
+        override fun onBindingDied(name: ComponentName) = onGone()
+        override fun onNullBinding(name: ComponentName) = onGone()
+
+        private fun onGone() {
+            gone.countDown()
+            answer(TtsCompareOutcome.Failed) // counts for nothing after the real answer
+        }
+
+        private fun onReply(message: Message) {
+            if (message.what == MSG_STARTED) {
+                synchronized(this) {
+                    pid = message.arg1
+                    if (ended) kill()
+                }
+            } else {
+                synchronized(this) { pid = 0 }
+                answer(spoken(message))
+            }
+        }
+
+        /** A helper that has answered ends by itself; one that hasn't is killed. */
+        override fun close() {
+            synchronized(this) {
+                ended = true
+                kill()
+            }
+            context.unbindService(this)
+            // Binding again before the old process is gone could reach the dying process.
+            if (service != null && !gone.await(EXIT_TIMEOUT_SECONDS, TimeUnit.SECONDS)) {
+                Log.w(TAG, "compare helper still running")
+            }
+        }
+
+        private fun kill() {
+            if (pid > 0) Process.killProcess(pid)
+        }
+    }
+
+    /** Copies the sample out of the shared memory, which the app could not wipe: it is read-only. */
+    private fun spoken(message: Message): TtsCompareOutcome {
+        if (message.what != MSG_SPOKEN) return TtsCompareOutcome.Failed
+        val data = message.data
+        val shared = data.getParcelable(KEY_PCM, SharedMemory::class.java) ?: return TtsCompareOutcome.Failed
+        return shared.use {
+            val length = data.getInt(KEY_LENGTH)
+            val rate = data.getInt(KEY_SAMPLE_RATE)
+            if (length !in 2..minOf(shared.size, MAX_SAMPLE_BYTES) || length % 2 != 0 || rate !in SAMPLE_RATES) {
+                return TtsCompareOutcome.Failed
+            }
+            try {
+                TtsCompareOutcome.Measured(
+                    loadMs = data.getLong(KEY_LOAD_MS),
+                    ttfaMs = data.getLong(KEY_TTFA_MS),
+                    synthMs = data.getLong(KEY_SYNTH_MS),
+                    audioMs = data.getLong(KEY_AUDIO_MS),
+                    peakBytes = if (data.containsKey(KEY_PEAK_BYTES)) data.getLong(KEY_PEAK_BYTES) else null,
+                    sampleRate = rate,
+                    pcm16 = readOnlyCopy(shared, length),
+                )
+            } catch (error: ErrnoException) {
+                Log.w(TAG, "compare sample error=${error.javaClass.simpleName}")
+                TtsCompareOutcome.Failed
+            }
+        }
     }
 }

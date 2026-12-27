@@ -2,14 +2,15 @@ import { useEffect, useRef, useState, type FormEvent, type ReactNode } from "rea
 import { useAction, type Download } from "./actions";
 import {
   activateModel, checkHfModel, compareCancel, compareRecord, compareRun, deleteModel, keepScreenOn, refreshCatalog,
-  systemStatus, toApiError, openSettings, type CompareRow, type CompareRun, type HfPreview, type HfProblem, type ModelKind, type ModelView,
-  type SystemStatus,
+  systemStatus, toApiError, ttsCompareCancel, ttsComparePlay, ttsCompareRun, ttsCompareStop, openSettings,
+  type CompareRow, type CompareRun, type HfPreview, type HfProblem, type ModelKind, type ModelView,
+  type SystemStatus, type TtsCompareRow, type TtsCompareRun,
 } from "./api";
 import {
-  COMPARE_VOICES_LATER, deleteText, engineName, errorText, formatBytes, HF_PRIVACY, hfProblemText, isUserModel, KINDS,
+  COMPARE_VOICES, deleteText, engineName, errorText, formatBytes, HF_PRIVACY, hfProblemText, isUserModel, KINDS,
   languageName, languageNames,
   MEASURE_HINT, memoryText, memoryWarning, modelInfo, ramText, UNKNOWN,
-  MODEL_CATALOG_TITLE, MODEL_HF_TITLE, MODEL_TAB_ADD,
+  MODEL_CATALOG_TITLE, MODEL_HF_TITLE, MODEL_TAB_ADD, SAMPLE_PROBLEM, VOICE_SLOW, voiceSpeed,
 } from "./copy";
 import { memoryNeed, spaceNeeded, type Setup } from "./setup";
 import { BackButton, DownloadProgress, DownloadResult, Notice, Title } from "./ui";
@@ -124,8 +125,7 @@ export function Models({ setup, download, refresh, onBack, initialKind = "stt" }
         </div>
       )}
       {tab === "compare" && kind === "stt" && <Compare setup={setup} models={mine} refresh={refresh} />}
-      {/* Voices get their own comparison with #138; recording a sentence says nothing about them. */}
-      {tab === "compare" && kind === "tts" && <p>{COMPARE_VOICES_LATER}</p>}
+      {tab === "compare" && kind === "tts" && <CompareVoices setup={setup} voices={mine} refresh={refresh} />}
     </main>
   );
 }
@@ -261,6 +261,7 @@ function ModelCard({ model, setup, download, refresh, ramAvailableBytes, childre
   const heading = useRef<HTMLHeadingElement>(null);
   const running = download.running?.id === model.id ? download.running : null;
   const downloaded = model.state === "ready" || model.state === "active";
+  const speed = model.kind === "tts" ? voiceSpeed(model.measuredMs, model.measuredAudioMs) : null;
   const titleId = `model-${model.id}`;
 
   // The tapped button is about to disappear; without this the focus would jump to the page's top.
@@ -298,6 +299,7 @@ function ModelCard({ model, setup, download, refresh, ramAvailableBytes, childre
           {model.recommended && <span className="badge best">Best for your phone</span>}
           {model.status === "testing" && <span className="badge testing">Testing</span>}
           {isUserModel(model) && <span className="badge">Added by you</span>}
+          {speed && <span className="badge">{speed.text}</span>}
         </p>
         <p className="exact">{exactName}</p>
       <p>{description}</p>
@@ -309,9 +311,10 @@ function ModelCard({ model, setup, download, refresh, ramAvailableBytes, childre
         <div><dt>License</dt><dd>{model.license}</dd></div>
       </dl>
       {children}
-      {!need.measured && downloaded && model.kind === "stt" && <p className="fine">{MEASURE_HINT}</p>}
+      {!need.measured && downloaded && <p className="fine">{MEASURE_HINT[model.kind]}</p>}
       {need.warn && ramAvailableBytes !== null && <p className="fine">{memoryWarning(ramAvailableBytes, need)}</p>}
-      {model.measuredMs !== undefined && <p className="fine">{seconds(model.measuredMs)} on your phone</p>}
+      {model.kind === "stt" && model.measuredMs !== undefined && <p className="fine">{seconds(model.measuredMs)} on your phone</p>}
+      {model.measuredTtfaMs !== undefined && <p className="fine">Starts speaking after {seconds(model.measuredTtfaMs)} on your phone</p>}
 
       {running && <DownloadProgress running={running} name={name} onCancel={() => void download.cancel()} />}
       <DownloadResult download={download} setup={setup} model={model} />
@@ -465,6 +468,131 @@ function CompareResult({ row, model, busy, onUse }: {
             <div><dt>Time</dt><dd>{seconds(row.transcribeMs)}</dd></div>
             {row.peakBytes !== null && <div><dt>Memory</dt><dd>{formatBytes(row.peakBytes)}</dd></div>}
           </dl>
+          {model?.state === "active"
+            ? <p className="badges"><span className="badge on">In use</span></p>
+            : <button type="button" className="btn go" aria-describedby={titleId} disabled={busy} onClick={onUse}>Use this one</button>}
+        </>
+      )}
+    </article>
+  );
+}
+
+/** Every downloaded voice speaks a fixed text, one helper process each; then the user listens. */
+function CompareVoices({ setup, voices, refresh }: { setup: Setup; voices: ModelView[]; refresh: () => Promise<void> }) {
+  const [running, setRunning] = useState(false);
+  const [result, setResult] = useState<TtsCompareRun | null>(null);
+  const [problem, setProblem] = useState<string | null>(null);
+  const [playing, setPlaying] = useState<string | null>(null);
+  const action = useAction(refresh);
+  // Refs, because a closed screen no longer sees new state. False once cancelled or closed.
+  const wanted = useRef(false);
+  const playback = useRef(0);
+
+  // Leaving wipes the samples and ends a run that nobody will see.
+  useEffect(() => () => {
+    if (wanted.current) void ttsCompareCancel().catch(console.error);
+    wanted.current = false;
+    void ttsCompareStop().catch(console.error);
+  }, []);
+
+  async function run() {
+    wanted.current = true;
+    setProblem(null);
+    setResult(null);
+    setRunning(true);
+    // Voices take a while each; Android may freeze the app once the screen goes off.
+    await keepScreenOn(true).catch(console.error);
+    try {
+      if (wanted.current) {
+        setResult(await ttsCompareRun(voices.map((voice) => voice.id)));
+        await refresh();
+      }
+    } catch (reason: unknown) {
+      console.error(reason);
+      setProblem("The comparison didn’t finish. Try again.");
+    }
+    wanted.current = false;
+    await keepScreenOn(false).catch(console.error);
+    setRunning(false);
+  }
+
+  function cancel() {
+    wanted.current = false;
+    // The run then answers with the voices it skipped.
+    void ttsCompareCancel().catch(console.error);
+  }
+
+  async function play(id: string) {
+    const mine = ++playback.current;
+    setProblem(null);
+    setPlaying(id);
+    try {
+      await ttsComparePlay(id);
+    } catch (reason: unknown) {
+      console.error(reason);
+      if (mine === playback.current) setProblem(SAMPLE_PROBLEM);
+    }
+    // Another sample may have taken over meanwhile.
+    if (mine === playback.current) setPlaying(null);
+  }
+
+  function stop() {
+    playback.current++;
+    setPlaying(null);
+    void ttsCompareStop({ keep: true }).catch(console.error);
+  }
+
+  return (
+    <section aria-label="Compare voices">
+      <p>{COMPARE_VOICES}</p>
+      {!running && (
+        <button type="button" className="btn go" disabled={voices.length === 0}
+          onClick={() => void run()}>{result === null ? "Run benchmark" : "Run again"}</button>
+      )}
+      {running && (
+        <>
+          <p role="status">Testing {voices.length} voice{voices.length === 1 ? "" : "s"}, one at a time…</p>
+          <button type="button" className="btn" onClick={cancel}>Cancel</button>
+        </>
+      )}
+      {problem && <p role="status" className="fine">{problem}</p>}
+      <Notice>{action.problem}</Notice>
+      {result !== null && (
+        <div className="cards">
+          {result.rows.map((row) => (
+            <VoiceResult key={row.id} row={row} model={setup.models.find((model) => model.id === row.id)}
+              playing={playing === row.id} onPlay={() => void play(row.id)} onStop={stop}
+              busy={action.busy} onUse={() => void action.run(() => activateModel(row.id))} />
+          ))}
+        </div>
+      )}
+    </section>
+  );
+}
+
+function VoiceResult({ row, model, playing, onPlay, onStop, busy, onUse }: {
+  row: TtsCompareRow; model: ModelView | undefined; playing: boolean; onPlay: () => void; onStop: () => void;
+  busy: boolean; onUse: () => void;
+}) {
+  const name = model ? modelInfo(model).name : row.id;
+  const titleId = `voice-${row.id}`;
+  const speed = row.outcome === "measured" ? voiceSpeed(row.synthMs, row.audioMs) : null;
+  return (
+    <article className="card" aria-labelledby={titleId}>
+      <h2 id={titleId}>{name}</h2>
+      {row.outcome === "failed" && <p>This voice failed.</p>}
+      {row.outcome === "skipped" && <p>Cancelled.</p>}
+      {row.outcome === "measured" && (
+        <>
+          <dl className="facts">
+            <div><dt>Speed</dt><dd>{speed ? `${speed.rtf} — ${speed.text}` : UNKNOWN}</dd></div>
+            <div><dt>First audio</dt><dd>{seconds(row.ttfaMs)}</dd></div>
+            <div><dt>Load time</dt><dd>{seconds(row.loadMs)}</dd></div>
+            {row.peakBytes !== null && <div><dt>Peak memory</dt><dd>{formatBytes(row.peakBytes)}</dd></div>}
+          </dl>
+          {speed?.slow && <p className="fine">{VOICE_SLOW}</p>}
+          <button type="button" className="btn" aria-describedby={titleId}
+            onClick={playing ? onStop : onPlay}>{playing ? "Stop sample" : "Play sample"}</button>
           {model?.state === "active"
             ? <p className="badges"><span className="badge on">In use</span></p>
             : <button type="button" className="btn go" aria-describedby={titleId} disabled={busy} onClick={onUse}>Use this one</button>}

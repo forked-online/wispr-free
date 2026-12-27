@@ -376,6 +376,11 @@ impl ModelManifest {
     pub fn models(&self) -> &[ModelEntry] {
         &self.models
     }
+    /// The same list with only the models that `keep` accepts.
+    pub fn filtered(mut self, keep: impl FnMut(&ModelEntry) -> bool) -> Self {
+        self.models.retain(keep);
+        self
+    }
     pub fn recommendation_evidence(&self) -> Option<&str> {
         self.recommendation_evidence.as_deref()
     }

@@ -59,6 +59,8 @@ export function fakePhone(status: Partial<SystemStatus> = {}, states: Record<str
   vi.mocked(api.cancelDownload).mockResolvedValue();
   vi.mocked(api.activateModel).mockResolvedValue();
   vi.mocked(api.deleteModel).mockResolvedValue();
+  vi.mocked(api.ttsCompareStop).mockResolvedValue();
+  vi.mocked(api.ttsCompareCancel).mockResolvedValue();
   vi.mocked(api.aiSettings).mockImplementation(async () => cloneAi(phone.ai));
   vi.mocked(api.setAiEnabled).mockImplementation(async (enabled) => {
     phone.ai = { ...phone.ai, enabled };
