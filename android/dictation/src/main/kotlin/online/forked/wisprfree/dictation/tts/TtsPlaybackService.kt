@@ -41,8 +41,6 @@ class TtsPlaybackService : Service() {
     private val binder = LocalBinder()
     private lateinit var session: MediaSession
     private lateinit var wakeLock: PowerManager.WakeLock
-    private var foreground = false
-    private var listeningForNoise = false
     private var lastStartId = 0
 
     /** The sheet binds from the same process, so it uses these directly. */
@@ -53,6 +51,7 @@ class TtsPlaybackService : Service() {
     lateinit var controller: TtsController
         private set
     private lateinit var requests: TtsRequests
+    private val serviceState = TtsServiceState(Device(), ::log)
 
     /** The open sheet, if any. Called on the main thread. */
     var observer: ((TtsState) -> Unit)? = null
@@ -88,11 +87,16 @@ class TtsPlaybackService : Service() {
         when (intent?.action) {
             ACTION_SPEAK -> requests.speak(text)
             ACTION_ENQUEUE -> requests.enqueue(text)
-            ACTION_TOGGLE_PAUSE -> controller.togglePlayPause()
-            ACTION_NEXT -> controller.next()
-            ACTION_STOP -> controller.stop()
+            else -> {
+                when (intent?.action) {
+                    ACTION_TOGGLE_PAUSE -> controller.togglePlayPause()
+                    ACTION_NEXT -> controller.next()
+                    ACTION_STOP -> controller.stop()
+                }
+                // `requests` does this itself.
+                if (!controller.state.isActive) serviceState.finish()
+            }
         }
-        if (!controller.state.isActive) finish()
         return START_NOT_STICKY // a restart would have no text to read
     }
 
@@ -111,8 +115,7 @@ class TtsPlaybackService : Service() {
         cleanUp(
             ::log,
             { controller.shutdown() },
-            { listenForNoise(false) },
-            { wakeLock.release() },
+            serviceState::shutdown,
             { session.release() },
             { handler.removeCallbacksAndMessages(null) },
         )
@@ -123,43 +126,20 @@ class TtsPlaybackService : Service() {
     /** For the sheet's Stop button. */
     fun stopReading() {
         controller.stop()
-        finish()
+        serviceState.finish()
     }
 
     /** Ten seconds after the last sentence. A paused text keeps its notification. */
     private fun onVoiceReleased() {
-        if (!controller.state.isActive) finish()
-    }
-
-    /** Lives on while the sheet is bound. A start that is already on its way keeps it running. */
-    private fun finish() {
-        if (foreground) stopForeground(STOP_FOREGROUND_REMOVE)
-        foreground = false
-        stopSelf(lastStartId)
+        if (!controller.state.isActive) serviceState.finish()
     }
 
     private fun onState(state: TtsState) {
         log("tts state=${state.javaClass.simpleName}")
-        val reading = state is TtsState.Loading || state is TtsState.Speaking
-        listenForNoise(state.needsNoiseWarning)
-        // Renewed with every sentence, so the limit only matters if something hangs.
-        if (reading) wakeLock.acquire(WAKE_LIMIT_MILLIS) else wakeLock.release()
-        updateSession(state)
-        if (foreground) getSystemService(NotificationManager::class.java).notify(NOTIFICATION, notification(state))
-        observer?.invoke(state)
+        serviceState.show(state)
     }
 
-    private fun listenForNoise(on: Boolean) {
-        if (on == listeningForNoise) return
-        listeningForNoise = on
-        if (on) {
-            registerReceiver(becomingNoisy, IntentFilter(AudioManager.ACTION_AUDIO_BECOMING_NOISY), RECEIVER_NOT_EXPORTED)
-        } else {
-            unregisterReceiver(becomingNoisy)
-        }
-    }
-
-    private fun updateSession(state: TtsState) {
+    private fun showInSession(state: TtsState) {
         val playback = when (state) {
             is TtsState.Loading -> PlaybackState.STATE_BUFFERING
             is TtsState.Speaking -> PlaybackState.STATE_PLAYING
@@ -267,7 +247,7 @@ class TtsPlaybackService : Service() {
         /** Must follow every `startForegroundService`, even when there turns out to be nothing to read. */
         override fun promoteToForeground(): Boolean = try {
             startForeground(NOTIFICATION, notification(controller.state), ServiceInfo.FOREGROUND_SERVICE_TYPE_MEDIA_PLAYBACK)
-            foreground = true
+            serviceState.foreground = true
             true
         } catch (error: RuntimeException) {
             // ForegroundServiceStartNotAllowedException, SecurityException: Android's own refusals.
@@ -287,7 +267,29 @@ class TtsPlaybackService : Service() {
             Toast.makeText(this@TtsPlaybackService, text, Toast.LENGTH_SHORT).show()
         }
 
-        override fun finish() = this@TtsPlaybackService.finish()
+        override fun finish() = serviceState.finish()
+    }
+
+    private inner class Device : TtsServiceState.Device {
+        override fun registerNoiseReceiver() {
+            val filter = IntentFilter(AudioManager.ACTION_AUDIO_BECOMING_NOISY)
+            registerReceiver(becomingNoisy, filter, RECEIVER_NOT_EXPORTED)
+        }
+        override fun unregisterNoiseReceiver() = unregisterReceiver(becomingNoisy)
+        override fun acquireWakeLock() = wakeLock.acquire(WAKE_LIMIT_MILLIS)
+        override fun releaseWakeLock() = wakeLock.release()
+        override fun updateSession(state: TtsState) = showInSession(state)
+        override fun updateNotification(state: TtsState) =
+            getSystemService(NotificationManager::class.java).notify(NOTIFICATION, notification(state))
+        override fun updateSheet(state: TtsState) {
+            observer?.invoke(state)
+        }
+        override fun leaveForeground() = stopForeground(STOP_FOREGROUND_REMOVE)
+
+        /** Lives on while the sheet is bound. A start that is already on its way keeps it running. */
+        override fun stopService() {
+            stopSelf(lastStartId)
+        }
     }
 
     private inner class AndroidTtsPlatform : TtsPlatform {
