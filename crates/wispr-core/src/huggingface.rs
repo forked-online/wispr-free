@@ -1,4 +1,4 @@
-//! Adding a speech model from a Hugging Face link (#127). Only huggingface.co, pinned to the
+//! Adding a speech model or a voice from a Hugging Face link (#127, #136). Only huggingface.co, pinned to the
 //! commit Hugging Face names for the link; the result is an ordinary `ModelEntry`, checked like
 //! a list entry, that the existing download installs.
 use crate::manifest::{
@@ -32,6 +32,8 @@ pub enum Problem {
     MoonshineV1,
     #[error("no speech model this app can run")]
     NoEngine,
+    #[error("a voice without an English lexicon file")]
+    MissingLexicon,
     #[error("repository contains training weights, not a ready-to-run model")]
     TrainingWeights,
     #[error("several models in different folders")]
@@ -56,6 +58,7 @@ impl Problem {
             Self::NoCommit => "noCommit",
             Self::MoonshineV1 => "moonshineV1",
             Self::NoEngine => "noEngine",
+            Self::MissingLexicon => "missingLexicon",
             Self::TrainingWeights => "trainingWeights",
             Self::SeveralModels => "severalModels",
             Self::TooLarge => "tooLarge",
@@ -260,6 +263,8 @@ pub fn parse_revision(json: &str) -> Result<RepoInfo, Problem> {
 enum Found {
     Model(serde_json::Value, Vec<String>),
     MoonshineV1,
+    /// Kokoro's layout, as KittenTTS shares it, but with no file that spells English words.
+    MissingLexicon,
     Nothing,
 }
 
@@ -290,6 +295,11 @@ pub fn detect(repo: &str, files: &[RepoFile], dir: Option<&str>) -> Result<Detec
                 .any(|(_, found)| matches!(found, Found::MoonshineV1))
             {
                 Problem::MoonshineV1
+            } else if found
+                .iter()
+                .any(|(_, found)| matches!(found, Found::MissingLexicon))
+            {
+                Problem::MissingLexicon
             } else if files.iter().any(|file| {
                 [".safetensors", ".bin", ".pt", ".pth", ".ckpt", ".nemo"]
                     .iter()
@@ -360,7 +370,42 @@ fn classify(repo: &str, names: &[&str]) -> Found {
         }
         files
     };
+    if let (Some(duration), Some(text), Some(vector), Some(vocoder), Some(voice)) = (
+        pick("duration_predictor", ".onnx"),
+        pick("text_encoder", ".onnx"),
+        pick("vector_estimator", ".onnx"),
+        pick("vocoder", ".onnx"),
+        pick("voice", ".bin"),
+    ) {
+        if has("tts.json") && has("unicode_indexer.bin") {
+            return Found::Model(
+                serde_json::json!({"type": "supertonic", "duration_predictor": duration, "text_encoder": text, "vector_estimator": vector, "vocoder": vocoder, "tts_json": "tts.json", "unicode_indexer": "unicode_indexer.bin", "voice_style": voice}),
+                with_data(&[
+                    duration,
+                    text,
+                    vector,
+                    vocoder,
+                    "tts.json",
+                    "unicode_indexer.bin",
+                    voice,
+                ]),
+            );
+        }
+    }
     if has("tokens.txt") {
+        // Before NeMo CTC, which has the same model and tokens files but no voices.
+        if let (Some(model), true) = (pick("model", ".onnx"), has("voices.bin")) {
+            let Some(lexicon) = ["lexicon-us-en.txt", "lexicon-gb-en.txt"]
+                .into_iter()
+                .find(|name| has(name))
+            else {
+                return Found::MissingLexicon;
+            };
+            return Found::Model(
+                serde_json::json!({"type": "kokoro", "model": model, "voices": "voices.bin", "tokens": "tokens.txt", "lexicon": lexicon}),
+                with_data(&[model, "voices.bin", "tokens.txt", lexicon]),
+            );
+        }
         if let (Some(encoder), Some(decoder), Some(joiner)) = (
             pick("encoder", ".onnx"),
             pick("decoder", ".onnx"),
@@ -617,7 +662,7 @@ fn transport(error: &ureq::Error) -> Problem {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::manifest::{Engine, Status, Tier};
+    use crate::manifest::{Engine, ModelKind, Status, Tier};
     use sha2::{Digest, Sha256};
     use std::io::{Read, Write};
     use std::net::TcpListener;
@@ -630,9 +675,12 @@ mod tests {
     const WHISPER: &str = "sherpa-onnx-whisper-tiny.en";
     const MOON1: &str = "sherpa-onnx-moonshine-tiny-en-int8";
     const V2_FLOAT: &str = "sherpa-onnx-nemo-parakeet-tdt-0.6b-v2";
+    const SUPERTONIC: &str = "sherpa-onnx-supertonic-tts-int8-2026-03-06";
+    const KOKORO: &str = "kokoro-int8-multi-lang-v1_0";
+    const KITTEN: &str = "kitten-nano-en-v0_8-int8";
     const HI_SHA: &str = "a8ffc1367991f55519533c4f83f5bc383a7a35a4";
 
-    /// The real listings, saved from the Hugging Face API on 2026-12-23.
+    /// The real listings, saved from the Hugging Face API on 2026-12-23 (voices: 2026-12-27).
     fn fixture(repo: &str, kind: &str) -> String {
         let path = format!(
             "{}/tests/fixtures/hf/{repo}.{kind}.json",
@@ -840,6 +888,121 @@ mod tests {
         let entry = build_entry(&link("csukuangfj", WHISPER, "main", None), &info, &whisper)
             .expect("entry");
         assert!(matches!(entry.engine(), Engine::Whisper { .. }));
+    }
+
+    fn small(path: &str) -> RepoFile {
+        RepoFile {
+            path: path.into(),
+            size: 10,
+            sha256: Some("0".repeat(64)),
+        }
+    }
+
+    /// The entry `check` would build, with a made-up sha256 for the files it would fetch.
+    fn entry_for(owner: &str, repo: &str, detected: &Detected) -> ModelEntry {
+        let mut detected = detected.clone();
+        for file in &mut detected.files {
+            file.sha256.get_or_insert_with(|| "1".repeat(64));
+        }
+        let info = RepoInfo {
+            sha: HI_SHA.into(),
+            license: None,
+            languages: Vec::new(),
+        };
+        build_entry(&link(owner, repo, "main", None), &info, &detected).expect("entry")
+    }
+
+    #[test]
+    fn detects_supertonic_in_the_real_tree_preferring_int8() {
+        let mut files = tree(SUPERTONIC);
+        let voice = detect(SUPERTONIC, &files, None).expect("supertonic");
+        assert_eq!(
+            voice.engine,
+            serde_json::json!({
+                "type": "supertonic",
+                "duration_predictor": "duration_predictor.int8.onnx",
+                "text_encoder": "text_encoder.int8.onnx",
+                "vector_estimator": "vector_estimator.int8.onnx",
+                "vocoder": "vocoder.int8.onnx",
+                "tts_json": "tts.json",
+                "unicode_indexer": "unicode_indexer.bin",
+                "voice_style": "voice.bin"
+            })
+        );
+        assert_eq!(
+            names(&voice),
+            [
+                "duration_predictor.int8.onnx",
+                "text_encoder.int8.onnx",
+                "tts.json",
+                "unicode_indexer.bin",
+                "vector_estimator.int8.onnx",
+                "vocoder.int8.onnx",
+                "voice.bin"
+            ]
+        );
+        let entry = entry_for("csukuangfj2", SUPERTONIC, &voice);
+        assert!(matches!(entry.engine(), Engine::Supertonic { .. }));
+        assert_eq!(entry.kind(), ModelKind::Tts);
+
+        for role in [
+            "duration_predictor",
+            "text_encoder",
+            "vector_estimator",
+            "vocoder",
+        ] {
+            files.push(small(&format!("{role}.onnx")));
+        }
+        assert_eq!(detect(SUPERTONIC, &files, None), Ok(voice));
+        // Without one of its parts it is no voice we can run.
+        files.retain(|file| file.path != "tts.json");
+        assert!(detect(SUPERTONIC, &files, None).is_err());
+    }
+
+    #[test]
+    fn detects_kokoro_in_the_real_tree_preferring_int8_and_us_english() {
+        let mut files = tree(KOKORO);
+        let voice = detect(KOKORO, &files, None).expect("kokoro");
+        assert_eq!(
+            voice.engine,
+            serde_json::json!({
+                "type": "kokoro",
+                "model": "model.int8.onnx",
+                "voices": "voices.bin",
+                "tokens": "tokens.txt",
+                "lexicon": "lexicon-us-en.txt"
+            })
+        );
+        assert_eq!(
+            names(&voice),
+            [
+                "lexicon-us-en.txt",
+                "model.int8.onnx",
+                "tokens.txt",
+                "voices.bin"
+            ]
+        );
+        let entry = entry_for("csukuangfj", KOKORO, &voice);
+        assert!(matches!(entry.engine(), Engine::Kokoro { .. }));
+        assert_eq!(entry.kind(), ModelKind::Tts);
+
+        files.push(small("model.onnx"));
+        assert_eq!(detect(KOKORO, &files, None), Ok(voice));
+        files.retain(|file| file.path != "lexicon-us-en.txt");
+        let british = detect(KOKORO, &files, None).expect("british kokoro");
+        assert_eq!(british.engine["lexicon"], "lexicon-gb-en.txt");
+        // A Chinese lexicon alone can't speak English.
+        files.retain(|file| file.path != "lexicon-gb-en.txt");
+        assert_eq!(detect(KOKORO, &files, None), Err(Problem::MissingLexicon));
+    }
+
+    #[test]
+    fn a_voice_without_a_lexicon_is_refused_and_not_taken_for_speech_to_text() {
+        assert_eq!(
+            detect(KITTEN, &tree(KITTEN), None),
+            Err(Problem::MissingLexicon)
+        );
+        assert_eq!(Problem::MissingLexicon.kind(), "missingLexicon");
     }
 
     #[test]

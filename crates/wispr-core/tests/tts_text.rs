@@ -175,3 +175,24 @@ fn shortens_windows_and_mixed_deep_paths() {
 fn empty_or_whitespace_input_yields_no_sentences() {
     assert!(prepare_for_speech("   \n\t  ", true).is_empty());
 }
+
+#[test]
+fn fifty_thousand_unmatched_brackets_are_kept_as_they_are() {
+    // The time limit is tested next to `strip_markdown_links`, where the input isn't capped.
+    let unclosed = "[".repeat(50_000);
+    assert_eq!(clean_for_speech(&unclosed, true), unclosed);
+    let far_close = format!("{}]", "[".repeat(49_999));
+    assert_eq!(clean_for_speech(&far_close, true), far_close);
+}
+
+#[test]
+fn links_after_unmatched_brackets_still_become_their_label() {
+    for (input, expected) in [
+        ("[[ [docs](https://a.b/c) end", "[ [docs end"),
+        ("[x] then [docs](https://a.b/c)", "[x] then docs"),
+        ("[docs](https://a.b/c) then [open", "docs then [open"),
+        ("[a](b [c](d", "[a](b [c](d"),
+    ] {
+        assert_eq!(clean_for_speech(input, true), expected, "{input}");
+    }
+}

@@ -287,32 +287,34 @@ fn clean_inline_fragment(line: &str) -> String {
     collapse_spaces(&words.join(" "))
 }
 
+/// `[label](url)` becomes `label`. Reads the line once: a bracket never searches again for a `]`
+/// already found, and stops looking when the rest of the line can hold no link.
 fn strip_markdown_links(s: &str) -> String {
     let mut out = String::with_capacity(s.len());
-    let bytes = s.as_bytes();
-    let mut i = 0;
-    while i < bytes.len() {
-        if bytes[i] == b'[' {
-            if let Some(close_bracket) = s[i + 1..].find(']').map(|off| i + 1 + off) {
-                if bytes.get(close_bracket + 1) == Some(&b'(') {
-                    if let Some(close_paren) = s[close_bracket + 2..]
-                        .find(')')
-                        .map(|off| close_bracket + 2 + off)
-                    {
-                        out.push_str(&s[i + 1..close_bracket]);
-                        i = close_paren + 1;
-                        continue;
-                    }
-                }
-            }
+    let mut copied = 0;
+    let mut from = 0;
+    let mut close_bracket = 0;
+    while let Some(open) = s[from..].find('[').map(|off| from + off) {
+        from = open + 1;
+        if close_bracket < from {
+            let Some(off) = s[from..].find(']') else {
+                break;
+            };
+            close_bracket = from + off;
         }
-        if let Some(ch) = s[i..].chars().next() {
-            out.push(ch);
-            i += ch.len_utf8();
-        } else {
+        if !s[close_bracket + 1..].starts_with('(') {
+            continue;
+        }
+        let url = close_bracket + 2;
+        let Some(close_paren) = s[url..].find(')').map(|off| url + off) else {
             break;
-        }
+        };
+        out.push_str(&s[copied..open]);
+        out.push_str(&s[from..close_bracket]);
+        copied = close_paren + 1;
+        from = copied;
     }
+    out.push_str(&s[copied..]);
     out
 }
 
@@ -615,4 +617,26 @@ fn under_thousand(n: u64) -> String {
 
 fn collapse_spaces(s: &str) -> String {
     s.split_whitespace().collect::<Vec<_>>().join(" ")
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn unmatched_brackets_take_linear_time() {
+        // Each input makes a naive scan read the rest of the line again at every bracket, which
+        // takes minutes at this length; one pass takes milliseconds.
+        let count = 2_000_000;
+        let started = std::time::Instant::now();
+        for input in [
+            "[".repeat(count),
+            format!("{}]", "[".repeat(count)),
+            "[a](".repeat(count),
+        ] {
+            assert!(strip_markdown_links(&input) == input);
+        }
+        let elapsed = started.elapsed();
+        assert!(elapsed.as_secs() < 10, "took {elapsed:?}");
+    }
 }

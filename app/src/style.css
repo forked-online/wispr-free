@@ -709,7 +709,40 @@ details[open] > summary::after {
   padding-top: 0.8rem;
 }
 
+.card.read-aloud h2 {
+  font-size: 1.15rem;
+  letter-spacing: -0.02em;
+}
+
 /* Models */
+.segmented {
+  display: grid;
+  grid-template-columns: 1fr 1fr;
+  gap: 4px;
+  padding: 4px;
+  border: 2px solid var(--line);
+  border-radius: 2rem;
+  background: var(--card);
+}
+
+.segmented button {
+  min-height: 44px;
+  padding: 0.3rem 0.6rem;
+  border: 0;
+  border-radius: 2rem;
+  background: transparent;
+  color: var(--fg);
+  font: inherit;
+  font-size: 0.95rem;
+  font-weight: 800;
+  cursor: pointer;
+}
+
+.segmented button[aria-pressed="true"] {
+  background: var(--violet);
+  color: #fff;
+}
+
 .resource-strip {
   padding: 0.7rem 0;
   border: 0;

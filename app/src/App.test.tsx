@@ -1,9 +1,9 @@
-import { act, fireEvent, render, screen, waitFor } from "@testing-library/react";
+import { act, fireEvent, render, screen, waitFor, within } from "@testing-library/react";
 import { describe, expect, it, vi } from "vitest";
 import * as api from "./api";
 import App from "./App";
 import { CONSENT_KEY, firstIncompleteStep } from "./setup";
-import { fakePhone, LITE, STANDARD } from "./testing";
+import { fakePhone, KOKORO, LITE, STANDARD, VOICE } from "./testing";
 
 vi.mock("./api", { spy: true });
 
@@ -144,6 +144,37 @@ describe("Home", () => {
     expect(await heading("No speech model yet")).toBeTruthy();
     click("Choose a model");
     expect(await heading("Speech models")).toBeTruthy();
+  });
+
+  it("shows that no voice is downloaded, without calling it a problem, and opens the voices", async () => {
+    fakePhone();
+    render(<App />);
+    await heading("Ready to talk");
+    const card = within(screen.getByRole("region", { name: "Read aloud" }));
+    expect(card.getByText("No voice downloaded yet.")).toBeTruthy();
+    expect(card.getByText(/^Coming soon: select text in any app/)).toBeTruthy();
+    fireEvent.click(card.getByRole("button", { name: "Choose a voice" }));
+    await heading("Speech models");
+    expect(screen.getByRole("button", { name: "Text to speech" }).getAttribute("aria-pressed")).toBe("true");
+    expect(screen.getByRole("article", { name: "Supertonic" })).toBeTruthy();
+    click("Back");
+    await heading("Ready to talk");
+    click("See all models");
+    await heading("Speech models");
+    expect(screen.getByRole("button", { name: "Speech to text" }).getAttribute("aria-pressed")).toBe("true");
+  });
+
+  it("names the voice in use next to the speech model", async () => {
+    const phone = fakePhone({}, { [LITE]: "active", [VOICE]: "active" });
+    render(<App />);
+    await heading("Ready to talk");
+    const card = () => within(screen.getByRole("region", { name: "Read aloud" }));
+    expect(card().getByText(/Supertonic/)).toBeTruthy();
+    expect(screen.getByText("Light (Moonshine Tiny v2)")).toBeTruthy();
+    phone.setState(VOICE, "notDownloaded");
+    phone.setState(KOKORO, "ready");
+    await phone.comeBack();
+    expect(card().getByText("No voice in use. Choose one of those on your phone.")).toBeTruthy();
   });
 
   it("stays ready but offers the battery fix", async () => {

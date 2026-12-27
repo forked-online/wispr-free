@@ -5,6 +5,7 @@ import { Home } from "./Home";
 import { Licenses } from "./Licenses";
 import { Models } from "./Models";
 import { Onboarding } from "./Onboarding";
+import type { ModelKind } from "./api";
 import { firstIncompleteStep, hasConsent, useSetup, type Setup } from "./setup";
 import { Splash } from "./Splash";
 import { Title } from "./ui";
@@ -47,6 +48,7 @@ function Screens({ setup, refresh }: { setup: Setup; refresh: () => Promise<void
   const [screen, setScreen] = useState<"onboarding" | "home" | "models" | "ai" | "licenses">(() =>
     firstIncompleteStep(setup.status, setup.models, hasConsent()) ? "onboarding" : "home",
   );
+  const [modelKind, setModelKind] = useState<ModelKind>("stt");
   const { dismiss } = download;
 
   // Tauri turns Android's back gesture into "go back in the page's history", and closes the app
@@ -54,6 +56,10 @@ function Screens({ setup, refresh }: { setup: Setup; refresh: () => Promise<void
   function open(next: "models" | "ai" | "licenses") {
     history.pushState(null, "");
     setScreen(next);
+  }
+  function openModels(kind: ModelKind) {
+    setModelKind(kind);
+    open("models");
   }
   useEffect(() => {
     const goBack = () => {
@@ -69,7 +75,7 @@ function Screens({ setup, refresh }: { setup: Setup; refresh: () => Promise<void
     case "onboarding":
       return <Onboarding setup={setup} download={download} refresh={refresh} onDone={() => setScreen("home")} />;
     case "models":
-      return <Models setup={setup} download={download} refresh={refresh} onBack={() => history.back()} />;
+      return <Models setup={setup} download={download} refresh={refresh} initialKind={modelKind} onBack={() => history.back()} />;
     case "ai":
       return <AiWriting onBack={() => history.back()} />;
     case "licenses":
@@ -77,7 +83,7 @@ function Screens({ setup, refresh }: { setup: Setup; refresh: () => Promise<void
     case "home":
       return (
         <Home setup={setup} download={download} refresh={refresh}
-          onOpenModels={() => open("models")} onOpenAi={() => open("ai")} onOpenLicenses={() => open("licenses")} />
+          onOpenModels={openModels} onOpenAi={() => open("ai")} onOpenLicenses={() => open("licenses")} />
       );
   }
 }

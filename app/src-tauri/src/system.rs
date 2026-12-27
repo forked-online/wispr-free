@@ -65,6 +65,7 @@ pub enum SettingsTarget {
     AppInfo,
     Battery,
     ModelSearch,
+    VoiceSearch,
 }
 
 #[derive(Clone, Copy, Debug, Eq, PartialEq, Deserialize, Serialize)]
@@ -385,6 +386,13 @@ mod tests {
         assert_eq!(
             serde_json::from_value::<SettingsTarget>(json!("modelSearch")).expect("known target"),
             SettingsTarget::ModelSearch
+        );
+        assert_eq!(
+            json!(
+                serde_json::from_value::<SettingsTarget>(json!("voiceSearch"))
+                    .expect("known target")
+            ),
+            "voiceSearch"
         );
     }
 
