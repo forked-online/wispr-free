@@ -15,7 +15,9 @@ pub const MAX_SPEED: f32 = 2.5;
 const MAX_SETTINGS_BYTES: u64 = 16 * 1024;
 const MAX_SPEAKER_ENTRIES: usize = 64;
 
+/// Serialized for the app's UI; the file on disk has its own shape, `SettingsFile`.
 #[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
 pub struct TtsSettings {
     pub speed: f32,
     pub clean_markdown: bool,

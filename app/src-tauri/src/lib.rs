@@ -29,6 +29,8 @@ pub fn run() {
             models::storage_used,
             models::refresh_catalog,
             models::check_hf_model,
+            models::tts_settings,
+            models::save_tts_settings,
             compare::compare_record,
             compare::compare_run,
             compare::compare_cancel,

@@ -67,7 +67,7 @@ export function DownloadResult({ download, setup, model }: { download: Download;
   const outcome = download.result?.id === model.id ? download.result.outcome : null;
   return (
     <>
-      <Notice>{outcome && downloadText(outcome, model, activeModel(setup.models), setup.status.freeBytes)}</Notice>
+      <Notice>{outcome && downloadText(outcome, model, activeModel(setup.models, model.kind), setup.status.freeBytes)}</Notice>
       {outcome === "busy" && (
         <button type="button" className="btn" onClick={() => void download.stopLeftover(model.id)}>Stop that download</button>
       )}

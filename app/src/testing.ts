@@ -10,6 +10,8 @@ import modelFixture from "../fixtures/model-view.json";
 export const LITE = "moonshine-tiny-en-v2";
 export const STANDARD = "parakeet-tdt-110m-int8";
 export const HIGH = "parakeet-tdt-0-6b-v2-int8";
+export const VOICE = "supertonic-tts-int8";
+export const KOKORO = "kokoro-int8-en-v1-0";
 
 /**
  * A pretend phone behind a mocked ./api. Tests change `phone` the way the user changes the real

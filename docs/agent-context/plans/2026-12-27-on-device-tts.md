@@ -11,7 +11,7 @@ Wanted: offline, on-device **text-to-speech (TTS)** built on the same `sherpa-on
 1. **Models screen (STT + TTS):**
    - A top switcher toggles **Speech to text** and **Text to speech** in `Models.tsx`.
    - TTS keeps its own active model (`active-tts-model.json`), separate from the active STT model (`active-model.json`).
-   - Curated English catalog ships **Supertonic int8** (MIT, 96 MB, recommended default), **Supertonic 3 int8** (MIT, 145 MB, `testing`), and **Kokoro int8 v1.0** (Apache-2.0, 148 MB EN subset, `testing`).
+   - Curated English catalog ships **Supertonic int8** (OpenRAIL-M, 96 MB, recommended default), **Supertonic 3 int8** (OpenRAIL-M, 145 MB, `testing`), and **Kokoro int8 v1.0** (Apache-2.0, 148 MB EN subset, `testing`).
    - **Add from Hugging Face** (`#127`) detects Supertonic and Kokoro repos automatically, hashes non-LFS metadata files, shows Download / Disk / Memory + low-RAM warnings, and downloads through the existing verified pipeline.
    - **Compare** (`#93`) runs one fixed ~15 s agent-style test paragraph through every downloaded TTS model in isolated `:compare` processes, showing load time, time-to-first-audio (TTFA), real-time factor (RTF), peak RAM (`VmHWM`), and a **Play sample** button so the user judges speed and voice quality on their phone.
 2. **Trigger from any Android app (no Accessibility expansion):**
@@ -39,13 +39,13 @@ Running a 4-sentence agent-update clip (~18 s) in isolated Linux processes produ
 
 | Model | License | Disk | Sample rate | Voices | Load | Synth / Audio | RTF | Peak RSS (`VmHWM`) | Notes |
 |---|---|---:|---:|---:|---:|---:|---:|---:|---|
-| **Supertonic int8** (`2026-03-06`) | MIT | 92 MB | 44.1 kHz | 10 | 400 ms | 0.73 s / 18.5 s | **0.040** | **265.5 MB** | Zero warnings; reads `131` natively |
+| **Supertonic int8** (`2026-03-06`) | OpenRAIL-M | 92 MB | 44.1 kHz | 10 | 400 ms | 0.73 s / 18.5 s | **0.040** | **265.5 MB** | Zero warnings; reads `131` natively |
 | **Kokoro int8** (`v1.0` EN) | Apache-2.0 | 142 MB | 24 kHz | 54 | 1,088 ms | 15.50 s / 15.8 s | 0.981 | 425.5 MB | `OOV word skipped: '131'`; `--kokoro-lang` ignored |
 | *Kitten Nano int8 (`v0.8`, deferred)* | Apache-2.0 | 27 MB (+6 MB lex) | 24 kHz | 8 | 959 ms | 4.65 s / 17.6 s | 0.264 | 382.9 MB | No lexicon in repo; Kokoro lexicon triggers `Skip unknown token: 'ᵊ'` |
 
 Key spike findings that shaped this design:
 1. **`sherpa-onnx >= 2.0.0` ignores `espeak-ng` (`data_dir`)** (`sherpa-onnx-2.0.4/src/tts.rs`). Lexicon-based models (Kokoro) silently drop numbers (`'131'`) unless normalized into words beforehand.
-2. **Supertonic is self-contained** (character/unicode indexer + `tts.json` + `voice.bin`), 25× faster than real-time on laptop CPU, lowest peak RAM, and MIT licensed.
+2. **Supertonic is self-contained** (character/unicode indexer + `tts.json` + `voice.bin`), 25× faster than real-time on laptop CPU, and lowest peak RAM. Its weights are under OpenRAIL-M, which has use restrictions; MIT covers only the sample code (corrected 2026-12-28, first noted as MIT).
 3. **Sentence chunking must live in Rust:** Supertonic returned `chunks=1` even with `max_num_sentences = 1`. Calling `generate_with_config` sentence-by-sentence in Rust guarantees `<250 ms` TTFA and immediate cancellation/skip across all engines.
 4. **Maintainer listened to all three WAVs (2026-12-27)** and selected **Supertonic** and **Kokoro** ("the first 2 voices") for v1; Kitten is deferred.
 
@@ -139,9 +139,9 @@ flowchart TD
 
 All large files are LFS with verified SHA-256; small git blobs (`tts.json`, `tokens.txt`) were fetched and hashed locally.
 
-1. **`supertonic-tts-int8`** (`name: "Supertonic"`, `tier: "standard"`, `status: "stable"`, `recommend_min_ram_bytes: 0`, `languages: ["en"]`, `license: "MIT"`):
+1. **`supertonic-tts-int8`** (`name: "Supertonic"`, `tier: "standard"`, `status: "stable"`, `recommend_min_ram_bytes: 0`, `languages: ["en"]`, `license: "OpenRAIL-M"`):
    - Repo: `csukuangfj2/sherpa-onnx-supertonic-tts-int8-2026-03-06` @ `5dec5897b86e2b293790eedb5e1f561a3295651f` (96.4 MB total)
-   - Attribution: `Supertonic TTS by Supertone Inc., MIT (https://huggingface.co/Supertone/supertonic), int8 ONNX packaged by k2-fsa/sherpa-onnx.`
+   - Attribution: `Supertonic TTS by Supertone Inc. (https://huggingface.co/Supertone/supertonic), model weights under OpenRAIL-M, sample code under MIT, int8 ONNX packaged by k2-fsa/sherpa-onnx.`
    - Engine: `{"type": "supertonic", "duration_predictor": "duration_predictor.int8.onnx", "text_encoder": "text_encoder.int8.onnx", "vector_estimator": "vector_estimator.int8.onnx", "vocoder": "vocoder.int8.onnx", "tts_json": "tts.json", "unicode_indexer": "unicode_indexer.bin", "voice_style": "voice.bin"}`
    - Files:
      - `duration_predictor.int8.onnx`: `1521526` B, sha256 `6d556b3691165c364be91dc0bd894656b5949f5acd2750d8ec2f954010845011`
@@ -151,7 +151,7 @@ All large files are LFS with verified SHA-256; small git blobs (`tts.json`, `tok
      - `tts.json`: `8699` B, sha256 `ee531d9af9b80438a2ed703e22155ee6c83b12595ab22fd3bb6de94c7502fe96`
      - `unicode_indexer.bin`: `262144` B, sha256 `06557ec23778a2c67130a99e28f5f550b9598fc1f04049cbb35d864549913154`
      - `voice.bin`: `517168` B, sha256 `12e0919ffc641ff20858026a4c655fbd9e5c414800bb1b756c9d4011e2536325`
-2. **`supertonic-3-tts-int8`** (`name: "Supertonic 3"`, `tier: "high"`, `status: "testing"`, `recommend_min_ram_bytes: null`, `languages: ["en"]`, `license: "MIT"`):
+2. **`supertonic-3-tts-int8`** (`name: "Supertonic 3"`, `tier: "high"`, `status: "testing"`, `recommend_min_ram_bytes: null`, `languages: ["en"]`, `license: "OpenRAIL-M"`):
    - Repo: `csukuangfj2/sherpa-onnx-supertonic-3-tts-int8-2026-05-11` @ `cca5a0e6c96e1d2c720986bf7e75fcc81dee3ae4` (145.3 MB total)
    - Same 7-file `supertonic` engine schema:
      - `duration_predictor.int8.onnx`: `3700147` B, sha256 `c3eb91414d5ff8a7a239b7fe9e34e7e2bf8a8140d8375ffb14718b1c639325db`
@@ -203,7 +203,7 @@ All large files are LFS with verified SHA-256; small git blobs (`tts.json`, `tok
 
 #### Slice 2 — Catalog, Hugging Face TTS import, licenses, and Models UI (`feature/tts-models-ui`)
 - **`crates/wispr-core/assets/models.json`**: bump `revision` to `3`, add `supertonic-tts-int8`, `supertonic-3-tts-int8`, and `kokoro-int8-en-v1-0` with the verified SHAs above.
-- **`scripts/licenses/texts/supertonic.txt` + `scripts/licenses.mjs`**: add Supertone MIT license text, map `supertonic-tts-int8` and `supertonic-3-tts-int8` to `["supertonic.txt"]`, map `kokoro-int8-en-v1-0` to `["Apache-2.0.txt"]`, run `node scripts/licenses.mjs`, verify `node scripts/licenses.mjs --check`.
+- **`scripts/licenses/texts/supertonic-openrail-m.txt`, `supertonic.txt` + `scripts/licenses.mjs`**: add Supertone's OpenRAIL-M text (weights) and MIT text (sample code), map `supertonic-tts-int8` and `supertonic-3-tts-int8` to `["supertonic-openrail-m.txt", "supertonic.txt"]`, map `kokoro-int8-en-v1-0` to `["Apache-2.0.txt"]`, run `node scripts/licenses.mjs`, verify `node scripts/licenses.mjs --check`.
 - **`crates/wispr-core/src/huggingface.rs`:**
   - Extend `detect()` to recognize TTS repos alongside STT (preferring `.int8.onnx`):
     - `supertonic`: `duration_predictor*.onnx` + `text_encoder*.onnx` + `vector_estimator*.onnx` + `vocoder*.onnx` + `tts.json` + `unicode_indexer.bin` + `voice*.bin`.
@@ -356,7 +356,7 @@ All large files are LFS with verified SHA-256; small git blobs (`tts.json`, `tok
 - Background playback: foreground `mediaPlayback` `MediaSession` service (keeps playing with screen locked and earbud controls).
 - Multi-message behavior: replace immediately by default, plus explicit "Add to Wispr queue".
 - Agent text handling: offline deterministic cleaner (strip markdown, skip code blocks, shorten URLs/paths, split identifiers, expand numbers for lexicon models).
-- Models for v1: **Supertonic** (default, MIT) and **Kokoro** (Apache-2.0, `testing`) — confirmed after listening to the Linux spike WAVs; Kitten deferred.
+- Models for v1: **Supertonic** (default, OpenRAIL-M; the maintainer kept it on 2026-12-28 knowing this) and **Kokoro** (Apache-2.0, `testing`) — confirmed after listening to the Linux spike WAVs; Kitten deferred.
 
 ### Approval & handoff
 - **Approved 2026-12-27 (maintainer):** confirmed **Supertonic** (v1 default + v3 `testing`) + **Kokoro int8** (`testing`), Epic `#134` + Slices `#135`–`#138` filed, Slice 1 (`feature/tts-core`) started.

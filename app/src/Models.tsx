@@ -2,12 +2,14 @@ import { useEffect, useRef, useState, type FormEvent, type ReactNode } from "rea
 import { useAction, type Download } from "./actions";
 import {
   activateModel, checkHfModel, compareCancel, compareRecord, compareRun, deleteModel, keepScreenOn, refreshCatalog,
-  systemStatus, toApiError, openSettings, type CompareRow, type CompareRun, type HfPreview, type ModelView, type SystemStatus,
+  systemStatus, toApiError, openSettings, type CompareRow, type CompareRun, type HfPreview, type ModelKind, type ModelView,
+  type SystemStatus,
 } from "./api";
 import {
-  engineName, errorText, formatBytes, HF_PRIVACY, hfProblemText, isUserModel, languageName, languageNames,
+  COMPARE_VOICES_LATER, deleteText, engineName, errorText, formatBytes, HF_PRIVACY, hfProblemText, isUserModel, KINDS,
+  languageName, languageNames,
   MEASURE_HINT, memoryText, memoryWarning, modelInfo, ramText, UNKNOWN,
-  MODEL_CATALOG_TITLE, MODEL_HF_HELP, MODEL_HF_TITLE, MODEL_SEARCH_ERROR, MODEL_SEARCH_LABEL, MODEL_TAB_ADD,
+  MODEL_CATALOG_TITLE, MODEL_HF_TITLE, MODEL_TAB_ADD,
 } from "./copy";
 import { memoryNeed, spaceNeeded, type Setup } from "./setup";
 import { BackButton, DownloadProgress, DownloadResult, Notice, Title } from "./ui";
@@ -24,17 +26,27 @@ const COMPARE_MAX_MS = 15_000;
 const RESOURCES_POLL_MS = 3_000;
 type Tab = (typeof TABS)[number][0];
 
-export function Models({ setup, download, refresh, onBack }: Props & { onBack: () => void }) {
+export function Models({ setup, download, refresh, onBack, initialKind = "stt" }: Props & {
+  onBack: () => void; initialKind?: ModelKind;
+}) {
   const status = useLiveStatus(setup.status);
-  const [tab, setTab] = useState<Tab>(() => setup.models.some((model) => model.state !== "notDownloaded") ? "mine" : "add");
+  const [kind, setKind] = useState(initialKind);
+  const models = setup.models.filter((model) => model.kind === kind);
+  const [tab, setTab] = useState<Tab>(() => models.some((model) => model.state !== "notDownloaded") ? "mine" : "add");
   const [language, setLanguage] = useState<string | null>(null);
   const [refreshFailed, setRefreshFailed] = useState(false);
   const [checking, setChecking] = useState(false);
-  const catalog = setup.models.filter((model) => model.inCatalog);
-  const mine = setup.models.filter((model) => model.state !== "notDownloaded");
+  const catalog = models.filter((model) => model.inCatalog);
+  const mine = models.filter((model) => model.state !== "notDownloaded");
   const codes = [...new Set(catalog.flatMap((model) => model.languages))];
   const shown = tab === "mine" ? mine
     : language === null ? catalog : catalog.filter((model) => model.languages.includes(language));
+
+  // The tab stays: switching to an empty kind must not contact GitHub by itself.
+  function show(next: ModelKind) {
+    setKind(next);
+    setLanguage(null);
+  }
 
   async function check() {
     setChecking(true);
@@ -58,7 +70,12 @@ export function Models({ setup, download, refresh, onBack }: Props & { onBack: (
     <main className="page">
       <header className="top"><BackButton onClick={onBack} /></header>
       <Title>Speech models</Title>
-      <p className="lead">A speech model turns your voice into text, right on your phone. Keep one or several.</p>
+      <div className="segmented" role="group" aria-label="Kind of model">
+        {(["stt", "tts"] as const).map((id) => (
+          <button key={id} type="button" aria-pressed={kind === id} onClick={() => show(id)}>{KINDS[id].label}</button>
+        ))}
+      </div>
+      <p className="lead">{KINDS[kind].lead}</p>
       <ResourcePanel status={status} storageBytes={setup.storageBytes} />
       <div className="chips" role="tablist" aria-label="Models">
         {TABS.map(([id, label]) => (
@@ -92,12 +109,12 @@ export function Models({ setup, download, refresh, onBack }: Props & { onBack: (
           </section>
           <section className="section" aria-labelledby="hf-title">
             <h2 id="hf-title">{MODEL_HF_TITLE}</h2>
-            <AddFromHuggingFace setup={setup} download={download} refresh={refresh}
+            <AddFromHuggingFace kind={kind} setup={setup} download={download} refresh={refresh}
               ramAvailableBytes={status.ramAvailableBytes} />
           </section>
         </>
       )}
-      {tab === "mine" && mine.length === 0 && <p>No models on your phone yet. Open Add a model to get one.</p>}
+      {tab === "mine" && mine.length === 0 && <p>{KINDS[kind].none}</p>}
       {tab === "mine" && (
         <div className="cards">
           {mine.map((model) => (
@@ -106,7 +123,9 @@ export function Models({ setup, download, refresh, onBack }: Props & { onBack: (
           ))}
         </div>
       )}
-      {tab === "compare" && <Compare setup={setup} models={mine} refresh={refresh} />}
+      {tab === "compare" && kind === "stt" && <Compare setup={setup} models={mine} refresh={refresh} />}
+      {/* Voices get their own comparison with #138; recording a sentence says nothing about them. */}
+      {tab === "compare" && kind === "tts" && <p>{COMPARE_VOICES_LATER}</p>}
     </main>
   );
 }
@@ -162,7 +181,10 @@ type HfState =
   | { phase: "problem"; text: string };
 
 /** Hugging Face is contacted only when the user taps Check. */
-function AddFromHuggingFace({ setup, download, refresh, ramAvailableBytes }: Props & { ramAvailableBytes: number | null }) {
+function AddFromHuggingFace({ kind, setup, download, refresh, ramAvailableBytes }: Props & {
+  kind: ModelKind; ramAvailableBytes: number | null;
+}) {
+  const { hfHelp, search: { label, target, error } } = KINDS[kind];
   const search = useAction(refresh);
   const [link, setLink] = useState("");
   const [state, setState] = useState<HfState>({ phase: "idle" });
@@ -186,9 +208,9 @@ function AddFromHuggingFace({ setup, download, refresh, ramAvailableBytes }: Pro
   return (
     <>
       <form aria-label="Add from Hugging Face" onSubmit={(event) => void check(event)}>
-        <p className="fine">{MODEL_HF_HELP}</p>
+        <p className="fine">{hfHelp}</p>
         <button type="button" className="btn" disabled={search.busy}
-          onClick={() => void search.run(() => openSettings("modelSearch"), () => MODEL_SEARCH_ERROR)}>{MODEL_SEARCH_LABEL}</button>
+          onClick={() => void search.run(() => openSettings(target), () => error)}>{label}</button>
         <div className="field-group">
           <label htmlFor="hf-link">Hugging Face link</label>
           <input id="hf-link" type="text" inputMode="url" autoCapitalize="none" spellCheck={false} value={link}
@@ -204,6 +226,7 @@ function AddFromHuggingFace({ setup, download, refresh, ramAvailableBytes }: Pro
         <div className="cards">
           <ModelCard model={state.preview.model} setup={setup} download={download} refresh={refresh}
             ramAvailableBytes={ramAvailableBytes} defaultOpen>
+            {state.preview.kind !== kind && <p className="fine">{KINDS[state.preview.kind].elsewhere}</p>}
             <dl className="facts">
               <div><dt>From</dt><dd>{state.preview.repo}</dd></div>
               <div><dt>Engine</dt><dd>{engineName(state.preview.engine)}</dd></div>
@@ -284,7 +307,7 @@ function ModelCard({ model, setup, download, refresh, ramAvailableBytes, childre
         <div><dt>License</dt><dd>{model.license}</dd></div>
       </dl>
       {children}
-      {!need.measured && downloaded && <p className="fine">{MEASURE_HINT}</p>}
+      {!need.measured && downloaded && model.kind === "stt" && <p className="fine">{MEASURE_HINT}</p>}
       {need.warn && ramAvailableBytes !== null && <p className="fine">{memoryWarning(ramAvailableBytes, need)}</p>}
       {model.measuredMs !== undefined && <p className="fine">{seconds(model.measuredMs)} on your phone</p>}
 
@@ -311,9 +334,7 @@ function ModelCard({ model, setup, download, refresh, ramAvailableBytes, childre
       {downloaded && confirming && (
         <div className="confirm-box" role="group" aria-label={`Delete ${name}?`}>
           <p role="alert">
-            {model.state === "active"
-              ? `Deleting ${name} stops dictation until you choose another model. It frees ${formatBytes(model.sizeBytes)}. You can download it again later.`
-              : `Deleting ${name} frees ${formatBytes(model.sizeBytes)}. You can download it again later.`}
+            {deleteText(model)}
           </p>
           <div className="pair">
             <button type="button" className="btn danger" onClick={fromButton(remove)}>Delete model</button>

@@ -6,8 +6,12 @@ export type ModelState = "notDownloaded" | "ready" | "active";
 /** "testing": offered, never recommended, still being judged on a phone. */
 export type ModelStatus = "stable" | "testing";
 
+/** "stt" turns speech into text for dictation; "tts" is a voice that reads text aloud. */
+export type ModelKind = "stt" | "tts";
+
 export interface ModelView {
   id: string;
+  kind: ModelKind;
   tier: Tier;
   status: ModelStatus;
   /** The list's display name; the app's own words in copy.ts win over it. */
@@ -44,6 +48,7 @@ export interface ApiError {
 
 /** What Check found on Hugging Face; Download then takes `model.id`. */
 export interface HfPreview {
+  kind: ModelKind;
   model: ModelView;
   /** `<owner>/<repo>` */
   repo: string;
@@ -54,7 +59,7 @@ export interface HfPreview {
 
 export type HfProblem =
   | "badLink" | "notFound" | "private" | "gated" | "noCommit" | "moonshineV1" | "noEngine"
-  | "trainingWeights" | "severalModels" | "tooLarge" | "offline" | "alreadyAdded" | "badResponse";
+  | "missingLexicon" | "trainingWeights" | "severalModels" | "tooLarge" | "offline" | "alreadyAdded" | "badResponse";
 
 export type HfCheck = { preview: HfPreview } | { problem: HfProblem };
 
@@ -65,7 +70,15 @@ export interface DownloadProgress {
 }
 
 export type Microphone = "granted" | "notAsked" | "denied";
-export type SettingsTarget = "accessibility" | "appInfo" | "battery" | "modelSearch";
+export type SettingsTarget = "accessibility" | "appInfo" | "battery" | "modelSearch" | "voiceSearch";
+
+/** How voices read aloud. The Rust side refuses a speed outside 0.5 to 2.5. */
+export interface TtsSettings {
+  speed: number;
+  cleanMarkdown: boolean;
+  /** The speaker number chosen for each voice, by model id; 0 for those not listed. */
+  speakers: Record<string, number>;
+}
 
 export type AiProvider = "openrouter" | "opencode-go";
 
@@ -143,7 +156,7 @@ export function toApiError(error: unknown): ApiError {
   return { kind: "internal", message };
 }
 
-async function call<T>(command: string, args?: Record<string, string | string[] | boolean | null | undefined>): Promise<T> {
+async function call<T>(command: string, args?: Record<string, string | string[] | boolean | TtsSettings | null | undefined>): Promise<T> {
   try {
     return await invoke<T>(command, args);
   } catch (error: unknown) {
@@ -161,6 +174,8 @@ export const refreshCatalog = (): Promise<void> => call("refresh_catalog");
 /** Asks Hugging Face about a link. Only when the user taps Check. */
 export const checkHfModel = (link: string): Promise<HfCheck> => call("check_hf_model", { link });
 export const storageUsed = (): Promise<number> => call("storage_used");
+export const ttsSettings = (): Promise<TtsSettings> => call("tts_settings");
+export const saveTtsSettings = (settings: TtsSettings): Promise<void> => call("save_tts_settings", { settings });
 /** Starts recording one sentence, at most 15 s, kept in memory on the phone. */
 export const compareRecord = (): Promise<void> => call("compare_record");
 /** Stops the recording and runs it through each model, one at a time. */

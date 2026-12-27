@@ -7,8 +7,9 @@ use std::sync::{Arc, Mutex, MutexGuard};
 use std::time::{Duration, Instant};
 use tauri::{AppHandle, Emitter, State};
 use wispr_core::huggingface::{self, Problem};
-use wispr_core::manifest::{ModelEntry, ModelId, ModelManifest, Status, Tier};
+use wispr_core::manifest::{ModelEntry, ModelId, ModelKind, ModelManifest, Status, Tier};
 use wispr_core::store::ModelStore;
+use wispr_core::tts_prefs::{TtsSettings, TtsSettingsStore};
 use wispr_core::{catalog, download};
 use wispr_core::{CoreError, Result as CoreResult};
 
@@ -22,6 +23,7 @@ const CATALOG_FILE: &str = "catalog.json";
 #[serde(rename_all = "camelCase")]
 pub struct ModelView {
     id: String,
+    kind: ModelKind,
     tier: Tier,
     status: Status,
     /// The display name for a model outside the bundled list.
@@ -101,17 +103,18 @@ impl ModelsState {
         &self.root
     }
 
-    /// Ids come from the WebView: each must be a model installed on this phone.
+    /// For Compare, which transcribes. Ids come from the WebView: each must be a speech-to-text
+    /// model installed on this phone.
     pub(crate) fn installed_ids(&self, raw: &[String]) -> ApiResult<Vec<String>> {
         let (store, manifest) = (ModelStore::new(&self.root), self.catalog());
         raw.iter()
             .map(|raw| {
                 let id = installed_or_listed_id(&store, &manifest, raw)?;
                 match store.entry(&manifest, &id) {
-                    Some(_) => Ok(id.to_string()),
-                    None => Err(ApiError {
+                    Some(entry) if entry.kind() == ModelKind::Stt => Ok(id.to_string()),
+                    _ => Err(ApiError {
                         kind: ErrorKind::NotInstalled,
-                        message: "the model is not downloaded".into(),
+                        message: "not a downloaded speech-to-text model".into(),
                     }),
                 }
             })
@@ -248,10 +251,17 @@ fn list_models_at(
     ram: u64,
 ) -> CoreResult<Vec<ModelView>> {
     let store = ModelStore::new(root);
-    let active = store.active(manifest).map(|entry| entry.id().clone());
+    let active = |kind| {
+        store
+            .active_for(manifest, kind)
+            .map(|entry| entry.id().clone())
+    };
+    let active = [active(ModelKind::Stt), active(ModelKind::Tts)];
     let measured = wispr_core::compare::load(root);
     let bundled = ModelManifest::bundled()?;
-    let recommended = wispr_core::compare::recommend(manifest, ram, &measured).map(ModelEntry::id);
+    let recommended = [ModelKind::Stt, ModelKind::Tts].map(|kind| {
+        wispr_core::compare::recommend_for(manifest, kind, ram, &measured).map(ModelEntry::id)
+    });
     let dropped: Vec<ModelEntry> = store
         .installed(manifest)
         .iter()
@@ -264,7 +274,7 @@ fn list_models_at(
         .map(|entry| (entry, true))
         .chain(dropped.iter().map(|entry| (entry, false)))
         .map(|(entry, in_catalog)| {
-            let state = if active.as_ref() == Some(entry.id()) {
+            let state = if active.iter().flatten().any(|id| id == entry.id()) {
                 ModelState::Active
             } else if store.entry(manifest, entry.id()).is_some() {
                 ModelState::Ready
@@ -273,6 +283,7 @@ fn list_models_at(
             };
             Ok(ModelView {
                 id: entry.id().to_string(),
+                kind: entry.kind(),
                 tier: entry.tier(),
                 status: entry.status(),
                 name: entry
@@ -289,7 +300,7 @@ fn list_models_at(
                 attribution: entry.attribution().to_owned(),
                 size_bytes: size_bytes(entry).ok_or(CoreError::TooLarge { limit: u64::MAX })?,
                 state,
-                recommended: Some(entry.id()) == recommended,
+                recommended: recommended.contains(&Some(entry.id())),
                 in_catalog,
                 measured_ms: measured
                     .iter()
@@ -304,9 +315,22 @@ fn list_models_at(
         .collect()
 }
 
-fn activate_if_none(store: &ModelStore, manifest: &ModelManifest, id: &ModelId) -> CoreResult<()> {
-    if store.active(manifest).is_none() {
-        store.activate(manifest, id)?;
+/// Makes a downloaded model the active one of its own kind.
+fn activate_at(store: &ModelStore, manifest: &ModelManifest, id: &ModelId) -> CoreResult<()> {
+    let entry = store
+        .entry(manifest, id)
+        .ok_or_else(|| CoreError::ModelNotInstalled(id.to_string()))?;
+    store.activate_for(manifest, entry.kind(), id)
+}
+
+/// The first downloaded model of a kind is used right away; the other kind keeps its own.
+fn activate_if_none(
+    store: &ModelStore,
+    manifest: &ModelManifest,
+    entry: &ModelEntry,
+) -> CoreResult<()> {
+    if store.active_for(manifest, entry.kind()).is_none() {
+        store.activate_for(manifest, entry.kind(), entry.id())?;
     }
     Ok(())
 }
@@ -334,6 +358,7 @@ where
 #[derive(Clone, Debug, Eq, PartialEq, Serialize)]
 #[serde(rename_all = "camelCase")]
 pub struct HfPreview {
+    kind: ModelKind,
     model: ModelView,
     repo: String,
     engine: String,
@@ -359,8 +384,10 @@ fn hf_preview(entry: &ModelEntry) -> CoreResult<HfPreview> {
     let engine = serde_json::to_value(entry.engine())
         .map_err(|error| CoreError::InvalidManifest(error.to_string()))?;
     Ok(HfPreview {
+        kind: entry.kind(),
         model: ModelView {
             id: entry.id().to_string(),
+            kind: entry.kind(),
             tier: entry.tier(),
             status: entry.status(),
             name: entry.name().map(str::to_owned),
@@ -456,7 +483,7 @@ where
 {
     download(entry, &store.models_dir())?;
     lock(pending).remove(entry.id());
-    activate_if_none(store, manifest, entry.id())
+    activate_if_none(store, manifest, entry)
 }
 
 /// Only when the user taps Check: asks Hugging Face about the link.
@@ -582,7 +609,7 @@ pub fn cancel_download(state: State<'_, ModelsState>) {
 pub async fn activate_model(state: State<'_, ModelsState>, id: String) -> ApiResult<()> {
     let (store, manifest) = (ModelStore::new(&state.root), state.catalog());
     let id = installed_or_listed_id(&store, &manifest, &id)?;
-    blocking(move || store.activate(&manifest, &id)).await
+    blocking(move || activate_at(&store, &manifest, &id)).await
 }
 
 #[tauri::command]
@@ -590,6 +617,22 @@ pub async fn delete_model(state: State<'_, ModelsState>, id: String) -> ApiResul
     let (store, manifest) = (ModelStore::new(&state.root), state.catalog());
     let id = installed_or_listed_id(&store, &manifest, &id)?;
     blocking(move || store.delete(&manifest, &id)).await
+}
+
+/// How voices read aloud: speed, markdown cleaning and the speaker of each voice.
+#[tauri::command]
+pub async fn tts_settings(state: State<'_, ModelsState>) -> ApiResult<TtsSettings> {
+    let store = TtsSettingsStore::new(&state.root);
+    blocking(move || Ok(store.load())).await
+}
+
+#[tauri::command]
+pub async fn save_tts_settings(
+    state: State<'_, ModelsState>,
+    settings: TtsSettings,
+) -> ApiResult<()> {
+    let store = TtsSettingsStore::new(&state.root);
+    blocking(move || store.save(&settings)).await
 }
 
 #[tauri::command]
@@ -622,6 +665,158 @@ mod tests {
         let dir = root.join("models").join(id);
         std::fs::create_dir_all(&dir).expect("model dir");
         std::fs::write(dir.join("model.bin"), b"x").expect("model file");
+    }
+
+    /// `small_manifest` and two voices, the first of them recommended.
+    fn manifest_with_voices() -> ModelManifest {
+        let mut list: serde_json::Value =
+            serde_json::from_str(&small_manifest().to_json().expect("json")).expect("value");
+        for (id, threshold) in [("voice-one", Some(0u64)), ("voice-two", None)] {
+            let mut voice = list["models"][0].clone();
+            voice["id"] = id.into();
+            voice["recommend_min_ram_bytes"] = serde_json::json!(threshold);
+            voice["engine"] = serde_json::json!({"type":"kokoro", "model":"model.bin",
+                "voices":"model.bin", "tokens":"model.bin", "lexicon":"model.bin"});
+            list["models"].as_array_mut().expect("models").push(voice);
+        }
+        ModelManifest::parse(&list.to_string()).expect("valid mixed manifest")
+    }
+
+    fn id(raw: &str) -> ModelId {
+        ModelId::try_from(raw.to_owned()).expect("valid id")
+    }
+
+    /// The ids `list_models` marks as active, and those it marks as recommended.
+    fn marked(root: &std::path::Path, manifest: &ModelManifest) -> (Vec<String>, Vec<String>) {
+        let views = list_models_at(root, manifest, 0).expect("views");
+        let ids = |keep: &dyn Fn(&ModelView) -> bool| {
+            views
+                .iter()
+                .filter(|view| keep(view))
+                .map(|view| view.id.clone())
+                .collect()
+        };
+        (
+            ids(&|view| view.state == ModelState::Active),
+            ids(&|view| view.recommended),
+        )
+    }
+
+    #[test]
+    fn a_speech_model_and_a_voice_are_active_and_recommended_side_by_side() {
+        let root = tempfile::tempdir().expect("temp dir");
+        let manifest = manifest_with_voices();
+        let store = ModelStore::new(root.path());
+        for name in ["small-standard", "small-lite", "voice-one", "voice-two"] {
+            install_test_model(root.path(), name);
+        }
+        let recommended = vec!["small-lite".to_owned(), "voice-one".to_owned()];
+        assert_eq!(
+            marked(root.path(), &manifest),
+            (vec![], recommended.clone())
+        );
+        for (activated, active) in [
+            ("voice-two", vec!["voice-two"]),
+            ("small-standard", vec!["small-standard", "voice-two"]),
+            ("voice-one", vec!["small-standard", "voice-one"]),
+            ("small-lite", vec!["small-lite", "voice-one"]),
+        ] {
+            activate_at(&store, &manifest, &id(activated)).expect("activate");
+            let active: Vec<String> = active.into_iter().map(str::to_owned).collect();
+            assert_eq!(
+                marked(root.path(), &manifest),
+                (active, recommended.clone()),
+                "after {activated}"
+            );
+        }
+        store
+            .delete(&manifest, &id("voice-one"))
+            .expect("delete voice");
+        assert_eq!(marked(root.path(), &manifest).0, ["small-lite"]);
+        assert!(matches!(
+            activate_at(&store, &manifest, &id("voice-one")),
+            Err(CoreError::ModelNotInstalled(_))
+        ));
+    }
+
+    #[test]
+    fn the_first_download_of_each_kind_is_activated_without_touching_the_other() {
+        let root = tempfile::tempdir().expect("temp dir");
+        let manifest = manifest_with_voices();
+        let store = ModelStore::new(root.path());
+        let download = |name: &str| {
+            install_test_model(root.path(), name);
+            download_and_activate(&store, &manifest, &id(name), |_, _| Ok(())).expect("download");
+            marked(root.path(), &manifest).0
+        };
+        assert_eq!(download("small-lite"), ["small-lite"]);
+        assert_eq!(download("voice-one"), ["small-lite", "voice-one"]);
+        assert_eq!(download("voice-two"), ["small-lite", "voice-one"]);
+        assert_eq!(download("small-standard"), ["small-lite", "voice-one"]);
+    }
+
+    #[test]
+    fn views_and_previews_say_what_kind_of_model_it_is() {
+        let root = tempfile::tempdir().expect("temp dir");
+        let manifest = manifest_with_voices();
+        let views = list_models_at(root.path(), &manifest, 0).expect("views");
+        let kinds: Vec<_> = views
+            .iter()
+            .map(|view| serde_json::to_value(view).expect("json")["kind"].clone())
+            .collect();
+        assert_eq!(kinds, ["stt", "stt", "tts", "tts"]);
+        for (entry, kind) in [
+            (&manifest.models()[0], "stt"),
+            (&manifest.models()[2], "tts"),
+        ] {
+            let preview = serde_json::to_value(hf_preview(entry).expect("preview")).expect("json");
+            assert_eq!(preview["kind"], kind);
+            assert_eq!(preview["model"]["kind"], kind);
+        }
+    }
+
+    #[test]
+    fn compare_takes_speech_to_text_models_only() {
+        let root = tempfile::tempdir().expect("temp dir");
+        install_test_model(root.path(), "small-lite");
+        install_test_model(root.path(), "voice-one");
+        let state = ModelsState {
+            root: root.path().to_path_buf(),
+            catalog: Arc::new(Mutex::new(manifest_with_voices())),
+            downloads: Arc::new(DownloadSlot {
+                cancellation: Mutex::new(None),
+            }),
+            pending: Arc::default(),
+        };
+        assert_eq!(
+            state.installed_ids(&["small-lite".into()]).expect("stt"),
+            ["small-lite"]
+        );
+        assert_eq!(
+            state
+                .installed_ids(&["small-lite".into(), "voice-one".into()])
+                .expect_err("a voice can't transcribe")
+                .kind,
+            ErrorKind::NotInstalled
+        );
+    }
+
+    #[test]
+    fn voice_settings_match_the_shared_json_fixture_and_survive_a_save() {
+        let fixture: serde_json::Value =
+            serde_json::from_str(include_str!("../../fixtures/tts-settings.json"))
+                .expect("valid fixture");
+        let settings: TtsSettings =
+            serde_json::from_value(fixture.clone()).expect("what the UI sends");
+        assert_eq!(settings.speaker_for("supertonic-tts-int8"), 3);
+        let root = tempfile::tempdir().expect("temp dir");
+        let store = TtsSettingsStore::new(root.path());
+        assert_eq!(store.load(), TtsSettings::default());
+        store.save(&settings).expect("save");
+        assert_eq!(
+            serde_json::to_value(store.load()).expect("what the UI gets"),
+            fixture
+        );
     }
 
     #[test]

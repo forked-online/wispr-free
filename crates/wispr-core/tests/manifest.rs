@@ -1,4 +1,4 @@
-use wispr_core::manifest::{Engine, Icon, ModelManifest, Status, Tier};
+use wispr_core::manifest::{Engine, Icon, ModelKind, ModelManifest, Status, Tier};
 
 fn file(name: &str, url: &str, size_bytes: u64) -> serde_json::Value {
     serde_json::json!({
@@ -206,7 +206,7 @@ fn bundled_manifest_contains_each_english_tier_once() {
         manifest
             .models()
             .iter()
-            .filter(|model| model.status() == Status::Stable)
+            .filter(|model| model.kind() == ModelKind::Stt && model.status() == Status::Stable)
             .count(),
         3
     );
@@ -218,7 +218,7 @@ fn bundled_manifest_contains_each_english_tier_once() {
     let tiers = manifest
         .models()
         .iter()
-        .filter(|model| model.status() == Status::Stable)
+        .filter(|model| model.kind() == ModelKind::Stt && model.status() == Status::Stable)
         .map(|model| model.tier())
         .collect::<std::collections::HashSet<_>>();
     assert_eq!(tiers, [Tier::High, Tier::Standard, Tier::Lite].into());
@@ -380,7 +380,7 @@ fn recommend_never_picks_a_testing_model() {
 }
 
 #[test]
-fn bundled_testing_models_are_the_indian_language_ones() {
+fn bundled_testing_models_are_the_indian_language_ones_and_the_larger_voices() {
     let manifest = ModelManifest::bundled().expect("bundled manifest is valid");
     let testing: Vec<(&str, &[String])> = manifest
         .models()
@@ -393,7 +393,9 @@ fn bundled_testing_models_are_the_indian_language_ones() {
         [
             "indicconformer-hi-ctc-int8",
             "indicconformer-ta-ctc-int8",
-            "omnilingual-asr-300m-ctc-int8"
+            "omnilingual-asr-300m-ctc-int8",
+            "supertonic-3-tts-int8",
+            "kokoro-int8-en-v1-0"
         ]
     );
     assert_eq!(testing[0].1, ["hi"]);
@@ -480,7 +482,7 @@ fn a_fetched_list_treats_an_unknown_icon_as_none() {
 }
 
 #[test]
-fn bundled_models_all_have_an_icon_and_a_name() {
+fn bundled_models_all_have_a_name_and_the_dictation_ones_an_icon() {
     let manifest = ModelManifest::bundled().expect("bundled manifest is valid");
     let shown: Vec<(&str, Option<Icon>, Option<&str>)> = manifest
         .models()
@@ -512,6 +514,10 @@ fn bundled_models_all_have_an_icon_and_a_name() {
                 Some(Icon::Globe),
                 Some("Many languages")
             ),
+            // Icons are drawn only in the dictation bubble's menu, which never lists voices.
+            ("supertonic-tts-int8", None, Some("Supertonic")),
+            ("supertonic-3-tts-int8", None, Some("Supertonic 3")),
+            ("kokoro-int8-en-v1-0", None, Some("Kokoro")),
         ]
     );
 }
@@ -677,4 +683,150 @@ fn parses_and_round_trips_supertonic_and_kokoro_tts_engines() {
     )
     .expect_err("missing lexicon file");
     assert!(err.to_string().contains("engine"), "{err}");
+}
+
+#[test]
+fn bundled_voices_are_the_verified_files() {
+    let manifest = ModelManifest::bundled().expect("bundled manifest is valid");
+    assert_eq!(manifest.revision(), 3);
+    let voices: Vec<_> = manifest
+        .models()
+        .iter()
+        .filter(|model| model.kind() == ModelKind::Tts)
+        .collect();
+    let facts: Vec<_> = voices
+        .iter()
+        .map(|model| {
+            (
+                model.id().as_str(),
+                model.tier(),
+                model.status(),
+                model.recommend_min_ram_bytes(),
+                model.license(),
+                model.files().len(),
+                model.files().iter().map(|f| f.size_bytes()).sum::<u64>(),
+            )
+        })
+        .collect();
+    assert_eq!(
+        facts,
+        [
+            (
+                "supertonic-tts-int8",
+                Tier::Standard,
+                Status::Stable,
+                Some(0),
+                "OpenRAIL-M",
+                7,
+                96_404_644
+            ),
+            (
+                "supertonic-3-tts-int8",
+                Tier::High,
+                Status::Testing,
+                None,
+                "OpenRAIL-M",
+                7,
+                145_295_768
+            ),
+            (
+                "kokoro-int8-en-v1-0",
+                Tier::High,
+                Status::Testing,
+                None,
+                "Apache-2.0",
+                4,
+                148_419_067
+            ),
+        ]
+    );
+    for (voice, repo) in voices.iter().zip([
+        "csukuangfj2/sherpa-onnx-supertonic-tts-int8-2026-03-06/resolve/5dec5897b86e2b293790eedb5e1f561a3295651f",
+        "csukuangfj2/sherpa-onnx-supertonic-3-tts-int8-2026-05-11/resolve/cca5a0e6c96e1d2c720986bf7e75fcc81dee3ae4",
+        "csukuangfj/kokoro-int8-multi-lang-v1_0/resolve/d384ef19c482b7ada4a247f3441a652c9c3a7c87",
+    ]) {
+        assert_eq!(voice.languages(), ["en"]);
+        for file in voice.files() {
+            assert_eq!(
+                file.url().as_str(),
+                format!("https://huggingface.co/{repo}/{}", file.name().as_str())
+            );
+        }
+    }
+    for ram in [0, u64::MAX] {
+        let pick = |kind| manifest.recommend_for(kind, ram).map(|m| m.id().as_str());
+        assert_eq!(pick(ModelKind::Tts), Some("supertonic-tts-int8"));
+        assert_ne!(pick(ModelKind::Stt), Some("supertonic-tts-int8"));
+    }
+}
+
+/// v0.1.0 is on phones and fetches this list from `main`. It drops entries whose engine it
+/// doesn't know, then refuses the whole list if any other entry has a field it doesn't know.
+#[test]
+fn the_bundled_list_still_loads_in_v0_1_0() {
+    const ENGINES: [&str; 4] = [
+        "nemo-transducer",
+        "moonshine-v2",
+        "nemo-ctc",
+        "omnilingual-ctc",
+    ];
+    let unknown_fields = |value: &serde_json::Value, known: &[&str]| -> Vec<String> {
+        value
+            .as_object()
+            .expect("object")
+            .keys()
+            .filter(|key| !known.contains(&key.as_str()))
+            .cloned()
+            .collect()
+    };
+    let mut list: serde_json::Value =
+        serde_json::from_str(include_str!("../assets/models.json")).expect("json");
+    assert_eq!(
+        unknown_fields(
+            &list,
+            &["version", "revision", "models", "recommendation_evidence"]
+        ),
+        Vec::<String>::new()
+    );
+    let models = list["models"].as_array_mut().expect("models");
+    for model in models.iter() {
+        let id = &model["id"];
+        let known = [
+            "id",
+            "tier",
+            "status",
+            "icon",
+            "name",
+            "languages",
+            "license",
+            "attribution",
+            "recommend_min_ram_bytes",
+            "engine",
+            "files",
+        ];
+        assert_eq!(unknown_fields(model, &known), Vec::<String>::new(), "{id}");
+        for file in model["files"].as_array().expect("files") {
+            let known = ["name", "url", "sha256", "size_bytes"];
+            assert_eq!(unknown_fields(file, &known), Vec::<String>::new(), "{id}");
+        }
+    }
+    let engine = |model: &serde_json::Value| model["engine"]["type"].as_str().map(str::to_owned);
+    let dropped: Vec<_> = models
+        .iter()
+        .filter_map(engine)
+        .filter(|engine| !ENGINES.contains(&engine.as_str()))
+        .collect();
+    assert_eq!(dropped, ["supertonic", "supertonic", "kokoro"]);
+    models.retain(|model| engine(model).is_some_and(|e| ENGINES.contains(&e.as_str())));
+
+    let seen = ModelManifest::parse(&list.to_string()).expect("v0.1.0 accepts the rest");
+    let bundled = ModelManifest::bundled().expect("bundled manifest is valid");
+    let stt: Vec<_> = bundled
+        .models()
+        .iter()
+        .filter(|model| model.kind() == ModelKind::Stt)
+        .cloned()
+        .collect();
+    assert_eq!(seen.models(), stt);
+    assert_eq!(stt.len(), 6);
 }

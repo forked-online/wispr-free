@@ -172,7 +172,9 @@ function MicrophoneStep({ setup, refresh, onNext }: StepProps) {
 }
 
 function ModelStep({ setup, download, refresh, onNext }: StepProps) {
-  const { models, status } = setup;
+  const { status } = setup;
+  // Dictation needs a speech-to-text model; voices are optional and have their own place on Home.
+  const models = setup.models.filter((model) => model.kind === "stt");
   const action = useAction(refresh);
   const [picked, setPicked] = useState<string | null>(null);
   const { running } = download;

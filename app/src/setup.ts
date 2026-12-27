@@ -1,5 +1,5 @@
 import { useCallback, useEffect, useRef, useState } from "react";
-import { listModels, storageUsed, systemStatus, toApiError, type ApiError, type ModelView, type SystemStatus } from "./api";
+import { listModels, storageUsed, systemStatus, toApiError, type ApiError, type ModelKind, type ModelView, type SystemStatus } from "./api";
 
 export const CONSENT_KEY = "accessibility-consent";
 
@@ -12,7 +12,9 @@ export interface Setup {
 }
 
 export const hasConsent = (): boolean => localStorage.getItem(CONSENT_KEY) !== null;
-export const activeModel = (models: ModelView[]): ModelView | undefined => models.find((model) => model.state === "active");
+/** One speech-to-text model and one voice can be active at the same time. */
+export const activeModel = (models: ModelView[], kind: ModelKind = "stt"): ModelView | undefined =>
+  models.find((model) => model.kind === kind && model.state === "active");
 
 /** These phones stop background apps on their own, so they get extra steps. */
 export const needsBatteryHelp = (status: SystemStatus): boolean => ["vivo", "iqoo"].includes(status.vendor);

@@ -96,6 +96,11 @@ class SystemPlugin(private val firstActivity: Activity) : Plugin(firstActivity) 
         Intent.ACTION_VIEW,
         Uri.parse("https://huggingface.co/models?other=sherpa-onnx&pipeline_tag=automatic-speech-recognition")
       )
+      // Most text-to-speech repos tagged sherpa-onnx hold engines we don't run; these hold one we do.
+      "voiceSearch" -> Intent(
+        Intent.ACTION_VIEW,
+        Uri.parse("https://huggingface.co/models?search=sherpa-onnx-supertonic")
+      )
       else -> return invoke.reject("unknown settings target: $target")
     }
     // Throws when the phone has no such screen.

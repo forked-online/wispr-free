@@ -5,7 +5,7 @@ import type { ApiError, HfPreview, ModelState, ModelView, SystemStatus } from ".
 import App from "./App";
 import { Models } from "./Models";
 import { engineName, languageName, modelInfo } from "./copy";
-import { fakePhone, HIGH, LITE, STANDARD } from "./testing";
+import { fakePhone, HIGH, KOKORO, LITE, STANDARD, VOICE } from "./testing";
 
 vi.mock("./api", { spy: true });
 
@@ -513,15 +513,119 @@ describe("what each model needs", () => {
   });
 });
 
+describe("speech to text and text to speech", () => {
+  const kind = (name: string) => screen.getByRole("button", { name });
+  const showVoices = () => fireEvent.click(kind("Text to speech"));
+  const headings = () => screen.queryAllByRole("article").map((article) => within(article).getByRole("heading").textContent);
+
+  it("starts with speech to text and shows only the chosen kind", async () => {
+    await openModels({ [LITE]: "active", [VOICE]: "active", [KOKORO]: "ready" });
+    expect(kind("Speech to text").getAttribute("aria-pressed")).toBe("true");
+    expect(headings()).toHaveLength(6);
+    showVoices();
+    expect(kind("Speech to text").getAttribute("aria-pressed")).toBe("false");
+    expect(kind("Text to speech").getAttribute("aria-pressed")).toBe("true");
+    expect(headings()).toEqual(["Supertonic", "Supertonic 3", "Kokoro"]);
+    expect(screen.getByText(/^A voice reads text aloud/)).toBeTruthy();
+    expect(screen.getByRole("group", { name: "Phone resources" })).toBeTruthy();
+    fireEvent.click(screen.getByRole("tab", { name: "My models" }));
+    expect(headings()).toEqual(["Supertonic", "Kokoro"]);
+    fireEvent.click(kind("Speech to text"));
+    expect(headings()).toEqual(["Light"]);
+  });
+
+  it("marks one model of each kind as in use", async () => {
+    await openModels({ [LITE]: "active", [VOICE]: "active", [KOKORO]: "ready" });
+    expect(card("Light").getByText("In use")).toBeTruthy();
+    showVoices();
+    expect(card("Supertonic").getByText("In use")).toBeTruthy();
+    expect(card("Supertonic").getByText("Best for your phone")).toBeTruthy();
+    expect(buttons("Kokoro")).toEqual(["Use this one", "Delete"]);
+    expect(card("Kokoro").getByText("Testing")).toBeTruthy();
+    // Voices can't be compared yet, so nothing sends the user there.
+    expect(card("Supertonic").queryByText("Compare models to measure it")).toBeNull();
+  });
+
+  it("forgets the language filter with the kind", async () => {
+    await openModels();
+    fireEvent.click(within(screen.getByRole("group", { name: "Language" })).getByRole("button", { name: "Hindi" }));
+    showVoices();
+    expect(headings()).toHaveLength(3);
+    expect(screen.queryByRole("group", { name: "Language" })).toBeNull();
+    fireEvent.click(kind("Speech to text"));
+    expect(headings()).toHaveLength(6);
+  });
+
+  it("says what deleting the voice in use stops", async () => {
+    await openModels({ [LITE]: "active", [VOICE]: "active" });
+    showVoices();
+    press("Supertonic", "Delete");
+    expect(card("Supertonic").getByText(/stops reading aloud until you choose another voice/)).toBeTruthy();
+    expect(card("Supertonic").queryByText(/dictation/)).toBeNull();
+  });
+
+  it("names the voice that still works after a failed download, not the speech model", async () => {
+    const phone = await openModels({ [LITE]: "active", [VOICE]: "active" });
+    showVoices();
+    press("Kokoro", /^Download/);
+    await waitFor(() => expect(api.downloadModel).toHaveBeenCalledWith(KOKORO));
+    await phone.failDownload("network");
+    expect(card("Kokoro").getByText(/internet/).textContent).toContain("Supertonic still works");
+  });
+
+  it("keeps the one download slot across both kinds", async () => {
+    await openModels();
+    press("Balanced", /Download/);
+    await waitFor(() => expect(api.downloadModel).toHaveBeenCalledWith(STANDARD));
+    showVoices();
+    expect((card("Kokoro").getByRole("button") as HTMLButtonElement).disabled).toBe(true);
+  });
+
+  it("offers no recording to compare voices", async () => {
+    await openModels({ [LITE]: "active", [VOICE]: "active" });
+    showVoices();
+    fireEvent.click(screen.getByRole("tab", { name: "Compare" }));
+    expect(screen.getByText(/Comparing voices on your phone comes in a later update/)).toBeTruthy();
+    expect(screen.queryByRole("button", { name: /Record/ })).toBeNull();
+    fireEvent.click(kind("Speech to text"));
+    expect(screen.getByRole("button", { name: "Record a sentence" })).toBeTruthy();
+  });
+
+  it("compares only speech-to-text models", async () => {
+    await openModels({ [LITE]: "active", [VOICE]: "active" });
+    vi.mocked(api.compareRecord).mockResolvedValue();
+    vi.mocked(api.compareRun).mockResolvedValue({ audioMs: 1, rows: [] });
+    fireEvent.click(screen.getByRole("tab", { name: "Compare" }));
+    fireEvent.click(screen.getByRole("button", { name: "Record a sentence" }));
+    fireEvent.click(await screen.findByRole("button", { name: "Stop and compare" }));
+    await waitFor(() => expect(api.compareRun).toHaveBeenCalledWith([LITE]));
+  });
+
+  it("searches for voices and says which ones work", async () => {
+    await openModels();
+    showVoices();
+    expect(screen.getByText(/Only sherpa-onnx voices work here: Supertonic, and Kokoro with its English lexicon/)).toBeTruthy();
+    fireEvent.click(screen.getByRole("button", { name: "Find voices that work" }));
+    expect(api.openSettings).toHaveBeenCalledWith("voiceSearch");
+  });
+
+  it("says when no voice is downloaded yet", async () => {
+    await openModels({ [LITE]: "active" }, undefined, undefined, "My models");
+    showVoices();
+    expect(screen.getByText("No voices on your phone yet. Open Add a model to get one.")).toBeTruthy();
+    expect(api.refreshCatalog).not.toHaveBeenCalled();
+  });
+});
+
 describe("adding a model from Hugging Face", () => {
   const user: ModelView = {
-    id: "hf-sherpa-onnx-nemo-parakeet-tdt-0-6b-v3-int8", tier: "standard", status: "testing",
+    id: "hf-sherpa-onnx-nemo-parakeet-tdt-0-6b-v3-int8", kind: "stt", tier: "standard", status: "testing",
     name: "sherpa-onnx-nemo-parakeet-tdt-0.6b-v3-int8", languages: ["und"], license: "unknown",
     attribution: "csukuangfj/sherpa-onnx-nemo-parakeet-tdt-0.6b-v3-int8 on Hugging Face",
     sizeBytes: 671607391, state: "notDownloaded", recommended: false, inCatalog: false,
   };
   const preview: HfPreview = {
-    model: user, repo: "csukuangfj/sherpa-onnx-nemo-parakeet-tdt-0.6b-v3-int8", engine: "nemo-transducer",
+    kind: "stt", model: user, repo: "csukuangfj/sherpa-onnx-nemo-parakeet-tdt-0.6b-v3-int8", engine: "nemo-transducer",
     files: [
       { name: "decoder.int8.onnx", sizeBytes: 11845274 }, { name: "encoder.int8.onnx", sizeBytes: 653312901 },
       { name: "joiner.int8.onnx", sizeBytes: 6355277 }, { name: "tokens.txt", sizeBytes: 93939 },
@@ -566,6 +670,7 @@ describe("adding a model from Hugging Face", () => {
     ["gated", /asks you to accept terms/i],
     ["moonshineV1", /Moonshine v1 is not supported/],
     ["noEngine", /no speech model we can run/i],
+    ["missingLexicon", /needs an English lexicon file/i],
     ["trainingWeights", /These are training weights, not a ready-to-run model.*Find models that work.*sherpa-onnx version/i],
     ["severalModels", /several models; link to one folder/],
     ["tooLarge", /too large/i],
@@ -580,8 +685,25 @@ describe("adding a model from Hugging Face", () => {
     expect(screen.queryByText("Added by you")).toBeNull();
   });
 
-  it("names the Whisper engine", () => {
-    expect(engineName("whisper")).toBe("Whisper");
+  it("names the Whisper, Supertonic and Kokoro engines", () => {
+    expect(["whisper", "supertonic", "kokoro"].map(engineName)).toEqual(["Whisper", "Supertonic", "Kokoro"]);
+  });
+
+  it("previews a voice, and says so when it is not the kind being looked at", async () => {
+    const voice: ModelView = { ...user, id: "hf-kokoro", kind: "tts", name: "kokoro-int8", sizeBytes: 148e6 };
+    await openForm();
+    vi.mocked(api.checkHfModel).mockResolvedValue({
+      preview: { ...preview, kind: "tts", model: voice, engine: "kokoro" },
+    });
+    checkLink("o/kokoro-int8");
+    await screen.findByRole("article", { name: "kokoro-int8" });
+    expect(card("kokoro-int8").getByText("Kokoro")).toBeTruthy();
+    expect(screen.getByText("This is a voice. Once downloaded, it’s under Text to speech.")).toBeTruthy();
+    fireEvent.click(screen.getByRole("button", { name: "Text to speech" }));
+    expect(screen.getByRole("article", { name: "kokoro-int8" })).toBeTruthy();
+    expect(screen.queryByText(/This is a voice/)).toBeNull();
+    press("kokoro-int8", /^Download/);
+    await waitFor(() => expect(api.downloadModel).toHaveBeenCalledWith("hf-kokoro"));
   });
 
   it("explains an app failure during the check", async () => {

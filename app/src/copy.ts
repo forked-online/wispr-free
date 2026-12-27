@@ -1,4 +1,4 @@
-import type { AiKeyErrorKind, AiProfile, AiProvider, ApiError, HfProblem, ModelView } from "./api";
+import type { AiKeyErrorKind, AiProfile, AiProvider, ApiError, HfProblem, ModelKind, ModelView, SettingsTarget } from "./api";
 import type { DownloadOutcome } from "./actions";
 import { spaceNeeded, type MemoryNeed } from "./setup";
 
@@ -41,13 +41,25 @@ const MODELS_BY_ID = new Map<string, ModelInfo>([
     name: "Many languages", exactName: "Omnilingual ASR 300M",
     description: "One model for many languages. A big download, still being tested on phones.",
   }],
+  ["supertonic-tts-int8", {
+    name: "Supertonic", exactName: "Supertonic by Supertone",
+    description: "Ten English voices. The smallest and quickest to start speaking.",
+  }],
+  ["supertonic-3-tts-int8", {
+    name: "Supertonic 3", exactName: "Supertonic 3 by Supertone",
+    description: "A newer, larger Supertonic. Still being tested on phones.",
+  }],
+  ["kokoro-int8-en-v1-0", {
+    name: "Kokoro", exactName: "Kokoro 82M by hexgrad",
+    description: "Many voices, but slower to start speaking. Still being tested on phones.",
+  }],
 ]);
 
 /** Then the list's own name for a model the app has no words for, then its tier's, then its id. */
 export const modelInfo = (model: ModelView): ModelInfo =>
   MODELS_BY_ID.get(model.id)
   ?? (model.name ? { name: model.name, exactName: model.name, description: "" } : undefined)
-  ?? MODELS.get(model.tier)
+  ?? (model.kind === "stt" ? MODELS.get(model.tier) : undefined)
   ?? { name: model.id, exactName: model.id, description: "" };
 
 const languages = new Intl.DisplayNames("en", { type: "language" });
@@ -118,6 +130,8 @@ const ENGINES: Record<string, string> = {
   "nemo-ctc": "NeMo CTC",
   "omnilingual-ctc": "Omnilingual CTC",
   whisper: "Whisper",
+  supertonic: "Supertonic",
+  kokoro: "Kokoro",
 };
 export const engineName = (engine: string): string => ENGINES[engine] ?? engine;
 
@@ -125,9 +139,52 @@ export const HF_PRIVACY = "Checking contacts Hugging Face; it sees your IP addre
 export const MODEL_TAB_ADD = "Add a model";
 export const MODEL_CATALOG_TITLE = "From our catalog";
 export const MODEL_HF_TITLE = "From Hugging Face";
-export const MODEL_SEARCH_LABEL = "Find models that work";
-export const MODEL_SEARCH_ERROR = "The browser didn’t open. Search Hugging Face for “sherpa-onnx” instead.";
-export const MODEL_HF_HELP = "Only sherpa-onnx speech models work here: NeMo transducer or CTC, Moonshine v2 and Whisper.";
+
+/** What the Models screen says about each kind of model. */
+export const KINDS: Record<ModelKind, {
+  label: string;
+  lead: string;
+  none: string;
+  hfHelp: string;
+  search: { label: string; target: SettingsTarget; error: string };
+  /** Shown on a checked Hugging Face model while the other kind is on screen. */
+  elsewhere: string;
+}> = {
+  stt: {
+    label: "Speech to text",
+    lead: "A speech model turns your voice into text, right on your phone. Keep one or several.",
+    none: "No models on your phone yet. Open Add a model to get one.",
+    hfHelp: "Only sherpa-onnx speech models work here: NeMo transducer or CTC, Moonshine v2 and Whisper.",
+    search: {
+      label: "Find models that work", target: "modelSearch",
+      error: "The browser didn’t open. Search Hugging Face for “sherpa-onnx” instead.",
+    },
+    elsewhere: "This model turns speech into text. Once downloaded, it’s under Speech to text.",
+  },
+  tts: {
+    label: "Text to speech",
+    lead: "A voice reads text aloud, right on your phone. Keep one or several.",
+    none: "No voices on your phone yet. Open Add a model to get one.",
+    hfHelp: "Only sherpa-onnx voices work here: Supertonic, and Kokoro with its English lexicon.",
+    search: {
+      label: "Find voices that work", target: "voiceSearch",
+      error: "The browser didn’t open. Search Hugging Face for “sherpa-onnx-supertonic” instead.",
+    },
+    elsewhere: "This is a voice. Once downloaded, it’s under Text to speech.",
+  },
+};
+
+export function deleteText(model: ModelView): string {
+  const frees = `frees ${formatBytes(model.sizeBytes)}. You can download it again later.`;
+  const { name } = modelInfo(model);
+  if (model.state !== "active") return `Deleting ${name} ${frees}`;
+  return model.kind === "tts"
+    ? `Deleting ${name} stops reading aloud until you choose another voice. It ${frees}`
+    : `Deleting ${name} stops dictation until you choose another model. It ${frees}`;
+}
+
+export const COMPARE_VOICES_LATER = "Comparing voices on your phone comes in a later update.";
+export const READ_ALOUD_LATER = "Coming soon: select text in any app, tap Speak, and hear it read aloud.";
 
 const HF_PROBLEMS: Record<HfProblem, string> = {
   badLink: "That isn’t a Hugging Face model link. Paste one like https://huggingface.co/owner/model.",
@@ -137,6 +194,7 @@ const HF_PROBLEMS: Record<HfProblem, string> = {
   noCommit: "Hugging Face didn’t say which version to download. Try again later.",
   moonshineV1: "This looks like Moonshine v1. Moonshine v1 is not supported; try a Moonshine v2 model.",
   noEngine: "This repo holds no speech model we can run.",
+  missingLexicon: "This voice needs an English lexicon file, and the repo has none. Look for a Kokoro repo with lexicon-us-en.txt.",
   trainingWeights: "These are training weights, not a ready-to-run model. Tap Find models that work and look for a sherpa-onnx version.",
   severalModels: "This repo holds several models; link to one folder.",
   tooLarge: "Its files are too large for the app (more than 2 GB).",

@@ -3,7 +3,7 @@ import { describe, expect, it, vi } from "vitest";
 import * as api from "./api";
 import App from "./App";
 import { CONSENT_KEY } from "./setup";
-import { fakePhone, LITE, STANDARD } from "./testing";
+import { fakePhone, LITE, STANDARD, VOICE } from "./testing";
 
 vi.mock("./api", { spy: true });
 
@@ -98,6 +98,18 @@ describe("onboarding", () => {
     await phone.finishDownload();
     click("Continue");
     await heading("Try it");
+  });
+
+  it("offers speech-to-text models only, even with a voice in use", async () => {
+    const phone = fakePhone({}, { [VOICE]: "active" });
+    // The voices come first here, so nothing depends on the list's order.
+    phone.models = [...phone.models].reverse();
+    render(<App />);
+    await heading("Pick a speech model");
+    expect(screen.getAllByRole("radio")).toHaveLength(6);
+    expect(screen.queryByText(/Supertonic|Kokoro/)).toBeNull();
+    expect((screen.getByRole("radio", { name: /Light/ }) as HTMLInputElement).checked).toBe(true);
+    expect(screen.queryByRole("button", { name: "Continue" })).toBeNull();
   });
 
   it("can pick another model, cancel it and try again", async () => {
