@@ -9,6 +9,8 @@ pub const MAX_TTS_INPUT_CHARS: usize = 50_000;
 /// Target maximum length of one streaming sentence chunk.
 pub const DEFAULT_SENTENCE_MAX_CHARS: usize = 240;
 
+/// Fragments shorter than this ("Yes.", "Done.") are not worth their own synthesis call.
+const TINY_FRAGMENT_CHARS: usize = 12;
 const TRUNCATION_NOTE: &str = "Text truncated.";
 
 /// Cleans `raw` into speakable prose and splits it into streaming sentence chunks.
@@ -44,70 +46,69 @@ pub fn clean_for_speech(raw: &str, clean_markdown: bool) -> String {
     }
 }
 
-/// Splits cleaned text into streaming sentence chunks capped around `max_chars`.
+/// Splits cleaned text into streaming sentence chunks of at most `max_chars` (20 or more).
+/// Chunks with nothing to speak are dropped, and tiny ones join a neighbour when both fit.
 pub fn split_sentences(text: &str, max_chars: usize) -> Vec<String> {
     let max_chars = max_chars.max(20);
     let mut sentences = Vec::new();
-    let mut current = String::new();
-    let chars: Vec<char> = text.chars().collect();
-    let mut i = 0;
+    let mut start = 0;
+    let mut chars = text.char_indices().peekable();
 
-    while i < chars.len() {
-        let ch = chars[i];
-        if ch == '\n' {
-            push_split(&mut sentences, &mut current, max_chars);
-            i += 1;
-            continue;
+    while let Some((idx, ch)) = chars.next() {
+        let mut end = idx + ch.len_utf8();
+        let mut is_boundary = ch == '\n';
+        if is_sentence_end(ch) {
+            // A run such as "?!" or "..." ends one sentence, not several.
+            let mut only_dots = ch == '.';
+            while let Some((next_idx, next)) = chars.next_if(|(_, c)| is_sentence_end(*c)) {
+                only_dots &= next == '.';
+                end = next_idx + next.len_utf8();
+            }
+            // A dot inside a word ("sherpa.rs", "0.04") does not end a sentence.
+            is_boundary = !only_dots || chars.peek().is_none_or(|(_, c)| c.is_whitespace());
         }
-        current.push(ch);
-        let at_end = i + 1 == chars.len();
-        let next_is_space = !at_end && chars[i + 1].is_whitespace();
-        let is_boundary = matches!(ch, '!' | '?')
-            || (ch == '.' && (at_end || next_is_space) && !is_decimal_dot(&chars, i));
         if is_boundary {
-            push_split(&mut sentences, &mut current, max_chars);
+            push_split(&mut sentences, &text[start..end], max_chars);
+            start = end;
         }
-        i += 1;
     }
-    push_split(&mut sentences, &mut current, max_chars);
+    push_split(&mut sentences, &text[start..], max_chars);
     sentences
 }
 
-fn is_decimal_dot(chars: &[char], idx: usize) -> bool {
-    idx > 0
-        && idx + 1 < chars.len()
-        && chars[idx - 1].is_ascii_digit()
-        && chars[idx + 1].is_ascii_digit()
+fn is_sentence_end(ch: char) -> bool {
+    matches!(ch, '.' | '!' | '?')
 }
 
-fn push_split(out: &mut Vec<String>, current: &mut String, max_chars: usize) {
-    let trimmed = current.trim();
-    if trimmed.is_empty() {
-        current.clear();
-        return;
-    }
-    if trimmed.chars().count() <= max_chars {
-        out.push(trimmed.to_owned());
-        current.clear();
-        return;
-    }
-    for piece in break_long_sentence(trimmed, max_chars) {
-        if !piece.is_empty() {
-            out.push(piece);
+fn push_split(out: &mut Vec<String>, sentence: &str, max_chars: usize) {
+    for piece in break_long_sentence(sentence, max_chars) {
+        if !piece.contains(char::is_alphanumeric) {
+            continue;
         }
+        let piece_chars = piece.chars().count();
+        if let Some(last) = out.last_mut() {
+            let last_chars = last.chars().count();
+            if last_chars.min(piece_chars) < TINY_FRAGMENT_CHARS
+                && last_chars + 1 + piece_chars <= max_chars
+            {
+                last.push(' ');
+                last.push_str(piece);
+                continue;
+            }
+        }
+        out.push(piece.to_owned());
     }
-    current.clear();
 }
 
-fn break_long_sentence(sentence: &str, max_chars: usize) -> Vec<String> {
+fn break_long_sentence(sentence: &str, max_chars: usize) -> Vec<&str> {
     let mut out = Vec::new();
     let mut rest = sentence.trim();
     while !rest.is_empty() {
-        if rest.chars().count() <= max_chars {
-            out.push(rest.to_owned());
+        let byte_limit = char_limit_byte_index(rest, max_chars);
+        if byte_limit == rest.len() {
+            out.push(rest);
             break;
         }
-        let byte_limit = char_limit_byte_index(rest, max_chars);
         let prefix = &rest[..byte_limit];
         let cut = prefix
             .rfind([',', ';', ':'])
@@ -116,10 +117,7 @@ fn break_long_sentence(sentence: &str, max_chars: usize) -> Vec<String> {
             .or_else(|| prefix.rfind(char::is_whitespace))
             .unwrap_or(byte_limit);
         let (head, tail) = rest.split_at(cut);
-        let head = head.trim();
-        if !head.is_empty() {
-            out.push(head.to_owned());
-        }
+        out.push(head.trim());
         rest = tail.trim_start();
     }
     out
@@ -160,7 +158,7 @@ fn clean_markdown_text(input: &str) -> String {
 
     for raw_line in input.lines() {
         let trimmed = raw_line.trim();
-        if trimmed.starts_with("```") {
+        if is_fence_line(trimmed) {
             if !in_fence {
                 in_fence = true;
                 fence_lines = 0;
@@ -207,6 +205,12 @@ fn clean_markdown_text(input: &str) -> String {
     }
 
     collapse_spaces(&segments.join(" "))
+}
+
+/// "```" or "```rust". With more backticks after the opening ones ("```foo```") it is an inline
+/// code span on one line, as in CommonMark.
+fn is_fence_line(line: &str) -> bool {
+    line.starts_with("```") && !line.trim_start_matches('`').contains('`')
 }
 
 fn is_horizontal_rule(line: &str) -> bool {
@@ -338,8 +342,8 @@ fn transform_token(token: &str) -> String {
         return format!("{lead}{base}{trail}");
     }
 
-    if let Some(expanded) = expand_numeric_token(core) {
-        return format!("{lead}{expanded}{trail}");
+    if let Some(version) = expand_version(core) {
+        return format!("{lead}{version}{trail}");
     }
 
     let split_ident = split_identifier(core);
@@ -384,12 +388,14 @@ fn extract_deep_path_basename(core: &str) -> Option<&str> {
     if core.starts_with("http://") || core.starts_with("https://") {
         return None;
     }
-    let slash_count = core.matches('/').count();
-    if slash_count < 2 {
+    let separators = ['/', '\\'];
+    if core.matches(separators).count() < 2 {
         return None;
     }
-    let trimmed = core.trim_end_matches('/');
-    let base = trimmed.rsplit('/').next()?;
+    let base = core
+        .trim_end_matches(separators)
+        .rsplit(separators)
+        .next()?;
     if base.is_empty() {
         None
     } else {
@@ -444,97 +450,82 @@ fn expand_numbers_and_collapse(raw: &str) -> String {
 
 fn expand_numbers_in_text(s: &str) -> String {
     let mut out = String::with_capacity(s.len());
-    let mut i = 0;
-    let bytes = s.as_bytes();
-    while i < bytes.len() {
-        if bytes[i] == b'#' && bytes.get(i + 1).is_some_and(u8::is_ascii_digit) {
-            let start = i + 1;
-            let mut end = start;
-            while bytes.get(end).is_some_and(u8::is_ascii_digit) {
-                end += 1;
+    let mut rest = s;
+    while let Some(ch) = rest.chars().next() {
+        let after_hash = rest.strip_prefix('#').unwrap_or_default();
+        let issue_len = digits_len(after_hash);
+        let run_len = number_run_len(rest);
+        if issue_len > 0 {
+            out.push_str("number ");
+            out.push_str(&digits_to_words(&after_hash[..issue_len]));
+            rest = &after_hash[issue_len..];
+        } else if run_len > 0 {
+            out.push_str(&number_run_to_words(&rest[..run_len]));
+            rest = &rest[run_len..];
+            if let Some(tail) = rest.strip_prefix('%') {
+                out.push_str(" percent");
+                rest = tail;
             }
-            if let Ok(n) = s[start..end].parse::<u64>() {
-                out.push_str("number ");
-                out.push_str(&number_to_words(n));
-                i = end;
-                continue;
-            }
-        }
-        if let Some(ch) = s[i..].chars().next() {
-            if ch.is_ascii_digit() {
-                let mut end = i;
-                while bytes
-                    .get(end)
-                    .is_some_and(|b| b.is_ascii_digit() || *b == b'.' || *b == b'%')
-                {
-                    end += 1;
-                }
-                let slice = &s[i..end];
-                if let Some(expanded) = expand_numeric_token(slice) {
-                    out.push_str(&expanded);
-                    i = end;
-                    continue;
-                }
-            }
-            out.push(ch);
-            i += ch.len_utf8();
         } else {
-            break;
+            out.push(ch);
+            rest = &rest[ch.len_utf8()..];
         }
     }
     out
 }
 
-fn expand_numeric_token(core: &str) -> Option<String> {
-    if let Some(rest) = core.strip_prefix('#') {
-        if !rest.is_empty() && rest.bytes().all(|b| b.is_ascii_digit()) {
-            let n = rest.parse::<u64>().ok()?;
-            return Some(format!("number {}", number_to_words(n)));
-        }
-    }
-    if let Some(rest) = core
-        .strip_prefix('v')
-        .or_else(|| core.strip_prefix('V'))
-        .filter(|r| r.contains('.') && r.bytes().all(|b| b.is_ascii_digit() || b == b'.'))
-    {
-        let parts: Option<Vec<String>> = rest
-            .split('.')
-            .map(|seg| seg.parse::<u64>().ok().map(number_to_words))
-            .collect();
-        return parts.map(|p| format!("version {}", p.join(" point ")));
-    }
-    if let Some(rest) = core.strip_suffix('%') {
-        if let Some(inner) = expand_plain_number_or_decimal(rest) {
-            return Some(format!("{inner} percent"));
-        }
-    }
-    expand_plain_number_or_decimal(core)
+/// Byte length of the ASCII digits `s` starts with.
+fn digits_len(s: &str) -> usize {
+    s.bytes().take_while(u8::is_ascii_digit).count()
 }
 
-fn expand_plain_number_or_decimal(s: &str) -> Option<String> {
-    if s.is_empty() {
+/// Byte length of the number `s` starts with: digit groups joined by single dots. A dot with no
+/// digit after it is sentence punctuation, not part of the number.
+fn number_run_len(s: &str) -> usize {
+    let mut len = digits_len(s);
+    while len > 0 && s[len..].starts_with('.') {
+        let group = digits_len(&s[len + 1..]);
+        if group == 0 {
+            break;
+        }
+        len += 1 + group;
+    }
+    len
+}
+
+/// Words for a run measured by `number_run_len`: an integer, a decimal, or dotted groups.
+fn number_run_to_words(run: &str) -> String {
+    match run.split_once('.') {
+        Some((whole, frac)) if !frac.contains('.') => {
+            format!("{} point {}", digits_to_words(whole), spell_digits(frac))
+        }
+        _ => dotted_groups_to_words(run),
+    }
+}
+
+fn dotted_groups_to_words(run: &str) -> String {
+    let groups: Vec<String> = run.split('.').map(digits_to_words).collect();
+    groups.join(" point ")
+}
+
+/// "v0.1.0" becomes "version zero point one point zero".
+fn expand_version(core: &str) -> Option<String> {
+    let rest = core.strip_prefix(['v', 'V'])?;
+    if !rest.contains('.') || number_run_len(rest) != rest.len() {
         return None;
     }
-    if s.bytes().all(|b| b.is_ascii_digit()) {
-        let n = s.parse::<u64>().ok()?;
-        return Some(number_to_words(n));
-    }
-    if let Some((whole, frac)) = s.split_once('.') {
-        if !whole.is_empty()
-            && !frac.is_empty()
-            && whole.bytes().all(|b| b.is_ascii_digit())
-            && frac.bytes().all(|b| b.is_ascii_digit())
-        {
-            let w = whole.parse::<u64>().ok()?;
-            let frac_words: Vec<&'static str> = frac.bytes().map(digit_word).collect();
-            return Some(format!(
-                "{} point {}",
-                number_to_words(w),
-                frac_words.join(" ")
-            ));
-        }
-    }
-    None
+    Some(format!("version {}", dotted_groups_to_words(rest)))
+}
+
+/// Digits too long for `u64` are read one by one.
+fn digits_to_words(digits: &str) -> String {
+    digits
+        .parse::<u64>()
+        .map_or_else(|_| spell_digits(digits), number_to_words)
+}
+
+fn spell_digits(digits: &str) -> String {
+    digits.bytes().map(digit_word).collect::<Vec<_>>().join(" ")
 }
 
 fn digit_word(b: u8) -> &'static str {
@@ -558,12 +549,7 @@ fn number_to_words(n: u64) -> String {
         return "zero".to_owned();
     }
     if n >= 1_000_000_000 {
-        return n
-            .to_string()
-            .bytes()
-            .map(digit_word)
-            .collect::<Vec<_>>()
-            .join(" ");
+        return spell_digits(&n.to_string());
     }
     let mut parts = Vec::new();
     let millions = n / 1_000_000;

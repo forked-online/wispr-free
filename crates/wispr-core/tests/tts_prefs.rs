@@ -1,5 +1,5 @@
 use std::fs;
-use wispr_core::tts_prefs::{TtsSettings, TtsSettingsStore};
+use wispr_core::tts_prefs::{TtsSettings, TtsSettingsStore, MAX_SPEED, MIN_SPEED};
 use wispr_core::CoreError;
 
 #[test]
@@ -41,6 +41,37 @@ fn round_trips_speed_clean_toggle_and_per_model_speakers() {
     assert_eq!(loaded, settings);
     assert_eq!(loaded.speaker_for("supertonic-tts-int8"), 3);
     assert_eq!(loaded.speaker_for("kokoro-int8-en-v1-0"), 0);
+}
+
+#[test]
+fn load_clamps_a_finite_out_of_range_speed_and_keeps_the_other_settings() {
+    let root = tempfile::tempdir().expect("tempdir");
+    let store = TtsSettingsStore::new(root.path());
+    let write = |speed: &str, speakers: &str| {
+        fs::write(
+            store.path(),
+            format!(
+                r#"{{"version":1,"speed":{speed},"clean_markdown":false,"speakers":{speakers}}}"#
+            ),
+        )
+        .expect("write settings");
+    };
+    for (saved, expected) in [("3.0", MAX_SPEED), ("0.1", MIN_SPEED), ("-1", MIN_SPEED)] {
+        write(saved, r#"{"supertonic-tts-int8":3}"#);
+        let loaded = store.load();
+        assert!((loaded.speed - expected).abs() < f32::EPSILON, "{saved}");
+        assert!(!loaded.clean_markdown);
+        assert_eq!(loaded.speaker_for("supertonic-tts-int8"), 3);
+    }
+    // Not finite as f32, or invalid speakers: still the defaults.
+    for (speed, speakers) in [
+        ("1e39", r#"{"supertonic-tts-int8":3}"#),
+        ("3.0", r#"{"supertonic-tts-int8":-1}"#),
+        ("3.0", r#"{"../escape":0}"#),
+    ] {
+        write(speed, speakers);
+        assert_eq!(store.load(), TtsSettings::default(), "{speed} {speakers}");
+    }
 }
 
 #[test]

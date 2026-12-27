@@ -308,6 +308,20 @@ mod tests {
             SherpaTts::load(&store, &manifest.models()[1], NonZeroU8::new(1).unwrap()),
             Err(CoreError::ModelNotInstalled(id)) if id == "kok"
         ));
+
+        // All files present, one of them a byte short.
+        let kokoro = &manifest.models()[1];
+        let dir = store.model_dir(kokoro.id());
+        std::fs::create_dir_all(&dir).unwrap();
+        for file in kokoro.files() {
+            std::fs::write(dir.join(file.name().as_str()), b"1234").unwrap();
+        }
+        assert!(store.is_installed(kokoro));
+        std::fs::write(dir.join("v.bin"), b"123").unwrap();
+        assert!(matches!(
+            SherpaTts::load(&store, kokoro, NonZeroU8::new(1).unwrap()),
+            Err(CoreError::ModelNotInstalled(id)) if id == "kok"
+        ));
     }
 
     #[test]

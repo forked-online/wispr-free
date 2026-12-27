@@ -4,12 +4,14 @@
 //! directory, reporting load time, time-to-first-audio (TTFA), total synthesis time, audio
 //! duration, RTF, and `VmHWM` peak RAM.
 
+use sha2::{Digest, Sha256};
 use std::env;
 use std::fs;
+use std::io::Read;
 use std::num::NonZeroU8;
 use std::path::{Path, PathBuf};
 use std::time::Instant;
-use wispr_core::manifest::{ModelEntry, ModelId};
+use wispr_core::manifest::ModelEntry;
 use wispr_core::sherpa_tts::{f32_to_pcm16_le, SherpaTts, TtsSynthesizer};
 use wispr_core::store::ModelStore;
 use wispr_core::tts_text::prepare_for_speech;
@@ -35,8 +37,75 @@ fn vm_hwm_mb() -> Option<f64> {
     None
 }
 
-fn build_local_entry(family: &str, dir: &Path) -> Result<ModelEntry, String> {
-    let (id, engine, files): (&str, serde_json::Value, &[&str]) = match family {
+/// `(name, size in bytes, sha256)`
+type PinnedFile = (&'static str, u64, &'static str);
+
+// Pinned in docs/agent-context/plans/2026-12-27-on-device-tts.md.
+const SUPERTONIC_REPO: &str = "csukuangfj2/sherpa-onnx-supertonic-tts-int8-2026-03-06/resolve/5dec5897b86e2b293790eedb5e1f561a3295651f";
+const SUPERTONIC_FILES: &[PinnedFile] = &[
+    (
+        "duration_predictor.int8.onnx",
+        1_521_526,
+        "6d556b3691165c364be91dc0bd894656b5949f5acd2750d8ec2f954010845011",
+    ),
+    (
+        "text_encoder.int8.onnx",
+        27_431_318,
+        "dd5f535ed629f7df86071043e15f541ce1b2ab7f1bdbce4c7892b307bca79fa3",
+    ),
+    (
+        "vector_estimator.int8.onnx",
+        40_686_657,
+        "9cce89801068dc998719fbc91777f99f3f4d16ee36592281f8703f32e305daa2",
+    ),
+    (
+        "vocoder.int8.onnx",
+        25_977_132,
+        "db99c36fb871fbfb128b903662995f2e22213e875f2434f319f8d10ee0f10e90",
+    ),
+    (
+        "tts.json",
+        8_699,
+        "ee531d9af9b80438a2ed703e22155ee6c83b12595ab22fd3bb6de94c7502fe96",
+    ),
+    (
+        "unicode_indexer.bin",
+        262_144,
+        "06557ec23778a2c67130a99e28f5f550b9598fc1f04049cbb35d864549913154",
+    ),
+    (
+        "voice.bin",
+        517_168,
+        "12e0919ffc641ff20858026a4c655fbd9e5c414800bb1b756c9d4011e2536325",
+    ),
+];
+const KOKORO_REPO: &str =
+    "csukuangfj/kokoro-int8-multi-lang-v1_0/resolve/d384ef19c482b7ada4a247f3441a652c9c3a7c87";
+const KOKORO_FILES: &[PinnedFile] = &[
+    (
+        "model.int8.onnx",
+        114_260_535,
+        "6bd8278f9da7ef00b4efba1478b05a8d284187dc3de441685ffe23e96c13ec61",
+    ),
+    (
+        "voices.bin",
+        28_200_960,
+        "1c5a5b983d3d50d8586d437a51f3faa2da7919ce76a013c081e65671a3447c29",
+    ),
+    (
+        "tokens.txt",
+        687,
+        "6ebb6bb288f20f3ae8d004d3c2ca27697da27c037d75e81a60e2a6a663f95425",
+    ),
+    (
+        "lexicon-us-en.txt",
+        5_956_885,
+        "7daaab53a181be9885b853a8582bf1838186317e5dadacbcef9c426d6fa0da14",
+    ),
+];
+
+fn build_pinned_entry(family: &str) -> Result<ModelEntry, String> {
+    let (id, engine, repo, files): (&str, serde_json::Value, &str, &[PinnedFile]) = match family {
         "supertonic" => (
             "bench-supertonic",
             serde_json::json!({
@@ -49,15 +118,8 @@ fn build_local_entry(family: &str, dir: &Path) -> Result<ModelEntry, String> {
                 "unicode_indexer": "unicode_indexer.bin",
                 "voice_style": "voice.bin"
             }),
-            &[
-                "duration_predictor.int8.onnx",
-                "text_encoder.int8.onnx",
-                "vector_estimator.int8.onnx",
-                "vocoder.int8.onnx",
-                "tts.json",
-                "unicode_indexer.bin",
-                "voice.bin",
-            ],
+            SUPERTONIC_REPO,
+            SUPERTONIC_FILES,
         ),
         "kokoro" => (
             "bench-kokoro",
@@ -68,12 +130,8 @@ fn build_local_entry(family: &str, dir: &Path) -> Result<ModelEntry, String> {
                 "tokens": "tokens.txt",
                 "lexicon": "lexicon-us-en.txt"
             }),
-            &[
-                "model.int8.onnx",
-                "voices.bin",
-                "tokens.txt",
-                "lexicon-us-en.txt",
-            ],
+            KOKORO_REPO,
+            KOKORO_FILES,
         ),
         other => {
             return Err(format!(
@@ -81,17 +139,17 @@ fn build_local_entry(family: &str, dir: &Path) -> Result<ModelEntry, String> {
             ))
         }
     };
-    let mut file_entries = Vec::new();
-    for name in files {
-        let meta = fs::metadata(dir.join(name))
-            .map_err(|e| format!("missing {}: {e}", dir.join(name).display()))?;
-        file_entries.push(serde_json::json!({
-            "name": name,
-            "url": format!("https://huggingface.co/local/bench/resolve/0123456789abcdef0123456789abcdef01234567/{name}"),
-            "sha256": "0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef",
-            "size_bytes": meta.len()
-        }));
-    }
+    let file_entries: Vec<serde_json::Value> = files
+        .iter()
+        .map(|(name, size_bytes, sha256)| {
+            serde_json::json!({
+                "name": name,
+                "url": format!("https://huggingface.co/{repo}/{name}"),
+                "sha256": sha256,
+                "size_bytes": size_bytes
+            })
+        })
+        .collect();
     let json = serde_json::json!({
         "id": id,
         "tier": "standard",
@@ -103,6 +161,33 @@ fn build_local_entry(family: &str, dir: &Path) -> Result<ModelEntry, String> {
         "files": file_entries
     });
     ModelEntry::parse(&json.to_string()).map_err(|e| e.to_string())
+}
+
+/// `SherpaTts::load` checks sizes only, so a cached file with the right size is hashed here.
+fn verify_hashes(entry: &ModelEntry, dir: &Path) -> Result<(), String> {
+    for file in entry.files() {
+        let name = file.name().as_str();
+        let error = |e: std::io::Error| format!("read {name}: {e}");
+        let mut reader = fs::File::open(dir.join(name)).map_err(error)?;
+        let mut hasher = Sha256::new();
+        let mut buffer = vec![0; 64 * 1024];
+        loop {
+            let read = reader.read(&mut buffer).map_err(error)?;
+            if read == 0 {
+                break;
+            }
+            hasher.update(&buffer[..read]);
+        }
+        let actual: String = hasher
+            .finalize()
+            .iter()
+            .map(|byte| format!("{byte:02x}"))
+            .collect();
+        if actual != file.sha256().as_str() {
+            return Err(format!("{name} is not the pinned file (sha256 {actual})"));
+        }
+    }
+    Ok(())
 }
 
 fn write_wav(path: &Path, pcm16: &[u8], sample_rate: u32) -> std::io::Result<()> {
@@ -140,7 +225,7 @@ fn run() -> Result<(), String> {
         .unwrap_or_else(|| NonZeroU8::new(4).unwrap_or(NonZeroU8::MIN));
     let out_wav = args.get(4).map(PathBuf::from);
 
-    let entry = build_local_entry(family, &model_dir)?;
+    let entry = build_pinned_entry(family)?;
     // ModelStore expects `<root>/models/<id>/…`; create a temporary root with hardlinks/copies
     // or require `<model_dir>` already inside a temp symlink? ModelStore rejects symlinks on the
     // model dir itself, so create a real model directory with symlinked files or link into temp.
@@ -155,7 +240,10 @@ fn run() -> Result<(), String> {
             fs::copy(&src, &dst).map_err(|e| format!("copy {}: {e}", file.name().as_str()))?;
         }
     }
-    let _id: &ModelId = entry.id();
+    // Missing or truncated files are left for the size check in `SherpaTts::load` to refuse.
+    if store.is_installed(&entry) {
+        verify_hashes(&entry, &dest)?;
+    }
 
     let sentences = prepare_for_speech(SAMPLE_AGENT_REPLY, true);
     let t0 = Instant::now();

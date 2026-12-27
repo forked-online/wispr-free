@@ -101,7 +101,8 @@ impl TtsSettingsStore {
         &self.path
     }
 
-    /// A missing, oversized, corrupt, or unknown-version file returns safe defaults.
+    /// A missing, oversized, corrupt, or unknown-version file returns safe defaults. A finite
+    /// speed out of range is clamped, so it doesn't cost the user their saved speakers.
     pub fn load(&self) -> TtsSettings {
         let Ok(metadata) = fs::symlink_metadata(&self.path) else {
             return TtsSettings::default();
@@ -131,7 +132,12 @@ impl TtsSettingsStore {
             return TtsSettings::default();
         }
         let settings = TtsSettings {
-            speed: parsed.speed,
+            // Infinity stays as it is, for `validate` to refuse.
+            speed: if parsed.speed.is_finite() {
+                parsed.speed.clamp(MIN_SPEED, MAX_SPEED)
+            } else {
+                parsed.speed
+            },
             clean_markdown: parsed.clean_markdown,
             speakers: parsed.speakers,
         };

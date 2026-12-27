@@ -78,10 +78,20 @@ pub fn record(root: &Path, measured: &[Measurement], failed: &[&str]) -> Result<
     crate::install::atomic_write(&root.join(RESULTS_FILE), &bytes)
 }
 
-/// A measured, stable model that kept up with speech on this phone beats the RAM rule; among
-/// those, the one the list ranks highest (largest RAM threshold). Otherwise the RAM rule guesses.
+/// The speech-to-text model to suggest; see [`recommend_for`].
 pub fn recommend<'a>(
     manifest: &'a ModelManifest,
+    total_ram_bytes: u64,
+    measured: &[Measurement],
+) -> Option<&'a ModelEntry> {
+    recommend_for(manifest, ModelKind::Stt, total_ram_bytes, measured)
+}
+
+/// Looks only at models of `kind`. A measured, stable model that kept up with speech on this phone beats the RAM rule; among
+/// those, the one the list ranks highest (largest RAM threshold). Otherwise the RAM rule guesses.
+pub fn recommend_for<'a>(
+    manifest: &'a ModelManifest,
+    kind: ModelKind,
     total_ram_bytes: u64,
     measured: &[Measurement],
 ) -> Option<&'a ModelEntry> {
@@ -89,7 +99,7 @@ pub fn recommend<'a>(
         .models()
         .iter()
         // A model measured on this phone needs no RAM threshold: Parakeet 0.6B has none (#93).
-        .filter(|entry| entry.kind() == ModelKind::Stt && entry.status() == Status::Stable)
+        .filter(|entry| entry.kind() == kind && entry.status() == Status::Stable)
         .filter(|entry| {
             measured
                 .iter()
@@ -103,7 +113,7 @@ pub fn recommend<'a>(
             };
             (accuracy, entry.recommend_min_ram_bytes())
         })
-        .or_else(|| manifest.recommend(total_ram_bytes))
+        .or_else(|| manifest.recommend_for(kind, total_ram_bytes))
 }
 
 #[cfg(test)]
@@ -238,5 +248,47 @@ mod tests {
             measurement("lite", 300, 3000),
         ];
         assert_eq!(pick(4_000_000_000, &measured).as_deref(), Some("unguessed"));
+    }
+
+    #[test]
+    fn recommend_for_never_mixes_speech_to_text_and_voices() {
+        let file = serde_json::json!({"name":"m.bin",
+            "url":"https://huggingface.co/t/m/resolve/0123456789abcdef0123456789abcdef01234567/m.bin",
+            "sha256":"0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef", "size_bytes":1});
+        let stt = serde_json::json!({"type":"moonshine-v2", "encoder":"m.bin", "merged_decoder":"m.bin", "tokens":"m.bin"});
+        let tts = serde_json::json!({"type":"kokoro", "model":"m.bin", "voices":"m.bin", "tokens":"m.bin", "lexicon":"m.bin"});
+        let model = |id: &str, tier: &str, threshold: u64, engine: &serde_json::Value| {
+            serde_json::json!({
+                "id": id, "tier": tier, "languages": ["en"], "license": "MIT", "attribution": "test",
+                "recommend_min_ram_bytes": threshold, "engine": engine, "files": [file.clone()]
+            })
+        };
+        let manifest = ModelManifest::parse(
+            &serde_json::json!({"version": 1, "models": [
+                model("stt-lite", "lite", 0, &stt),
+                model("stt-high", "high", 12_000_000_000, &stt),
+                model("tts-lite", "lite", 0, &tts),
+                model("tts-high", "high", 12_000_000_000, &tts),
+            ]})
+            .to_string(),
+        )
+        .unwrap();
+        let pick = |kind, measured: &[Measurement]| {
+            recommend_for(&manifest, kind, 4_000_000_000, measured).map(|e| e.id().to_string())
+        };
+        // No measurements: each kind falls back to its own RAM rule.
+        assert_eq!(pick(ModelKind::Stt, &[]).as_deref(), Some("stt-lite"));
+        assert_eq!(pick(ModelKind::Tts, &[]).as_deref(), Some("tts-lite"));
+        // A measurement counts only for its own kind.
+        let fast_tts = [measurement("tts-high", 1000, 3000)];
+        assert_eq!(pick(ModelKind::Stt, &fast_tts).as_deref(), Some("stt-lite"));
+        assert_eq!(pick(ModelKind::Tts, &fast_tts).as_deref(), Some("tts-high"));
+        let fast_stt = [measurement("stt-high", 1000, 3000)];
+        assert_eq!(pick(ModelKind::Stt, &fast_stt).as_deref(), Some("stt-high"));
+        assert_eq!(pick(ModelKind::Tts, &fast_stt).as_deref(), Some("tts-lite"));
+        assert_eq!(
+            recommend(&manifest, 4_000_000_000, &fast_stt).map(|e| e.id().as_str()),
+            Some("stt-high")
+        );
     }
 }

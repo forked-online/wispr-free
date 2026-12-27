@@ -56,6 +56,119 @@ fn breaks_long_sentences_without_losing_words() {
     let parts = split_sentences(&long, 80);
     assert!(parts.len() > 2);
     assert!(parts.iter().all(|p| p.chars().count() <= 80));
+    assert_eq!(parts.join(" "), long.trim());
+}
+
+#[test]
+fn coalesces_repeated_sentence_punctuation() {
+    assert_eq!(
+        split_sentences(
+            "Is that really true?! Then we should ship it... Tell everyone now!!!",
+            DEFAULT_SENTENCE_MAX_CHARS
+        ),
+        vec![
+            "Is that really true?!",
+            "Then we should ship it...",
+            "Tell everyone now!!!"
+        ]
+    );
+}
+
+#[test]
+fn punctuation_only_input_yields_no_chunks() {
+    for text in ["!".repeat(50_000), "! ? . ".repeat(1_000), "...".into()] {
+        assert!(split_sentences(&text, DEFAULT_SENTENCE_MAX_CHARS).is_empty());
+        assert!(prepare_for_speech(&text, true).is_empty());
+        assert!(prepare_for_speech(&text, false).is_empty());
+    }
+    // The word before a punctuation flood is still spoken, once.
+    let flood = format!("Hello{}", "!".repeat(1_000));
+    assert_eq!(split_sentences(&flood, 40).len(), 1);
+}
+
+#[test]
+fn merges_tiny_fragments_only_while_they_fit() {
+    assert_eq!(
+        split_sentences("Yes. The build passed on Linux. Done.", 240),
+        vec!["Yes. The build passed on Linux. Done."]
+    );
+    let text = "Yes. ".repeat(100);
+    let parts = split_sentences(&text, 40);
+    assert!(parts.iter().all(|p| p.chars().count() <= 40), "{parts:?}");
+    assert_eq!(parts.len(), 13);
+    assert_eq!(parts.join(" "), text.trim());
+}
+
+#[test]
+fn long_digit_runs_are_spoken_digit_by_digit_in_linear_time() {
+    let digits = "7".repeat(50_000);
+    for (input, clean) in [
+        (digits.clone(), true),
+        (digits.clone(), false),
+        (format!("#{}", &digits[1..]), true),
+        (format!("v1.{}", &digits[3..]), true),
+        ("1.".repeat(25_000), true),
+    ] {
+        let start = std::time::Instant::now();
+        let spoken = clean_for_speech(&input, clean);
+        // Generous for a slow debug build; rescanning the run per digit takes far longer.
+        assert!(start.elapsed() < std::time::Duration::from_secs(5));
+        assert!(!spoken.contains(|c: char| c.is_ascii_digit()));
+        assert!(!split_sentences(&spoken, DEFAULT_SENTENCE_MAX_CHARS).is_empty());
+    }
+    assert_eq!(
+        clean_for_speech(&digits, true),
+        vec!["seven"; 50_000].join(" ")
+    );
+}
+
+#[test]
+fn numbers_keep_trailing_sentence_punctuation() {
+    for (input, expected) in [
+        ("85%.", "eighty five percent."),
+        ("85.", "eighty five."),
+        ("0.04.", "zero point zero four."),
+        ("#131.", "number one hundred thirty one."),
+        ("Hit 85%. Good", "Hit eighty five percent. Good"),
+        (
+            "192.168.1.10",
+            "one hundred ninety two point one hundred sixty eight point one point ten",
+        ),
+    ] {
+        assert_eq!(clean_for_speech(input, false), expected, "raw: {input}");
+        assert_eq!(clean_for_speech(input, true), expected, "clean: {input}");
+    }
+}
+
+#[test]
+fn same_line_triple_backticks_do_not_swallow_following_prose() {
+    assert_eq!(
+        clean_for_speech("```cargo test```\nAll green.\nShip it.", true),
+        "cargo test All green. Ship it."
+    );
+    assert_eq!(
+        clean_for_speech("```cargo test``` is green.\nShip it.", true),
+        "cargo test is green. Ship it."
+    );
+    // A real fence after it still works, and an inline span inside a fence does not close it.
+    assert_eq!(
+        clean_for_speech("```a```\n```md\nx\n```b```\ny\n```\nDone.", true),
+        "a Code block skipped. Done."
+    );
+}
+
+#[test]
+fn shortens_windows_and_mixed_deep_paths() {
+    for (input, expected) in [
+        (
+            r"Edited C:\Users\dev\project\sherpa.rs.",
+            "Edited sherpa.rs.",
+        ),
+        (r"Edited `C:\Users\dev\project\`", "Edited project"),
+        (r"Edited C:\repo/crates/sherpa.rs", "Edited sherpa.rs"),
+    ] {
+        assert_eq!(clean_for_speech(input, true), expected);
+    }
 }
 
 #[test]
