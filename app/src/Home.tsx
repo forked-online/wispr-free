@@ -1,7 +1,7 @@
 import type { ReactNode } from "react";
 import { useAction, type Download } from "./actions";
 import type { ModelKind } from "./api";
-import { downloadText, modelInfo, READ_ALOUD_LATER } from "./copy";
+import { downloadText, modelInfo, READ_ALOUD_HOW } from "./copy";
 import { activeModel, needsBatteryHelp, type Setup } from "./setup";
 import { HowTo, Icon, Notice, Title } from "./ui";
 
@@ -103,7 +103,7 @@ export function Home({ setup, download, refresh, onOpenModels, onOpenAi, onOpenL
         <h2 id="read-aloud-title">Read aloud</h2>
         <p>{voice ? `${modelInfo(voice).name} is your voice.`
           : hasVoice ? "No voice in use. Choose one of those on your phone." : "No voice downloaded yet."}</p>
-        <p className="fine">{READ_ALOUD_LATER}</p>
+        <p className="fine">{READ_ALOUD_HOW}</p>
         <button type="button" className="btn" onClick={() => onOpenModels("tts")}>Choose a voice</button>
       </section>
 

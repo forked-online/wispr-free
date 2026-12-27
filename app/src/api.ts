@@ -186,6 +186,8 @@ export const compareCancel = (): Promise<void> => call("compare_cancel");
 export const systemStatus = (): Promise<SystemStatus> => call("system_status");
 export const requestMicrophone = (): Promise<Microphone> => call("request_microphone");
 export const openSettings = (target: SettingsTarget): Promise<void> => call("open_settings", { target });
+/** The voices, when the read-aloud player opened the app for them. Answers once per launch. */
+export const takeOpenTab = (): Promise<ModelKind | null> => call("take_open_tab");
 export const keepScreenOn = (on: boolean): Promise<void> => call("keep_screen_on", { on });
 
 export const aiSettings = (): Promise<AiSettings> => call("ai_settings");

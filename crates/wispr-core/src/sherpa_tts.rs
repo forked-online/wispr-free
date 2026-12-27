@@ -1,6 +1,7 @@
 //! On-device text-to-speech through `sherpa-onnx` (`OfflineTts`, #135).
 //! Supports Supertonic and Kokoro models already compiled into `sherpa-onnx 2.0.4`.
 
+use crate::kokoro_lexicon::KokoroLexicon;
 use crate::manifest::{Engine, ModelEntry, ModelKind};
 use crate::store::ModelStore;
 use crate::tts_prefs::{MAX_SPEED, MIN_SPEED};
@@ -20,17 +21,12 @@ pub trait TtsSynthesizer {
     fn synthesize(&self, text: &str, speed: f32, sid: i32) -> Result<Vec<f32>>;
 }
 
-#[derive(Clone, Copy, Debug, Eq, PartialEq)]
-enum TtsFamily {
-    Supertonic,
-    Kokoro,
-}
-
 /// Runs a downloaded TTS model on the CPU through `sherpa-onnx`.
 pub struct SherpaTts {
     tts: OfflineTts,
     model_id: String,
-    family: TtsFamily,
+    /// Kokoro only: it gets phonemes instead of text.
+    lexicon: Option<KokoroLexicon>,
     sample_rate: u32,
     num_speakers: u32,
 }
@@ -45,7 +41,13 @@ impl SherpaTts {
             return Err(CoreError::ModelNotInstalled(entry.id().to_string()));
         }
         let dir = store.model_dir(entry.id());
-        let (config, family) = build_tts_config(&dir, entry.engine(), threads)?;
+        let config = build_tts_config(&dir, entry.engine(), threads)?;
+        let lexicon = match entry.engine() {
+            Engine::Kokoro { lexicon, .. } => {
+                Some(KokoroLexicon::load(&dir.join(lexicon.as_str()))?)
+            }
+            _ => None,
+        };
         let tts = OfflineTts::create(&config).ok_or_else(|| {
             CoreError::Synthesis(format!(
                 "could not create synthesizer for model {}",
@@ -60,7 +62,7 @@ impl SherpaTts {
         Ok(Self {
             tts,
             model_id: entry.id().to_string(),
-            family,
+            lexicon,
             sample_rate,
             num_speakers,
         })
@@ -101,7 +103,16 @@ impl TtsSynthesizer for SherpaTts {
             sid: clamped_sid,
             ..GenerationConfig::default()
         };
-        if self.family == TtsFamily::Supertonic {
+        // Kokoro gets no text at all: it would log every word its lexicon lacks.
+        let mut spoken = trimmed;
+        if let Some(lexicon) = &self.lexicon {
+            let phonemes = lexicon.phonemes(trimmed);
+            if phonemes.is_empty() {
+                return Ok(Vec::new());
+            }
+            gen_config.phoneme_codepoints = Some(vec![phonemes]);
+            spoken = "";
+        } else {
             let mut extra = HashMap::new();
             extra.insert("lang".to_owned(), serde_json::json!("en"));
             gen_config.extra = Some(extra);
@@ -109,7 +120,7 @@ impl TtsSynthesizer for SherpaTts {
         }
         let audio = self
             .tts
-            .generate_with_config(trimmed, &gen_config, None::<fn(&[f32], f32) -> bool>)
+            .generate_with_config(spoken, &gen_config, None::<fn(&[f32], f32) -> bool>)
             .ok_or_else(|| {
                 CoreError::Synthesis(format!("synthesis failed for model {}", self.model_id))
             })?;
@@ -147,18 +158,14 @@ fn model_path(dir: &Path, filename: &str) -> Result<String> {
     Ok(text.to_owned())
 }
 
-fn build_tts_config(
-    dir: &Path,
-    engine: &Engine,
-    threads: NonZeroU8,
-) -> Result<(OfflineTtsConfig, TtsFamily)> {
+fn build_tts_config(dir: &Path, engine: &Engine, threads: NonZeroU8) -> Result<OfflineTtsConfig> {
     let mut model = OfflineTtsModelConfig {
         num_threads: i32::from(threads.get()),
         provider: Some("cpu".into()),
         debug: false,
         ..OfflineTtsModelConfig::default()
     };
-    let family = match engine {
+    match engine {
         Engine::Supertonic {
             duration_predictor,
             text_encoder,
@@ -177,36 +184,33 @@ fn build_tts_config(
                 unicode_indexer: Some(model_path(dir, unicode_indexer.as_str())?),
                 voice_style: Some(model_path(dir, voice_style.as_str())?),
             };
-            TtsFamily::Supertonic
         }
         Engine::Kokoro {
             model: model_file,
             voices,
             tokens,
-            lexicon,
+            lexicon: _,
         } => {
             model.kokoro = OfflineTtsKokoroModelConfig {
                 model: Some(model_path(dir, model_file.as_str())?),
                 voices: Some(model_path(dir, voices.as_str())?),
                 tokens: Some(model_path(dir, tokens.as_str())?),
-                lexicon: Some(model_path(dir, lexicon.as_str())?),
+                // No `lexicon`: `KokoroLexicon` replaces it, and loading it twice costs memory.
                 // Do not set `lang` or `data_dir`: deprecated and ignored in sherpa-onnx >= 2.0.
                 ..OfflineTtsKokoroModelConfig::default()
             };
-            TtsFamily::Kokoro
         }
         Engine::NemoTransducer { .. }
         | Engine::MoonshineV2 { .. }
         | Engine::NemoCtc { .. }
         | Engine::OmnilingualCtc { .. }
         | Engine::Whisper { .. } => return Err(CoreError::WrongModelKind),
-    };
-    let config = OfflineTtsConfig {
+    }
+    Ok(OfflineTtsConfig {
         model,
         max_num_sentences: 1,
         ..OfflineTtsConfig::default()
-    };
-    Ok((config, family))
+    })
 }
 
 #[cfg(test)]
@@ -229,13 +233,12 @@ mod tests {
             unicode_indexer: name("unicode_indexer.bin"),
             voice_style: name("voice.bin"),
         };
-        let (cfg, family) = build_tts_config(
+        let cfg = build_tts_config(
             Path::new("/models/sup"),
             &engine,
             NonZeroU8::new(4).unwrap(),
         )
         .unwrap();
-        assert_eq!(family, TtsFamily::Supertonic);
         assert_eq!(
             cfg.model.supertonic.duration_predictor.as_deref(),
             Some("/models/sup/duration_predictor.int8.onnx")
@@ -257,20 +260,19 @@ mod tests {
             tokens: name("tokens.txt"),
             lexicon: name("lexicon-us-en.txt"),
         };
-        let (cfg, family) = build_tts_config(
+        let cfg = build_tts_config(
             Path::new("/models/kok"),
             &engine,
             NonZeroU8::new(2).unwrap(),
         )
         .unwrap();
-        assert_eq!(family, TtsFamily::Kokoro);
         assert_eq!(
             cfg.model.kokoro.model.as_deref(),
             Some("/models/kok/model.int8.onnx")
         );
         assert_eq!(
-            cfg.model.kokoro.lexicon.as_deref(),
-            Some("/models/kok/lexicon-us-en.txt")
+            cfg.model.kokoro.lexicon, None,
+            "with a lexicon the library would look words up, and log them"
         );
         assert_eq!(cfg.model.kokoro.lang, None);
         assert_eq!(cfg.model.kokoro.data_dir, None);

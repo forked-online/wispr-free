@@ -1,5 +1,6 @@
 use serde::{Deserialize, Serialize};
 use tauri::AppHandle;
+use wispr_core::manifest::ModelKind;
 use wispr_core::rewrite::Provider;
 
 use crate::error::ApiResult;
@@ -120,6 +121,21 @@ pub async fn open_settings(app: AppHandle, target: SettingsTarget) -> ApiResult<
     platform::open_settings(&app, target).await
 }
 
+/// Answer from `SystemPlugin.takeOpenTab`.
+#[cfg_attr(not(target_os = "android"), allow(dead_code))] // only the Android side answers
+#[derive(Deserialize)]
+struct OpenTab {
+    #[serde(default)]
+    tab: Option<ModelKind>,
+}
+
+/// The Models tab the app was opened for, as by the read-aloud player when there is no voice.
+/// Answers once per launch.
+#[tauri::command]
+pub async fn take_open_tab(app: AppHandle) -> ApiResult<Option<ModelKind>> {
+    platform::take_open_tab(&app).await
+}
+
 /// For downloads: Android may freeze the app once the screen goes off.
 #[tauri::command]
 pub async fn keep_screen_on(app: AppHandle, on: bool) -> ApiResult<()> {
@@ -158,9 +174,10 @@ pub(crate) mod platform {
     use serde_json::{json, Value};
     use tauri::plugin::{Builder, PluginHandle, TauriPlugin};
     use tauri::{AppHandle, Manager, Wry};
+    use wispr_core::manifest::ModelKind;
     use wispr_core::rewrite::Provider;
 
-    use super::{AiKeyTestResult, Microphone, SettingsTarget, SystemStatus};
+    use super::{AiKeyTestResult, Microphone, OpenTab, SettingsTarget, SystemStatus};
     use crate::compare::CompareRun;
     use crate::error::{ApiError, ApiResult, ErrorKind};
 
@@ -214,6 +231,11 @@ pub(crate) mod platform {
         call(app, "openSettings", json!({ "target": target })).await
     }
 
+    pub async fn take_open_tab(app: &AppHandle) -> ApiResult<Option<ModelKind>> {
+        let answer: OpenTab = call(app, "takeOpenTab", json!({})).await?;
+        Ok(answer.tab)
+    }
+
     pub async fn keep_screen_on(app: &AppHandle, on: bool) -> ApiResult<()> {
         call(app, "keepScreenOn", json!({ "on": on })).await
     }
@@ -251,6 +273,7 @@ pub(crate) mod platform {
 #[cfg(not(target_os = "android"))]
 pub(crate) mod platform {
     use tauri::AppHandle;
+    use wispr_core::manifest::ModelKind;
     use wispr_core::rewrite::Provider;
 
     use super::{AiKeyTestResult, Microphone, Platform, SettingsTarget, SystemStatus};
@@ -289,6 +312,10 @@ pub(crate) mod platform {
 
     pub async fn open_settings(_app: &AppHandle, _target: SettingsTarget) -> ApiResult<()> {
         Err(unsupported())
+    }
+
+    pub async fn take_open_tab(_app: &AppHandle) -> ApiResult<Option<ModelKind>> {
+        Ok(None)
     }
 
     /// Desktop downloads go on with the screen off, so there is nothing to do.
@@ -458,6 +485,17 @@ mod tests {
             assert_eq!(json!(kind), name);
         }
         assert!(serde_json::from_value::<AiKeyErrorKind>(json!("other")).is_err());
+    }
+
+    #[test]
+    fn open_tab_answers_use_the_names_kotlin_and_the_ui_know() {
+        let tab = |answer: Value| {
+            serde_json::from_value::<OpenTab>(answer).map(|answer| json!(answer.tab))
+        };
+        assert_eq!(tab(json!({ "tab": "tts" })).expect("voices"), "tts");
+        assert_eq!(tab(json!({ "tab": null })).expect("none"), Value::Null);
+        assert_eq!(tab(json!({})).expect("none"), Value::Null);
+        assert!(tab(json!({ "tab": "settings" })).is_err());
     }
 
     #[test]

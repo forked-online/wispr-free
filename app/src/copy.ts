@@ -188,7 +188,8 @@ export function deleteText(model: ModelView): string {
 }
 
 export const COMPARE_VOICES_LATER = "Comparing voices on your phone comes in a later update.";
-export const READ_ALOUD_LATER = "Coming soon: select text in any app, tap Speak, and hear it read aloud.";
+export const READ_ALOUD_HOW =
+  "Select text in any app and tap Speak. Or share it to Speak with Wispr or Add to Wispr queue.";
 
 const HF_PROBLEMS: Record<Exclude<HfProblem, "trainingWeights">, string> = {
   badLink: "That isn’t a Hugging Face model link. Paste one like https://huggingface.co/owner/model.",

@@ -51,6 +51,7 @@ export function fakePhone(status: Partial<SystemStatus> = {}, states: Record<str
 
   vi.mocked(api.systemStatus).mockImplementation(async () => ({ ...phone.status }));
   vi.mocked(api.listModels).mockImplementation(async () => phone.models);
+  vi.mocked(api.takeOpenTab).mockResolvedValue(null);
   vi.mocked(api.storageUsed).mockResolvedValue(44243206);
   vi.mocked(api.refreshCatalog).mockResolvedValue();
   vi.mocked(api.openSettings).mockResolvedValue();
