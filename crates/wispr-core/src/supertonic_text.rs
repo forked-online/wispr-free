@@ -1,8 +1,7 @@
 //! Checks and text clean-up in front of Supertonic (#134).
 //!
 //! Supertonic has no phoneme input, and `sherpa-onnx` logs the sentence when something goes wrong
-//! with it. So only characters the voice knows are passed on, and files that would make the library
-//! end the process are refused first.
+//! with it. So only characters the voice knows are passed on.
 
 use crate::{CoreError, Result};
 use std::collections::HashMap;
@@ -12,10 +11,6 @@ use std::path::Path;
 
 /// The known indexers have 262,144 bytes: one entry for every character up to U+FFFF.
 const MAX_INDEXER_BYTES: u64 = 4 * 1024 * 1024;
-
-/// Six sizes and at most 64 MiB of numbers, the limit in `sherpa-onnx`.
-const MAX_VOICE_BYTES: u64 = VOICE_HEADER_BYTES + 64 * 1024 * 1024;
-const VOICE_HEADER_BYTES: u64 = 48;
 
 /// The characters a voice knows, from its `unicode_indexer.bin`: little-endian `i32` token numbers
 /// by codepoint, negative for a character the voice does not know.
@@ -141,48 +136,6 @@ fn decompositions() -> HashMap<char, String> {
         .collect()
 }
 
-/// Refuses a `voice.bin` for which `sherpa-onnx` would end the process: six little-endian `i64`
-/// sizes, then exactly as many `f32` as they say, for the same number of speakers in both halves.
-pub fn check_voice(path: &Path) -> Result<()> {
-    let mut file = File::open(path)?;
-    let len = file.metadata()?.len();
-    if len > MAX_VOICE_BYTES {
-        return Err(CoreError::TooLarge {
-            limit: MAX_VOICE_BYTES,
-        });
-    }
-    let mut header = Vec::new();
-    file.by_ref()
-        .take(VOICE_HEADER_BYTES)
-        .read_to_end(&mut header)?;
-    if voice_bytes(&header) == Some(len) {
-        Ok(())
-    } else {
-        Err(CoreError::Synthesis("the voice file is damaged".into()))
-    }
-}
-
-/// The size a voice file with this header must have.
-fn voice_bytes(header: &[u8]) -> Option<u64> {
-    let (sizes, _) = header.as_chunks::<8>();
-    let sizes: Vec<u64> = sizes
-        .iter()
-        .map(|size| u64::try_from(i64::from_le_bytes(*size)).ok())
-        .collect::<Option<_>>()?;
-    let [a, b, c, d, e, f] = sizes[..] else {
-        return None;
-    };
-    if sizes.contains(&0) || a != d {
-        return None;
-    }
-    let first = a.checked_mul(b)?.checked_mul(c)?;
-    let second = d.checked_mul(e)?.checked_mul(f)?;
-    first
-        .checked_add(second)?
-        .checked_mul(4)?
-        .checked_add(VOICE_HEADER_BYTES)
-}
-
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -305,37 +258,5 @@ mod tests {
         assert_eq!(parts.len(), 3881);
         assert_eq!(parts[&'½'], "1\u{2044}2");
         assert!(parts.values().all(|parts| !parts.is_empty()));
-    }
-
-    #[test]
-    fn a_voice_must_be_exactly_as_long_as_its_header_says() {
-        let header = |sizes: [i64; 6]| -> Vec<u8> {
-            sizes.iter().flat_map(|size| size.to_le_bytes()).collect()
-        };
-        assert_eq!(
-            voice_bytes(&header([10, 50, 256, 10, 8, 16])),
-            Some(517_168),
-            "the real voice"
-        );
-        for sizes in [
-            [0, 1, 1, 0, 1, 1],
-            [1, -1, 1, 1, 1, 1],
-            [1, 1, 1, 2, 1, 1],
-            [i64::MAX, 2, 2, i64::MAX, 1, 1],
-            [i64::MAX / 4, 1, 1, i64::MAX / 4, 4, 1],
-        ] {
-            assert_eq!(voice_bytes(&header(sizes)), None, "{sizes:?}");
-        }
-        assert_eq!(voice_bytes(&[1; 47]), None);
-
-        let dir = tempfile::tempdir().unwrap();
-        let path = dir.path().join("voice.bin");
-        let mut voice = header([1, 1, 2, 1, 1, 1]);
-        voice.extend([0; 12]);
-        std::fs::write(&path, &voice).unwrap();
-        assert!(check_voice(&path).is_ok());
-        voice.push(0);
-        std::fs::write(&path, &voice).unwrap();
-        assert!(check_voice(&path).is_err());
     }
 }

@@ -180,6 +180,7 @@ pub(crate) mod platform {
     use super::{AiKeyTestResult, Microphone, OpenTab, SettingsTarget, SystemStatus};
     use crate::compare::{CompareRun, Played, TtsCompareRun};
     use crate::error::{ApiError, ApiResult, ErrorKind};
+    use crate::preview::Started;
 
     #[derive(Deserialize)]
     struct HasKey {
@@ -289,6 +290,26 @@ pub(crate) mod platform {
     pub async fn tts_compare_cancel(app: &AppHandle, seq: u64) -> ApiResult<()> {
         call(app, "ttsCompareCancel", json!({ "seq": seq })).await
     }
+
+    pub async fn tts_preview_play(
+        app: &AppHandle,
+        seq: u64,
+        model: &str,
+        speaker: i32,
+        speed: f32,
+    ) -> ApiResult<bool> {
+        let args = json!({ "seq": seq, "model": model, "speaker": speaker, "speed": speed });
+        let answer: Started = call(app, "ttsPreviewPlay", args).await?;
+        Ok(answer.started)
+    }
+
+    pub async fn tts_preview_wait(app: &AppHandle, seq: u64) -> ApiResult<()> {
+        call(app, "ttsPreviewWait", json!({ "seq": seq })).await
+    }
+
+    pub async fn tts_preview_stop(app: &AppHandle, seq: u64) -> ApiResult<()> {
+        call(app, "ttsPreviewStop", json!({ "seq": seq })).await
+    }
 }
 
 #[cfg(not(target_os = "android"))]
@@ -393,6 +414,24 @@ pub(crate) mod platform {
     }
 
     pub async fn tts_compare_cancel(_app: &AppHandle, _seq: u64) -> ApiResult<()> {
+        Err(unsupported())
+    }
+
+    pub async fn tts_preview_play(
+        _app: &AppHandle,
+        _seq: u64,
+        _model: &str,
+        _speaker: i32,
+        _speed: f32,
+    ) -> ApiResult<bool> {
+        Err(unsupported())
+    }
+
+    pub async fn tts_preview_wait(_app: &AppHandle, _seq: u64) -> ApiResult<()> {
+        Err(unsupported())
+    }
+
+    pub async fn tts_preview_stop(_app: &AppHandle, _seq: u64) -> ApiResult<()> {
         Err(unsupported())
     }
 }

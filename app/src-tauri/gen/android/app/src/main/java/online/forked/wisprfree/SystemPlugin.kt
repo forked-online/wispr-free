@@ -46,7 +46,10 @@ import online.forked.wisprfree.dictation.service.DictationAccessibilityService
 import online.forked.wisprfree.dictation.tts.AndroidAudioFocus
 import online.forked.wisprfree.dictation.tts.AndroidPcmTrack
 import online.forked.wisprfree.dictation.tts.EXTRA_OPEN_TAB
+import online.forked.wisprfree.dictation.tts.ServiceTtsPreviewLink
 import online.forked.wisprfree.dictation.tts.TtsAudioPlayer
+import online.forked.wisprfree.dictation.tts.TtsPreviewSlot
+import online.forked.wisprfree.dictation.tts.TtsPreviewStart
 
 private const val MICROPHONE = "microphone"
 private const val COMPARE_TAG = "WisprCompare"
@@ -90,6 +93,9 @@ class SystemPlugin(private val firstActivity: Activity) : Plugin(firstActivity) 
     )
   }
   private val ttsSamples: TtsSampleStore by ttsSamplesOnUse
+
+  // Hearing a speaker before choosing it (#144); the sound is made in the :tts process.
+  private val ttsPreview = TtsPreviewSlot(ServiceTtsPreviewLink(firstActivity.applicationContext)) { isPaused }
 
   // Android may recreate the activity; the plugin lives as long as the process.
   private val activity: Activity get() = PluginManager.activity ?: firstActivity
@@ -374,10 +380,36 @@ class SystemPlugin(private val firstActivity: Activity) : Plugin(firstActivity) 
     invoke.resolve()
   }
 
+  /** Answers when the sound begins, or that a later command got here first. */
+  @Command
+  fun ttsPreviewPlay(invoke: Invoke) {
+    val args = invoke.getArgs()
+    val speed = args.getDouble("speed").toFloat()
+    ttsPreview.play(args.getLong("seq"), args.getString("model"), args.getInt("speaker"), speed) { start ->
+      if (start == TtsPreviewStart.FAILED) invoke.reject("the voice can't be played")
+      else invoke.resolve(JSObject().put("started", start == TtsPreviewStart.STARTED))
+    }
+  }
+
+  /** Answers when the preview was heard or stopped. */
+  @Command
+  fun ttsPreviewWait(invoke: Invoke) {
+    ttsPreview.awaitEnd(invoke.getArgs().getLong("seq")) { ok ->
+      if (ok) invoke.resolve() else invoke.reject("the voice can't be played")
+    }
+  }
+
+  @Command
+  fun ttsPreviewStop(invoke: Invoke) {
+    ttsPreview.stop(invoke.getArgs().getLong("seq"))
+    invoke.resolve()
+  }
+
   /** The samples go when the app does. A comparison in progress goes on, but brings only numbers. */
   override fun onPause(activity: AppCompatActivity) {
     isPaused = true // first, so that a run beginning right now is either refused samples or wiped
     dropSamples()
+    ttsPreview.leave()
   }
 
   override fun onResume(activity: AppCompatActivity) {

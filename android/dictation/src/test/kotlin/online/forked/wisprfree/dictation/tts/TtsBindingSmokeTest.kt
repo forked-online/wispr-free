@@ -2,13 +2,16 @@ package online.forked.wisprfree.dictation.tts
 
 import online.forked.wisprfree.core.BindException
 import online.forked.wisprfree.core.TtsEngine
+import online.forked.wisprfree.core.SpeakerChoice
 import online.forked.wisprfree.core.TtsSettings
+import online.forked.wisprfree.core.TtsSettingsPatch
 import online.forked.wisprfree.core.activateTtsModel
 import online.forked.wisprfree.core.activeTtsModel
 import online.forked.wisprfree.core.installedTtsModels
 import online.forked.wisprfree.core.prepareTtsSentences
-import online.forked.wisprfree.core.saveTtsSettings
+import online.forked.wisprfree.core.ttsModelSpeakers
 import online.forked.wisprfree.core.ttsSettings
+import online.forked.wisprfree.core.updateTtsSettings
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertNull
 import org.junit.Assert.assertThrows
@@ -32,6 +35,14 @@ class TtsBindingSmokeTest {
         assertEquals(listOf("Code block skipped."), prepareTtsSentences("```\na\nb\n```", true))
     }
 
+    /** Kokoro reads only words of its lexicon; a changed sample could bring in one it lacks. */
+    @Test fun thePreviewSampleIsReadAsWritten() {
+        assertEquals(
+            "Hello! Here is how your agent updates will sound on your phone.",
+            prepareTtsSentences(PREVIEW_TEXT, true).joinToString(" "),
+        )
+    }
+
     @Test fun textCutByTheQueueSaysSo() {
         val queue = TtsQueue().apply { replace("All the tests pass now. ".repeat(10_000)) }
         assertEquals("Text truncated.", prepareTtsSentences(queue.current!!, true).last().takeLast(15))
@@ -40,9 +51,12 @@ class TtsBindingSmokeTest {
     @Test fun savesSettings() {
         assertEquals(TtsSettings(1f, true, emptyMap()), ttsSettings(root))
         val changed = TtsSettings(1.75f, false, mapOf("supertonic-tts-int8" to 4))
-        saveTtsSettings(root, changed)
+        updateTtsSettings(root, TtsSettingsPatch(speed = 1.75f))
+        updateTtsSettings(root, TtsSettingsPatch(cleanMarkdown = false))
+        val all = updateTtsSettings(root, TtsSettingsPatch(speaker = SpeakerChoice("supertonic-tts-int8", 4)))
+        assertEquals(changed, all)
         assertEquals(changed, ttsSettings(root))
-        assertThrows(BindException.Failed::class.java) { saveTtsSettings(root, changed.copy(speed = 9f)) }
+        assertThrows(BindException.Failed::class.java) { updateTtsSettings(root, TtsSettingsPatch(speed = 9f)) }
         assertEquals(changed, ttsSettings(root))
     }
 
@@ -51,6 +65,7 @@ class TtsBindingSmokeTest {
         assertEquals(emptyList<Any>(), installedTtsModels(root))
         assertThrows(BindException.NoActiveModel::class.java) { TtsEngine.load(root) }
         assertThrows(BindException.ModelNotInstalled::class.java) { activateTtsModel(root, "../x") }
+        assertEquals(emptyList<Any>(), ttsModelSpeakers(root, "../x"))
     }
 
     /** Runs only with `WISPR_TTS_ROOT=<models root>`, a folder with a downloaded active voice. */

@@ -9,7 +9,8 @@ use tauri::{AppHandle, Emitter, State};
 use wispr_core::huggingface::{self, Problem};
 use wispr_core::manifest::{ModelEntry, ModelId, ModelKind, ModelManifest, Status, Tier};
 use wispr_core::store::ModelStore;
-use wispr_core::tts_prefs::{TtsSettings, TtsSettingsStore};
+use wispr_core::tts_prefs::{TtsSettings, TtsSettingsPatch, TtsSettingsStore};
+use wispr_core::tts_speakers::{self, SpeakerInfo};
 use wispr_core::{catalog, download};
 use wispr_core::{CoreError, Result as CoreResult};
 
@@ -120,22 +121,35 @@ impl ModelsState {
         self.installed_of(ModelKind::Tts, raw)
     }
 
+    /// A preview is for one voice, downloaded but not necessarily in use.
+    pub(crate) fn installed_voice(&self, raw: &str) -> ApiResult<ModelEntry> {
+        self.installed_entry(ModelKind::Tts, raw)
+    }
+
     fn installed_of(&self, kind: ModelKind, raw: &[String]) -> ApiResult<Vec<String>> {
-        let (store, manifest) = (ModelStore::new(&self.root), self.catalog());
         let mut seen = HashSet::new();
         raw.iter()
             .filter(|raw| seen.insert(raw.as_str()))
-            .map(|raw| {
-                let id = installed_or_listed_id(&store, &manifest, raw)?;
-                match store.entry(&manifest, &id) {
-                    Some(entry) if entry.kind() == kind => Ok(id.to_string()),
-                    _ => Err(ApiError {
-                        kind: ErrorKind::NotInstalled,
-                        message: "not a downloaded model of this kind".into(),
-                    }),
-                }
-            })
+            .map(|raw| Ok(self.installed_entry(kind, raw)?.id().to_string()))
             .collect()
+    }
+
+    fn installed_entry(&self, kind: ModelKind, raw: &str) -> ApiResult<ModelEntry> {
+        let (store, manifest) = (ModelStore::new(&self.root), self.catalog());
+        let id = installed_or_listed_id(&store, &manifest, raw)?;
+        store
+            .entry(&manifest, &id)
+            .filter(|entry| entry.kind() == kind)
+            .ok_or_else(|| ApiError {
+                kind: ErrorKind::NotInstalled,
+                message: "not a downloaded model of this kind".into(),
+            })
+    }
+
+    /// The speakers of a downloaded voice.
+    fn voice_speakers(&self, raw: &str) -> ApiResult<Vec<SpeakerInfo>> {
+        let entry = self.installed_voice(raw)?;
+        tts_speakers::tts_model_speakers(&ModelStore::new(&self.root), &entry).map_err(api_error)
     }
 }
 
@@ -667,13 +681,23 @@ pub async fn tts_settings(state: State<'_, ModelsState>) -> ApiResult<TtsSetting
     blocking(move || Ok(store.load())).await
 }
 
+/// Changes what `patch` names and answers with all settings, also those saved elsewhere meanwhile.
 #[tauri::command]
-pub async fn save_tts_settings(
+pub async fn update_tts_settings(
     state: State<'_, ModelsState>,
-    settings: TtsSettings,
-) -> ApiResult<()> {
+    patch: TtsSettingsPatch,
+) -> ApiResult<TtsSettings> {
     let store = TtsSettingsStore::new(&state.root);
-    blocking(move || store.save(&settings)).await
+    blocking(move || store.update(&patch)).await
+}
+
+/// Who can speak with a downloaded voice.
+#[tauri::command]
+pub async fn tts_model_speakers(
+    state: State<'_, ModelsState>,
+    id: String,
+) -> ApiResult<Vec<SpeakerInfo>> {
+    state.voice_speakers(&id)
 }
 
 #[tauri::command]
@@ -1073,6 +1097,48 @@ mod tests {
     }
 
     #[test]
+    fn only_a_downloaded_voice_lists_its_speakers() {
+        let root = tempfile::tempdir().expect("temp dir");
+        let mut state = ModelsState::new(root.path().to_path_buf()).expect("state");
+        state.catalog = Arc::new(Mutex::new(manifest_with_voices()));
+        install_test_model(root.path(), "small-lite");
+        install_test_model(root.path(), "voice-one");
+        // One byte is no model file, so nothing is known about its speakers.
+        assert_eq!(state.voice_speakers("voice-one").expect("voice"), []);
+        for (wrong, kind) in [
+            ("small-lite", ErrorKind::NotInstalled),
+            ("voice-two", ErrorKind::NotInstalled),
+            ("../x", ErrorKind::UnknownModel),
+            ("", ErrorKind::UnknownModel),
+        ] {
+            let error = state.voice_speakers(wrong).expect_err("not a voice here");
+            assert_eq!(error.kind, kind, "{wrong}");
+        }
+    }
+
+    #[test]
+    fn speakers_match_the_shared_json_fixture() {
+        let fixture: serde_json::Value =
+            serde_json::from_str(include_str!("../../fixtures/tts-speakers.json"))
+                .expect("valid fixture");
+        let speakers = [
+            SpeakerInfo {
+                id: 0,
+                name: "Heart".into(),
+                detail: Some("US F".into()),
+                language: Some("en".into()),
+            },
+            SpeakerInfo {
+                id: 1,
+                name: "Voice 2".into(),
+                detail: None,
+                language: None,
+            },
+        ];
+        assert_eq!(serde_json::to_value(speakers).expect("json"), fixture);
+    }
+
+    #[test]
     fn voice_settings_match_the_shared_json_fixture_and_survive_a_save() {
         let fixture: serde_json::Value =
             serde_json::from_str(include_str!("../../fixtures/tts-settings.json"))
@@ -1088,6 +1154,27 @@ mod tests {
             serde_json::to_value(store.load()).expect("what the UI gets"),
             fixture
         );
+    }
+
+    #[test]
+    fn voice_setting_changes_match_the_shared_json_fixture() {
+        let patches: Vec<TtsSettingsPatch> =
+            serde_json::from_str(include_str!("../../fixtures/tts-settings-patches.json"))
+                .expect("what the UI sends");
+        let root = tempfile::tempdir().expect("temp dir");
+        let store = TtsSettingsStore::new(root.path());
+        for patch in &patches {
+            store.update(patch).expect("update");
+        }
+        assert_eq!(
+            store.load(),
+            TtsSettings {
+                speed: 1.25,
+                clean_markdown: false,
+                speakers: [("supertonic-tts-int8".to_owned(), 3)].into(),
+            }
+        );
+        assert!(serde_json::from_str::<TtsSettingsPatch>(r#"{"sped":1}"#).is_err());
     }
 
     #[test]

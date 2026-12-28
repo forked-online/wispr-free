@@ -1,6 +1,6 @@
 # On-device text-to-speech (TTS) for Wispr Free
 
-Issue: Epic [#134](https://github.com/forked-online/wispr-free/issues/134) — Slices [#135](https://github.com/forked-online/wispr-free/issues/135), [#136](https://github.com/forked-online/wispr-free/issues/136), [#137](https://github.com/forked-online/wispr-free/issues/137), [#138](https://github.com/forked-online/wispr-free/issues/138). Owner: maintainer. Date: 2026-12-27. State: **all four slices are reviewed and squash-merged into `develop`, through `9bf84b3`: `#135` (PR #139), `#136` (PR #140), `#137` (PR #141), `#138` (PR #142). The polish PR from `fix/tts-epic-polish` closes the Supertonic privacy guard and the Unicode credits. The [on-device checks](#on-device-checks-maintainer-iqoo-neo-10-snapdragon-8s-gen-4) on the iQOO Neo 10 remain before `develop` goes to `main`.** Target branch: `develop`.
+Issue: Epic [#134](https://github.com/forked-online/wispr-free/issues/134) — Slices [#135](https://github.com/forked-online/wispr-free/issues/135), [#136](https://github.com/forked-online/wispr-free/issues/136), [#137](https://github.com/forked-online/wispr-free/issues/137), [#138](https://github.com/forked-online/wispr-free/issues/138), [#144](https://github.com/forked-online/wispr-free/issues/144). Owner: maintainer. Date: 2026-12-27. State: **the first four slices are reviewed and squash-merged into `develop`: `#135` (PR #139), `#136` (PR #140), `#137` (PR #141), `#138` (PR #142). The polish PR #143 (`18fb46d`) added the Supertonic privacy guard and the Unicode credits. Slice 5 (`#144`, speaker previews and the hold menu's Voice) is implemented on `feature/tts-voice-studio`, not reviewed or pushed. The [on-device checks](#on-device-checks-maintainer-iqoo-neo-10-snapdragon-8s-gen-4) on the iQOO Neo 10 remain before `develop` goes to `main`.** Target branch: `develop`.
 
 ## WHAT
 
@@ -171,7 +171,7 @@ All large files are LFS with verified SHA-256; small git blobs (`tts.json`, `tok
      - `tokens.txt`: `687` B, sha256 `6ebb6bb288f20f3ae8d004d3c2ca27697da27c037d75e81a60e2a6a663f95425`
      - `lexicon-us-en.txt`: `5956885` B, sha256 `7daaab53a181be9885b853a8582bf1838186317e5dadacbcef9c426d6fa0da14`
 
-### Four incremental slices (4 PRs to `develop`)
+### Five incremental slices (one PR each to `develop`)
 
 #### Slice 1 — Rust TTS core, agent-text cleaner, and Linux bench (`feature/tts-core`)
 - **`crates/wispr-core/src/manifest.rs`:**
@@ -259,6 +259,18 @@ All large files are LFS with verified SHA-256; small git blobs (`tts.json`, `tok
   - Samples stay in memory inside `SystemPlugin` (wiped and closed on `tts_compare_stop`, new run, or screen exit — never written to disk).
   - Compare tab in TTS mode shows per-model **RTF** (e.g. `0.12× — 8× faster than speech`), **TTFA**, **Peak RAM**, and a **Play / Stop** button.
 
+#### Slice 5 — Speaker previews, names, reading settings, and the hold menu's Voice (`feature/tts-voice-studio`, #144)
+- **Names:** `crates/wispr-core/src/tts_speakers.rs` reads a voice's speakers from its own files (Kokoro: `speaker_names` in the ONNX metadata, with a bounded reader and no new dependency; Supertonic: the count in `voice.bin`) and gives "Heart · US F", or "Voice N" when the files name nobody. Exposed as the Tauri command and the UniFFI function `tts_model_speakers`.
+- **Preview:** `ttsPreviewPlay` in `api.ts` → `tts_preview_play` / `_wait` / `_stop` (`preview.rs`) → `SystemPlugin` → `TtsPreviewSlot` → `ServiceTtsPreviewLink` → `TtsPreview` in `:tts`.
+  - The app only **binds** to `TtsPlaybackService` (`ACTION_PREVIEW`, a `Messenger`). It never starts it, so a preview has no notification and no foreground-service rule to break. The connection stays 10 s after the last preview, as long as the voice, and goes at once when the app is left.
+  - It uses the same `TtsEngineHolder` as reading, so two voices are never in memory together. A text being read is paused and stays paused; reading that starts ends the preview.
+  - Order: `nextSeq()` numbers each command when it is called; `TtsPreviewGate` (Rust) and `TtsPreviewSlot` (Kotlin) both refuse one that a later command overtook.
+  - A voice that ends the `:tts` process shows as "That voice didn't play".
+- **Models → Text to speech → My models** (`Voices.tsx`): Reading settings (speed, Clean / Raw) and, per voice, the default speaker and "Preview voices (54)" with English / All. "Set default" saves the speaker, then makes the voice the one in use. Home shows "Kokoro · Heart · 1.25×".
+- **Hold menu:** `MenuChoice.Voice` when a voice is downloaded: at most four voices (always with the one in use), the speed, and "Preview voices…", which opens the app. It closes the menu and never starts the microphone.
+- **Settings file:** three processes write `tts-settings.json`. Each sends only the setting it changes (`TtsSettingsPatch`, `update_tts_settings`); Rust reads, edits and replaces the file under a lock on `tts-settings.lock` (`File::lock`, which is `flock` on Android). `atomic_write` gives every writer its own temporary file and removes ones a killed process left more than an hour ago.
+- **Limits:** a preview that fails, in Rust or on the way to Kotlin, ends the one before it (`attempt` in `preview.rs`); an imported voice lists at most 256 speakers; where the hold menu's usual arc would leave the screen, as in landscape, `fittingArc` finds one that fits.
+
 ### Alternatives considered and rejected
 
 - **Android `TextToSpeechService` (OS system engine) in v1:** Rejected for v1 because other apps pass raw text with no control over markdown/code cleanup, queue, or speed UI. Easy to add later as a thin wrapper around `TtsEngineHolder`.
@@ -323,6 +335,9 @@ All large files are LFS with verified SHA-256; small git blobs (`tts.json`, `tok
 **Slice 4 (`feature/tts-compare`):**
 1. Red: `tts_compare.rs` tests (numbers-only persistence, RTF `<= 1.0` recommendation rule, failed model clears old result) + Kotlin JVM `TtsCompareRunTest` (timeout, crash isolation, cancel, `SharedMemory` wipe). Green: all Rust, Vitest, and JVM tests pass.
 
+**Slice 5 (`feature/tts-voice-studio`):**
+1. Red: Rust tests for the speaker list, the gate and the value checks; JVM `TtsPreviewTest`, `TtsPreviewSlotTest`, `SpeakersTest`, plus new cases in `OverlayModelTest`, `DictationControllerTest`, `TtsControllerTest` and `TtsEngineHolderTest`; Vitest "Voice studio", the Home card and the preview calls in `api.test.ts`. Green: all suites.
+
 ### Verification commands (Linux CI + local)
 - `cargo fmt --all -- --check`
 - `cargo clippy --workspace --all-targets -- -D warnings`
@@ -340,7 +355,8 @@ All large files are LFS with verified SHA-256; small git blobs (`tts.json`, `tok
 3. Open **Compare** (TTS), run benchmark, record Neo 10 load time, TTFA, RTF, and `VmHWM` for each model, and verify **Play sample** works and cleans up memory on exit.
 4. In Orca / Telegram / Chrome: select a real multi-paragraph agent reply containing markdown + a code block + `#131` → tap **Speak**. Verify audio begins in <1 s, skips the code block, reads `131` cleanly, and keeps playing after dismissing the sheet and locking the screen.
 5. Test **Add to Wispr queue** on two agent messages; test speed (`1.5x`), voice switch (`sid`), earbud disconnect pause (`ACTION_AUDIO_BECOMING_NOISY`), and incoming call focus pause.
-6. Confirm airplane mode playback works 100% offline and `:tts` RAM drops after 10 s idle.
+6. Voice previews (#144): play several Kokoro speakers quickly, one while an agent reply is read, and leave the app during one. Hold the round button: the Voice option fits on the screen, changes voice and speed, "Preview voices…" opens the list, and the microphone stays off.
+7. Confirm airplane mode playback works 100% offline and `:tts` RAM drops after 10 s idle.
 
 ## Risk and rollback
 

@@ -33,6 +33,8 @@ class DictationControllerTest {
     private val log = CopyOnWriteArrayList<String>()
     private val closed = CountDownLatch(1)
     private var appOpened = 0
+    private val voiceCalls = CopyOnWriteArrayList<String>()
+    @Volatile private var voiceSaves = true
     private var permission = true
     private var copyWorks = true
     private var source = FakeSource(listOf(ShortArray(800) { 1000 }))
@@ -134,6 +136,66 @@ class DictationControllerTest {
         startRecording()
         controller.chooseModel("m2")
         assertTrue(activated.isEmpty())
+    }
+
+    @Test fun chooseVoiceClosesTheMenuAndNeverRecords() {
+        openMenu()
+        controller.chooseVoice("kokoro")
+        assertEquals("closed at once", Phase.Ready, controller.state.phase)
+        runUntil { voiceCalls.size == 2 }
+        assertEquals(listOf("activate kokoro on wispr-rewrite", "chose Voice two"), voiceCalls)
+        assertNothingRecorded()
+        assertTrue("the speech model stays", activated.isEmpty())
+    }
+
+    @Test fun cyclingTheReadingSpeedClosesTheMenuAndNeverRecords() {
+        openMenu()
+        controller.cycleReadingSpeed()
+        assertEquals(Phase.Ready, controller.state.phase)
+        runUntil { voiceCalls.size == 2 }
+        assertEquals(listOf("speed on wispr-rewrite", "speed 1.5"), voiceCalls)
+        assertNothingRecorded()
+    }
+
+    @Test fun openingTheVoicesClosesTheMenuAndNeverRecords() {
+        openMenu()
+        controller.openVoices()
+        assertEquals(Phase.Ready, controller.state.phase)
+        assertEquals(listOf("open voices"), voiceCalls)
+        assertEquals("not the start screen", 0, appOpened)
+        assertNothingRecorded()
+    }
+
+    @Test fun aVoiceOrSpeedThatCouldNotBeSavedSaysSo() {
+        voiceSaves = false
+        for (change in listOf({ controller.chooseVoice("x") }, { controller.cycleReadingSpeed() })) {
+            notices.clear()
+            openMenu()
+            change()
+            runUntil { notices.isNotEmpty() }
+            assertEquals(listOf(NoticeKind.VOICE_CHANGE_FAILED), notices)
+        }
+        assertTrue(source.calls.isEmpty())
+    }
+
+    @Test fun voiceChoicesOutsideTheMenuDoNothing() {
+        controller.dispatch(Event.FieldFocused(1))
+        controller.chooseVoice("x")
+        controller.cycleReadingSpeed()
+        controller.openVoices()
+        assertTrue(main.poll(50, TimeUnit.MILLISECONDS) == null)
+        assertTrue(voiceCalls.isEmpty())
+    }
+
+    private fun openMenu() {
+        controller.dispatch(Event.FieldFocused(1))
+        assertTrue(controller.onHold())
+    }
+
+    private fun assertNothingRecorded() {
+        assertTrue(source.calls.isEmpty())
+        assertTrue(notices.isEmpty())
+        assertFalse("Recording" in phases)
     }
 
     @Test fun tapSpeakConfirmInserts() {
@@ -398,6 +460,17 @@ class DictationControllerTest {
             return "Model two"
         }
         override fun modelChosen(name: String) { modelsChosen += name }
+        override fun activateVoice(id: String): String? {
+            voiceCalls += "activate $id on ${Thread.currentThread().name}"
+            return "Voice two".takeIf { voiceSaves }
+        }
+        override fun voiceChosen(name: String) { voiceCalls += "chose $name" }
+        override fun nextReadingSpeed(): Float? {
+            voiceCalls += "speed on ${Thread.currentThread().name}"
+            return 1.5f.takeIf { voiceSaves }
+        }
+        override fun readingSpeedChosen(speed: Float) { voiceCalls += "speed $speed" }
+        override fun openVoices() { voiceCalls += "open voices" }
         override fun post(task: () -> Unit) { main += task }
         override fun log(line: String) { log += line }
 

@@ -4,8 +4,9 @@
 use crate::kokoro_lexicon::KokoroLexicon;
 use crate::manifest::{Engine, ModelEntry, ModelKind};
 use crate::store::ModelStore;
-use crate::supertonic_text::{check_voice, SupertonicIndexer};
+use crate::supertonic_text::SupertonicIndexer;
 use crate::tts_prefs::{MAX_SPEED, MIN_SPEED};
+use crate::tts_speakers::check_voice;
 use crate::{CoreError, Result};
 use sherpa_onnx::{
     GenerationConfig, OfflineTts, OfflineTtsConfig, OfflineTtsKokoroModelConfig,

@@ -29,6 +29,15 @@
     <string name="overlay_choose_model">Choose a model in Wispr Free</string>
     <string name="overlay_model_option">Model: %1$s. Choose another model</string>
     <string name="overlay_more_models_description">More models in Wispr Free</string>
+    <string name="overlay_voice">Voice</string>
+    <string name="overlay_voice_option">Voice: %1$s. Choose another voice or reading speed</string>
+    <string name="overlay_reading_speed">Speed · %1$s</string>
+    <string name="overlay_reading_speed_description">Reading speed: %1$s. Choose the next one</string>
+    <string name="overlay_preview_voices">Preview voices…</string>
+    <string name="overlay_preview_voices_description">Listen to voices in Wispr Free</string>
+    <string name="notice_voice">Voice: %1$s</string>
+    <string name="notice_reading_speed">Reading speed: %1$s×</string>
+    <string name="notice_voice_change_failed">Couldn’t save that. Try again.</string>
     <string name="overlay_testing">Testing</string>
     <string name="notice_model_switch_failed">Couldn’t switch models. Try again.</string>
     <string name="notice_model">Model: %1$s. Loads on your next dictation</string>
@@ -71,9 +80,8 @@
     <string name="tts_close">Close; reading goes on</string>
     <string name="tts_speed">%1$s×</string>
     <string name="tts_speed_description">Speed: %1$s. Change speed</string>
-    <string name="tts_speaker">Voice %1$d/%2$d</string>
     <string name="tts_speaker_option">Voice %1$d</string>
-    <string name="tts_speaker_description">Voice %1$d of %2$d. Choose another voice</string>
+    <string name="tts_speaker_description">%1$s. Choose another voice</string>
     <string name="tts_clean">Clean</string>
     <string name="tts_raw">Raw</string>
     <string name="tts_clean_description">Clean: skips code and formatting. Read the raw text instead</string>

@@ -14,6 +14,7 @@ import {
 } from "./copy";
 import { memoryNeed, spaceNeeded, type Setup } from "./setup";
 import { BackButton, DownloadProgress, DownloadResult, Notice, Title } from "./ui";
+import { ReadingSettings, SpeakerPicker, usePreview, useTtsSettings } from "./Voices";
 
 interface Props {
   setup: Setup;
@@ -116,7 +117,11 @@ export function Models({ setup, download, refresh, onBack, initialKind = "stt" }
         </>
       )}
       {tab === "mine" && mine.length === 0 && <p>{KINDS[kind].none}</p>}
-      {tab === "mine" && (
+      {tab === "mine" && kind === "tts" && mine.length > 0 && (
+        <MyVoices voices={mine} setup={setup} download={download} refresh={refresh}
+          ramAvailableBytes={status.ramAvailableBytes} />
+      )}
+      {tab === "mine" && kind === "stt" && (
         <div className="cards">
           {mine.map((model) => (
             <ModelCard key={model.id} model={model} setup={setup} download={download} refresh={refresh}
@@ -127,6 +132,26 @@ export function Models({ setup, download, refresh, onBack, initialKind = "stt" }
       {tab === "compare" && kind === "stt" && <Compare setup={setup} models={mine} refresh={refresh} />}
       {tab === "compare" && kind === "tts" && <CompareVoices setup={setup} voices={mine} refresh={refresh} />}
     </main>
+  );
+}
+
+/** Its own component, so that a preview ends when another tab or kind is shown. */
+function MyVoices({ voices, ramAvailableBytes, ...props }: Props & { voices: ModelView[]; ramAvailableBytes: number | null }) {
+  const { settings, change } = useTtsSettings();
+  const preview = usePreview();
+  return (
+    <>
+      {settings && <ReadingSettings settings={settings} change={change} />}
+      <div className="cards">
+        {voices.map((voice) => (
+          <ModelCard key={voice.id} model={voice} ramAvailableBytes={ramAvailableBytes} {...props}>
+            {settings && (
+              <SpeakerPicker model={voice} settings={settings} change={change} preview={preview} refresh={props.refresh} />
+            )}
+          </ModelCard>
+        ))}
+      </div>
+    </>
   );
 }
 

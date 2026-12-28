@@ -916,6 +916,66 @@ details[open] > summary::after {
   font-weight: 700;
 }
 
+.reading-settings {
+  margin-bottom: 1rem;
+}
+
+.card.reading-settings h2 {
+  font-size: 1.3rem;
+}
+
+.card.reading-settings h3 {
+  font-size: 0.95rem;
+  letter-spacing: 0;
+}
+
+.reading-settings .chips,
+.speakers .chips {
+  margin-bottom: 0;
+}
+
+.reading-settings .chip,
+.speakers .chip {
+  min-height: 44px;
+  cursor: pointer;
+}
+
+.speakers {
+  display: grid;
+  gap: 0.7rem;
+}
+
+/* Kokoro has 54 speakers: they scroll inside the card. */
+.speaker-list {
+  max-height: 24rem;
+  margin: 0;
+  padding: 0;
+  overflow-y: auto;
+  border-block: 2px solid var(--line);
+  list-style: none;
+}
+
+.speaker-list li {
+  display: flex;
+  align-items: center;
+  gap: 0.5rem;
+  padding: 0.5rem 0;
+}
+
+.speaker-list li + li {
+  border-top: 1px solid var(--line);
+}
+
+.speaker-name {
+  display: flex;
+  flex: 1;
+  flex-wrap: wrap;
+  min-width: 0;
+  align-items: center;
+  gap: 0.2rem 0.5rem;
+  overflow-wrap: anywhere;
+}
+
 .confirm-box {
   display: grid;
   gap: 0.8rem;

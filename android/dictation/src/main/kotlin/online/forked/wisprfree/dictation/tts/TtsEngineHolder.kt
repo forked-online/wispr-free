@@ -31,11 +31,11 @@ class RustSpeechSynthesizer(private val engine: TtsEngine) : SpeechSynthesizer {
 }
 
 /** Where [TtsEngineHolder] gets its voice. */
-class TtsSource(val activeModel: () -> String?, val load: () -> SpeechSynthesizer)
+class TtsSource(val activeModel: () -> String?, val load: (modelId: String) -> SpeechSynthesizer)
 
 fun ttsSource(context: Context): TtsSource {
     val root = modelsRoot(context).path
-    return TtsSource({ activeTtsModel(root) }, { RustSpeechSynthesizer(TtsEngine.load(root)) })
+    return TtsSource({ activeTtsModel(root) }, { RustSpeechSynthesizer(TtsEngine.loadModel(root, it)) })
 }
 
 sealed interface SynthesisResult {
@@ -69,18 +69,20 @@ class TtsEngineHolder(
 
     /**
      * Synthesizes one sentence with the voice that is active by then. [speaker] gives the speaker
-     * for a voice's id. Does nothing when [wanted] is false by the time the worker gets to it.
+     * for a voice's id. [model] names another downloaded voice to use instead. Does nothing when
+     * [wanted] is false by the time the worker gets to it.
      */
     fun synthesize(
         text: String,
         speed: Float,
         speaker: (String) -> Int,
         wanted: () -> Boolean,
+        model: String? = null,
         done: (SynthesisResult) -> Unit,
     ) = enqueue {
         if (!wanted() || stopped) return@enqueue
         cancelScheduledRelease()
-        val result = synthesizeNow(text, speed, speaker)
+        val result = synthesizeNow(text, speed, speaker, model)
         log("synthesize result=$result")
         callbacks.execute { if (!stopped) done(result) }
     }
@@ -114,8 +116,13 @@ class TtsEngineHolder(
         worker.shutdown()
     }
 
-    private fun synthesizeNow(text: String, speed: Float, speaker: (String) -> Int): SynthesisResult = try {
-        val model = source.activeModel()
+    private fun synthesizeNow(
+        text: String,
+        speed: Float,
+        speaker: (String) -> Int,
+        named: String?,
+    ): SynthesisResult = try {
+        val model = named ?: source.activeModel()
         if (model == null) {
             closeVoice()
             SynthesisResult.NoModel
@@ -137,7 +144,7 @@ class TtsEngineHolder(
     private fun voiceFor(model: String): SpeechSynthesizer {
         voice?.let { if (it.modelId == model) return it }
         closeVoice() // before loading, so two voices are never in memory together
-        return timed("load voice=$model", source.load).also { voice = it }
+        return timed("load voice=$model") { source.load(model) }.also { voice = it }
     }
 
     private fun closeVoice() {

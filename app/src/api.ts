@@ -97,6 +97,22 @@ export interface TtsSettings {
   speakers: Record<string, number>;
 }
 
+/** What one tap changes; the rest stays as the hold menu or the player saved it. */
+export interface TtsSettingsPatch {
+  speed?: number;
+  cleanMarkdown?: boolean;
+  /** A voice's model id and the speaker it reads with. */
+  speaker?: [modelId: string, speakerId: number];
+}
+
+/** One speaker of a voice. `detail` ("US F") and `language` are null when its files don't say. */
+export interface SpeakerInfo {
+  id: number;
+  name: string;
+  detail: string | null;
+  language: string | null;
+}
+
 export type AiProvider = "openrouter" | "opencode-go";
 
 export interface AiProfile {
@@ -173,7 +189,7 @@ export function toApiError(error: unknown): ApiError {
   return { kind: "internal", message };
 }
 
-async function call<T>(command: string, args?: Record<string, string | string[] | number | boolean | TtsSettings | null | undefined>): Promise<T> {
+async function call<T>(command: string, args?: Record<string, string | string[] | number | boolean | TtsSettingsPatch | null | undefined>): Promise<T> {
   try {
     return await invoke<T>(command, args);
   } catch (error: unknown) {
@@ -192,7 +208,8 @@ export const refreshCatalog = (): Promise<void> => call("refresh_catalog");
 export const checkHfModel = (link: string): Promise<HfCheck> => call("check_hf_model", { link });
 export const storageUsed = (): Promise<number> => call("storage_used");
 export const ttsSettings = (): Promise<TtsSettings> => call("tts_settings");
-export const saveTtsSettings = (settings: TtsSettings): Promise<void> => call("save_tts_settings", { settings });
+/** Answers with all settings, also those changed elsewhere meanwhile. */
+export const updateTtsSettings = (patch: TtsSettingsPatch): Promise<TtsSettings> => call("update_tts_settings", { patch });
 /** Starts recording one sentence, at most 15 s, kept in memory on the phone. */
 export const compareRecord = (): Promise<void> => call("compare_record");
 /** Stops the recording and runs it through each model, one at a time. */
@@ -237,6 +254,23 @@ export const ttsComparePlay = (id: string): Promise<boolean> => call("tts_compar
 export const ttsCompareStop = ({ keep }: { keep: boolean } = { keep: false }): Promise<void> => call("tts_compare_stop", { seq: nextSeq(), keep });
 /** Ends the voice in progress, skips the rest and wipes the samples. */
 export const ttsCompareCancel = (): Promise<void> => call("tts_compare_cancel", { seq: nextSeq() });
+
+/** The speakers of a downloaded voice, in the order of their numbers. */
+export const ttsModelSpeakers = (id: string): Promise<SpeakerInfo[]> => call("tts_model_speakers", { id });
+
+/**
+ * Speaks a short text with one speaker of a downloaded voice, in use or not. Calls `onStart` when
+ * the sound begins and answers when it ended; false when a later command came before the sound.
+ */
+export async function ttsPreviewPlay(modelId: string, speakerId: number, speed: number, onStart: () => void): Promise<boolean> {
+  const seq = nextSeq();
+  if (!await call<boolean>("tts_preview_play", { seq, modelId, speakerId, speed })) return false;
+  onStart();
+  await call<void>("tts_preview_wait", { seq });
+  return true;
+}
+/** Ends every preview asked for before. */
+export const ttsPreviewStop = (): Promise<void> => call("tts_preview_stop", { seq: nextSeq() });
 
 export const systemStatus = (): Promise<SystemStatus> => call("system_status");
 export const requestMicrophone = (): Promise<Microphone> => call("request_microphone");

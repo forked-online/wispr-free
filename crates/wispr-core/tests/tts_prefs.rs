@@ -1,5 +1,7 @@
 use std::fs;
-use wispr_core::tts_prefs::{TtsSettings, TtsSettingsStore, MAX_SPEED, MIN_SPEED};
+use wispr_core::tts_prefs::{
+    TtsSettings, TtsSettingsPatch, TtsSettingsStore, MAX_SPEED, MIN_SPEED,
+};
 use wispr_core::CoreError;
 
 #[test]
@@ -102,4 +104,101 @@ fn rejects_out_of_range_speed_negative_speaker_and_bad_model_id() {
         store.save(&bad_id),
         Err(CoreError::InvalidTtsSettings(_))
     ));
+}
+
+fn speaker(model_id: &str, speaker: i32) -> TtsSettingsPatch {
+    TtsSettingsPatch {
+        speaker: Some((model_id.into(), speaker)),
+        ..Default::default()
+    }
+}
+
+#[test]
+fn an_update_changes_only_what_it_names_and_returns_the_result() {
+    let root = tempfile::tempdir().expect("tempdir");
+    let store = TtsSettingsStore::new(root.path());
+    store.update(&speaker("a", 3)).expect("speaker");
+    let speed = TtsSettingsPatch {
+        speed: Some(1.5),
+        ..Default::default()
+    };
+    store.update(&speed).expect("speed");
+    let raw = TtsSettingsPatch {
+        clean_markdown: Some(false),
+        ..Default::default()
+    };
+    let result = store.update(&raw).expect("raw");
+    assert_eq!(
+        result,
+        TtsSettings {
+            speed: 1.5,
+            clean_markdown: false,
+            speakers: [("a".to_owned(), 3)].into(),
+        }
+    );
+    assert_eq!(store.load(), result);
+
+    let bad_speed = TtsSettingsPatch {
+        speed: Some(9.0),
+        ..Default::default()
+    };
+    for bad in [bad_speed, speaker("a", -1), speaker("../a", 0)] {
+        assert!(matches!(
+            store.update(&bad),
+            Err(CoreError::InvalidTtsSettings(_))
+        ));
+    }
+    assert_eq!(store.load(), result);
+}
+
+/// Each thread opens the files anew, as the app, `:dictation` and `:tts` do.
+#[test]
+fn updates_at_the_same_time_never_lose_one_another() {
+    let root = tempfile::tempdir().expect("tempdir");
+    for round in 0..20 {
+        std::thread::scope(|scope| {
+            for writer in 0..4 {
+                let root = root.path();
+                scope.spawn(move || {
+                    TtsSettingsStore::new(root)
+                        .update(&speaker(&format!("voice-{writer}"), round))
+                        .expect("speaker");
+                });
+            }
+            scope.spawn(|| {
+                let speed = if round % 2 == 0 { 1.5 } else { 2.0 };
+                TtsSettingsStore::new(root.path())
+                    .update(&TtsSettingsPatch {
+                        speed: Some(speed),
+                        ..Default::default()
+                    })
+                    .expect("speed");
+            });
+        });
+        let saved = TtsSettingsStore::new(root.path()).load();
+        assert_eq!(saved.speed, if round % 2 == 0 { 1.5 } else { 2.0 });
+        for writer in 0..4 {
+            assert_eq!(saved.speaker_for(&format!("voice-{writer}")), round);
+        }
+    }
+}
+
+#[test]
+fn an_update_waits_for_the_lock_of_another_process() {
+    let root = tempfile::tempdir().expect("tempdir");
+    let lock = fs::File::create(root.path().join("tts-settings.lock")).expect("lock file");
+    lock.lock().expect("lock");
+    let (done, waiting) = std::sync::mpsc::channel();
+    std::thread::scope(|scope| {
+        let root = root.path();
+        scope.spawn(move || {
+            let result = TtsSettingsStore::new(root).update(&speaker("a", 3));
+            done.send(result.is_ok()).expect("send");
+        });
+        assert!(waiting
+            .recv_timeout(std::time::Duration::from_millis(200))
+            .is_err());
+        lock.unlock().expect("unlock");
+        assert_eq!(waiting.recv(), Ok(true));
+    });
 }

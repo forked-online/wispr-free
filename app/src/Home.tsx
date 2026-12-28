@@ -1,9 +1,10 @@
 import type { ReactNode } from "react";
 import { useAction, type Download } from "./actions";
 import type { ModelKind } from "./api";
-import { downloadText, modelInfo, READ_ALOUD_HOW } from "./copy";
+import { downloadText, modelInfo, READ_ALOUD_HOW, speedText } from "./copy";
 import { activeModel, needsBatteryHelp, type Setup } from "./setup";
 import { HowTo, Icon, Notice, Title } from "./ui";
+import { defaultSpeaker, useSpeakers, useTtsSettings } from "./Voices";
 
 interface RowProps {
   name: string;
@@ -39,6 +40,14 @@ export function Home({ setup, download, refresh, onOpenModels, onOpenAi, onOpenL
   const action = useAction(refresh);
   const active = activeModel(models);
   const voice = activeModel(models, "tts");
+  const { settings } = useTtsSettings();
+  const speakers = useSpeakers(voice?.id);
+  // "Kokoro · Heart · 1.25×"; the parts not read yet are left out.
+  const reading = voice && [
+    modelInfo(voice).name,
+    settings && defaultSpeaker(speakers, settings, voice.id)?.name,
+    settings && speedText(settings.speed),
+  ].filter(Boolean).join(" · ");
   const hasVoice = models.some((model) => model.kind === "tts" && model.state !== "notDownloaded");
   const serviceOn = status.accessibilityEnabled;
   const microphoneOn = status.microphone === "granted";
@@ -101,7 +110,7 @@ export function Home({ setup, download, refresh, onOpenModels, onOpenAi, onOpenL
       {/* Optional, so a missing voice is never one of the things to fix. */}
       <section className="card read-aloud" aria-labelledby="read-aloud-title">
         <h2 id="read-aloud-title">Read aloud</h2>
-        <p>{voice ? `${modelInfo(voice).name} is your voice.`
+        <p>{reading ? reading
           : hasVoice ? "No voice in use. Choose one of those on your phone." : "No voice downloaded yet."}</p>
         <p className="fine">{READ_ALOUD_HOW}</p>
         <button type="button" className="btn" onClick={() => onOpenModels("tts")}>Choose a voice</button>

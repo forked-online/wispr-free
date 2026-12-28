@@ -23,18 +23,19 @@ import android.os.Looper
 import android.os.PowerManager
 import android.util.Log
 import android.widget.Toast
-import online.forked.wisprfree.core.TtsSettings
+import online.forked.wisprfree.core.TtsSettingsPatch
 import online.forked.wisprfree.core.activeTtsModel
 import online.forked.wisprfree.core.installedTtsModels
 import online.forked.wisprfree.core.prepareTtsSentences
-import online.forked.wisprfree.core.saveTtsSettings
 import online.forked.wisprfree.core.ttsSettings
+import online.forked.wisprfree.core.updateTtsSettings
 import online.forked.wisprfree.dictation.R
 import online.forked.wisprfree.dictation.engine.modelsRoot
 
 /**
  * Reads aloud in the background and connects Android to [TtsController]: notification, lock screen,
- * earbud buttons and the player sheet. Log states and timings, never what is read.
+ * earbud buttons and the player sheet. The app binds to it for voice previews, which never start it or
+ * put it in the foreground. Log states and timings, never what is read.
  */
 class TtsPlaybackService : Service() {
     private val handler = Handler(Looper.getMainLooper())
@@ -51,6 +52,8 @@ class TtsPlaybackService : Service() {
     lateinit var controller: TtsController
         private set
     private lateinit var requests: TtsRequests
+    private lateinit var preview: TtsPreview
+    private val previews = ttsPreviewMessenger { preview }
     private val serviceState = TtsServiceState(Device(), ::log)
 
     /** The open sheet, if any. Called on the main thread. */
@@ -72,13 +75,25 @@ class TtsPlaybackService : Service() {
             .apply { setReferenceCounted(false) }
         session = MediaSession(this, "WisprFree").apply { setCallback(MediaButtons(), handler) }
         val post = { task: Runnable -> handler.post(task); Unit }
+        val engine = TtsEngineHolder(ttsSource(this), post, ::onVoiceReleased, ::log)
         controller = TtsController(
-            TtsEngineHolder(ttsSource(this), post, ::onVoiceReleased, ::log),
+            engine,
             TtsAudioPlayer(::AndroidPcmTrack, post, ::log),
             AndroidAudioFocus(this, handler) { controller.onAudioFocusChange(it) },
             AndroidTtsPlatform(),
         )
         requests = TtsRequests(controller, Host())
+        preview = TtsPreview(
+            engine,
+            TtsAudioPlayer(::AndroidPcmTrack, post, ::log),
+            // Every loss of focus is a negative number; so short a sample need not come back after it.
+            AndroidAudioFocus(this, handler) { if (it < 0) preview.stop() },
+            object : TtsPreview.Reading {
+                override val isReading get() = controller.state.isReading
+                override fun pause() = controller.pause()
+            },
+            { prepareTtsSentences(PREVIEW_TEXT, true).joinToString(" ") },
+        )
     }
 
     override fun onStartCommand(intent: Intent?, flags: Int, startId: Int): Int {
@@ -100,7 +115,15 @@ class TtsPlaybackService : Service() {
         return START_NOT_STICKY // a restart would have no text to read
     }
 
-    override fun onBind(intent: Intent?): IBinder = binder
+    override fun onBind(intent: Intent?): IBinder =
+        if (intent?.action == ACTION_PREVIEW) previews.binder else binder
+
+    /** The app left or died. True, so that Android also tells of the unbinding after the next bind. */
+    override fun onUnbind(intent: Intent?): Boolean {
+        if (intent?.action != ACTION_PREVIEW) return super.onUnbind(intent)
+        preview.stop()
+        return true
+    }
 
     @Suppress("DEPRECATION") // Android 14+ no longer sends the RUNNING levels; 13 does.
     override fun onTrimMemory(level: Int) {
@@ -114,6 +137,7 @@ class TtsPlaybackService : Service() {
     override fun onDestroy() {
         cleanUp(
             ::log,
+            { preview.shutdown() },
             { controller.shutdown() },
             serviceState::shutdown,
             { session.release() },
@@ -136,6 +160,7 @@ class TtsPlaybackService : Service() {
 
     private fun onState(state: TtsState) {
         log("tts state=${state.javaClass.simpleName}")
+        if (state.isReading) preview.stop()
         serviceState.show(state)
     }
 
@@ -301,7 +326,9 @@ class TtsPlaybackService : Service() {
             return Voice(id, installedTtsModels(root).firstOrNull { it.id == id }?.name ?: id)
         }
         override fun loadSettings() = ttsSettings(root)
-        override fun saveSettings(settings: TtsSettings) = saveTtsSettings(root, settings)
+        override fun updateSettings(patch: TtsSettingsPatch) {
+            updateTtsSettings(root, patch)
+        }
         override fun render(state: TtsState) = onState(state)
         override fun log(line: String) = this@TtsPlaybackService.log(line)
     }
@@ -312,6 +339,9 @@ class TtsPlaybackService : Service() {
         const val ACTION_TOGGLE_PAUSE = "online.forked.wisprfree.tts.TOGGLE_PAUSE"
         const val ACTION_NEXT = "online.forked.wisprfree.tts.NEXT"
         const val ACTION_STOP = "online.forked.wisprfree.tts.STOP"
+
+        /** For binding only; `onStartCommand` does nothing with it. */
+        const val ACTION_PREVIEW = "online.forked.wisprfree.tts.PREVIEW"
         private const val EXTRA_TEXT = "text"
         private const val CHANNEL = "tts"
         private const val NOTIFICATION = 1

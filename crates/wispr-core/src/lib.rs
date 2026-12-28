@@ -27,6 +27,7 @@ pub mod text;
 pub mod transcribe;
 pub mod tts_compare;
 pub mod tts_prefs;
+pub mod tts_speakers;
 pub mod tts_text;
 
 pub use error::{CoreError, Result};

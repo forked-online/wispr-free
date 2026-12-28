@@ -1180,3 +1180,199 @@ describe("adding a model from Hugging Face", () => {
     expect(languageName("und")).toBe("Unknown language");
   });
 });
+
+describe("Voice studio", () => {
+  const openVoices = async (states: Record<string, ModelState> = { [KOKORO]: "active", [VOICE]: "ready" }, tts?: Partial<api.TtsSettings>) => {
+    const phone = await openModels({ [LITE]: "active", ...states }, undefined, (now) => { now.tts = { ...now.tts, ...tts }; }, "My models");
+    fireEvent.click(screen.getByRole("button", { name: "Text to speech" }));
+    return phone;
+  };
+  const settingsCard = () => within(screen.getByRole("region", { name: "Reading settings" }));
+  const expand = async (name = "Kokoro") => {
+    card(name);
+    fireEvent.click(await within(screen.getByRole("article", { name })).findByRole("button", { name: /^Preview voices/ }));
+    return within(screen.getByRole("list", { name: `Speakers of ${name}` }));
+  };
+  const names = () => screen.getAllByRole("button", { name: /^Play / }).length;
+
+  it("shows the reading settings only with a voice on the phone", async () => {
+    await openVoices({});
+    expect(screen.queryByRole("region", { name: "Reading settings" })).toBeNull();
+    fireEvent.click(screen.getByRole("button", { name: "Speech to text" }));
+    expect(screen.queryByRole("region", { name: "Reading settings" })).toBeNull();
+  });
+
+  it("saves the speed and the formatting at once and keeps what the hold menu saved meanwhile", async () => {
+    const phone = await openVoices();
+    await screen.findByRole("region", { name: "Reading settings" });
+    expect(settingsCard().getAllByRole("button").map((button) => button.textContent))
+      .toEqual(["1.0×", "1.25×", "1.5×", "1.75×", "2.0×", "Clean", "Raw"]);
+    expect(settingsCard().getByRole("button", { name: "1.0×" }).getAttribute("aria-pressed")).toBe("true");
+    phone.tts = { ...phone.tts, speakers: { [VOICE]: 1 } };
+    fireEvent.click(settingsCard().getByRole("button", { name: "1.5×" }));
+    fireEvent.click(settingsCard().getByRole("button", { name: "Raw" }));
+    await waitFor(() => expect(phone.tts).toEqual({ speed: 1.5, cleanMarkdown: false, speakers: { [VOICE]: 1 } }));
+    await waitFor(() => expect(settingsCard().getByRole("button", { name: "Raw" }).getAttribute("aria-pressed")).toBe("true"));
+    expect(settingsCard().getByRole("button", { name: "1.5×" }).getAttribute("aria-pressed")).toBe("true");
+    expect(settingsCard().getByRole("button", { name: "Clean" }).getAttribute("aria-pressed")).toBe("false");
+  });
+
+  it("says so when a setting can't be saved", async () => {
+    await openVoices();
+    await screen.findByRole("region", { name: "Reading settings" });
+    vi.mocked(api.updateTtsSettings).mockRejectedValueOnce({ kind: "storage", message: "full" });
+    fireEvent.click(settingsCard().getByRole("button", { name: "2.0×" }));
+    expect(await settingsCard().findByText(/couldn’t save the change/)).toBeTruthy();
+    expect(settingsCard().getByRole("button", { name: "1.0×" }).getAttribute("aria-pressed")).toBe("true");
+  });
+
+  it("starts with Kokoro's English speakers and can show all 54", async () => {
+    await openVoices(undefined, { speakers: { [KOKORO]: 3 } });
+    expect(await screen.findByText("Default speaker: Heart · US F")).toBeTruthy();
+    expect(screen.queryByRole("list", { name: "Speakers of Kokoro" })).toBeNull();
+    await expand();
+    expect(screen.getByRole("button", { name: "Preview voices (54)" }).getAttribute("aria-expanded")).toBe("true");
+    expect(names()).toBe(28);
+    fireEvent.click(screen.getByRole("button", { name: "All (54)" }));
+    expect(names()).toBe(54);
+    fireEvent.click(screen.getByRole("button", { name: "English (28)" }));
+    expect(names()).toBe(28);
+    fireEvent.click(screen.getByRole("button", { name: "Preview voices (54)" }));
+    expect(screen.queryByRole("list", { name: "Speakers of Kokoro" })).toBeNull();
+  });
+
+  it("starts with all speakers when the default one isn't English", async () => {
+    await openVoices(undefined, { speakers: { [KOKORO]: 28 } });
+    expect(await screen.findByText("Default speaker: Dora · ES F")).toBeTruthy();
+    await expand();
+    expect(names()).toBe(54);
+  });
+
+  it("offers no language choice for a voice whose files name no languages", async () => {
+    await openVoices();
+    await expand("Supertonic");
+    expect(names()).toBe(2);
+    expect(screen.queryByRole("button", { name: /^English/ })).toBeNull();
+  });
+
+  it("plays one speaker at a time, with the saved speed, and stops it", async () => {
+    const running: { start: () => void; end: (played: boolean) => void }[] = [];
+    vi.mocked(api.ttsPreviewPlay).mockReset();
+    await openVoices(undefined, { speed: 1.5 });
+    vi.mocked(api.ttsPreviewPlay).mockImplementation((_model, _speaker, _speed, onStart) =>
+      new Promise((resolve) => { running.push({ start: onStart, end: resolve }); }));
+    const list = await expand();
+    fireEvent.click(list.getByRole("button", { name: "Play Heart" }));
+    expect(api.ttsPreviewPlay).toHaveBeenLastCalledWith(KOKORO, 3, 1.5, expect.any(Function));
+    expect(list.getByText("Getting ready…")).toBeTruthy();
+    act(() => running[0]?.start());
+    expect(list.getByText("Playing")).toBeTruthy();
+
+    fireEvent.click(list.getByRole("button", { name: "Play Alloy" }));
+    expect(list.getByRole("button", { name: "Play Heart" })).toBeTruthy();
+    expect(list.getByRole("button", { name: "Stop Alloy" })).toBeTruthy();
+    // The first one's late answers change nothing.
+    await act(async () => { running[0]?.start(); running[0]?.end(true); });
+    expect(list.getByText("Getting ready…")).toBeTruthy();
+
+    fireEvent.click(list.getByRole("button", { name: "Stop Alloy" }));
+    expect(api.ttsPreviewStop).toHaveBeenCalledOnce();
+    expect(list.queryByRole("button", { name: /^Stop/ })).toBeNull();
+
+    fireEvent.click(list.getByRole("button", { name: "Play Alloy" }));
+    await act(async () => { running[2]?.end(true); });
+    expect(list.queryByRole("button", { name: /^Stop/ })).toBeNull();
+    expect(api.ttsPreviewStop).toHaveBeenCalledOnce();
+  });
+
+  it("says so when a speaker can't be played", async () => {
+    await openVoices();
+    vi.mocked(api.ttsPreviewPlay).mockRejectedValueOnce({ kind: "internal", message: "crashed" });
+    const list = await expand();
+    fireEvent.click(list.getByRole("button", { name: "Play Heart" }));
+    expect(await screen.findByText("That voice didn’t play. Try again.")).toBeTruthy();
+    expect(list.queryByRole("button", { name: /^Stop/ })).toBeNull();
+    fireEvent.click(list.getByRole("button", { name: "Play Heart" }));
+    await waitFor(() => expect(screen.queryByText("That voice didn’t play. Try again.")).toBeNull());
+  });
+
+  it("shows a failed preview and a failed save next to each other", async () => {
+    await openVoices();
+    vi.mocked(api.ttsPreviewPlay).mockRejectedValueOnce({ kind: "internal", message: "crashed" });
+    const list = await expand();
+    fireEvent.click(list.getByRole("button", { name: "Play Heart" }));
+    expect(await screen.findByText("That voice didn’t play. Try again.")).toBeTruthy();
+    vi.mocked(api.updateTtsSettings).mockRejectedValueOnce({ kind: "storage", message: "full" });
+    fireEvent.click(list.getByRole("button", { name: "Set default: Heart" }));
+    expect(await screen.findByText(/couldn’t save the change/)).toBeTruthy();
+    expect(screen.getByText("That voice didn’t play. Try again.")).toBeTruthy();
+  });
+
+  it("stops a speaker that the English filter hides, and only that", async () => {
+    await openVoices();
+    vi.mocked(api.ttsPreviewPlay).mockReturnValue(new Promise(() => undefined));
+    const list = await expand();
+    const filter = (name: string) => fireEvent.click(screen.getByRole("button", { name }));
+    fireEvent.click(list.getByRole("button", { name: "Play Heart" }));
+    filter("All (54)");
+    filter("English (28)");
+    expect(api.ttsPreviewStop).not.toHaveBeenCalled();
+    expect(list.getByRole("button", { name: "Stop Heart" })).toBeTruthy();
+    filter("All (54)");
+    fireEvent.click(list.getByRole("button", { name: "Play Dora" }));
+    filter("English (28)");
+    expect(api.ttsPreviewStop).toHaveBeenCalledOnce();
+    filter("All (54)");
+    expect(list.getByRole("button", { name: "Play Dora" })).toBeTruthy();
+  });
+
+  it.each([
+    ["another tab", () => fireEvent.click(screen.getByRole("tab", { name: "Compare" }))],
+    ["the other kind", () => fireEvent.click(screen.getByRole("button", { name: "Speech to text" }))],
+    ["leaving the screen", () => fireEvent.click(screen.getByRole("button", { name: "Back" }))],
+    ["closing the list", () => fireEvent.click(screen.getByRole("button", { name: "Preview voices (54)" }))],
+    ["hiding the app", () => {
+      const hidden = vi.spyOn(document, "hidden", "get").mockReturnValue(true);
+      act(() => { document.dispatchEvent(new Event("visibilitychange")); });
+      hidden.mockRestore();
+    }],
+  ] as const)("stops the preview on %s", async (_, leave) => {
+    await openVoices();
+    vi.mocked(api.ttsPreviewPlay).mockReturnValue(new Promise(() => undefined));
+    const list = await expand();
+    fireEvent.click(list.getByRole("button", { name: "Play Heart" }));
+    expect(api.ttsPreviewStop).not.toHaveBeenCalled();
+    leave();
+    await waitFor(() => expect(api.ttsPreviewStop).toHaveBeenCalledOnce());
+  });
+
+  it("sets the default speaker of the voice in use without activating it again", async () => {
+    const phone = await openVoices(undefined, { speakers: { [KOKORO]: 3, [VOICE]: 1 } });
+    const list = await expand();
+    const row = (name: string) => within(list.getByText(name).closest("li")!);
+    expect(row("Heart").getByText("Default")).toBeTruthy();
+    expect(row("Heart").queryByRole("button", { name: /^Set default/ })).toBeNull();
+    fireEvent.click(row("Alloy").getByRole("button", { name: "Set default: Alloy" }));
+    expect(await screen.findByText("Default speaker: Alloy · US F")).toBeTruthy();
+    expect(phone.tts.speakers).toEqual({ [KOKORO]: 0, [VOICE]: 1 });
+    expect(row("Alloy").getByText("Default")).toBeTruthy();
+    expect(row("Heart").queryByText("Default")).toBeNull();
+    expect(api.activateModel).not.toHaveBeenCalled();
+  });
+
+  it("makes the voice of a chosen speaker the one in use", async () => {
+    const phone = await openVoices();
+    vi.mocked(api.activateModel).mockImplementation(async (id) => {
+      phone.setState(KOKORO, "ready");
+      phone.setState(id, "active");
+    });
+    const list = await expand("Supertonic");
+    expect(list.queryByText("Default")).toBeNull();
+    fireEvent.click(list.getByRole("button", { name: "Set default: Voice 2" }));
+    await waitFor(() => expect(list.getByText("Default")).toBeTruthy());
+    expect(api.activateModel).toHaveBeenCalledExactlyOnceWith(VOICE);
+    expect(phone.tts.speakers).toEqual({ [VOICE]: 1 });
+    expect(vi.mocked(api.updateTtsSettings).mock.invocationCallOrder[0])
+      .toBeLessThan(vi.mocked(api.activateModel).mock.invocationCallOrder[0] ?? 0);
+  });
+});

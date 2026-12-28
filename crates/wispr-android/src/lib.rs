@@ -11,7 +11,9 @@ use wispr_core::rewrite as core_rewrite;
 use wispr_core::sherpa_tts::{f32_to_pcm16_le, SherpaTts, TtsSynthesizer};
 use wispr_core::store::ModelStore;
 use wispr_core::transcribe::Session;
-use wispr_core::tts_prefs::{TtsSettings as CoreTtsSettings, TtsSettingsStore};
+use wispr_core::tts_prefs::{
+    TtsSettings as CoreTtsSettings, TtsSettingsPatch as CoreTtsSettingsPatch, TtsSettingsStore,
+};
 use wispr_core::CoreError;
 
 /// No `Debug`: it would print the text in the user's field.
@@ -464,7 +466,6 @@ pub fn prepare_tts_sentences(raw: String, clean_markdown: bool) -> Vec<String> {
 
 #[derive(Clone, Debug, PartialEq, uniffi::Record)]
 pub struct TtsSettings {
-    /// 0.5 to 2.5; saving refuses anything else.
     pub speed: f32,
     pub clean_markdown: bool,
     /// The speaker chosen for each voice, by model id; 0 for those not listed.
@@ -479,12 +480,30 @@ impl From<CoreTtsSettings> for TtsSettings {
         }
     }
 }
-impl From<TtsSettings> for CoreTtsSettings {
-    fn from(value: TtsSettings) -> Self {
+
+#[derive(Clone, Debug, uniffi::Record)]
+pub struct SpeakerChoice {
+    pub model_id: String,
+    pub speaker: i32,
+}
+
+/// What one tap changes; the rest stays as it is.
+#[derive(Clone, Debug, Default, uniffi::Record)]
+pub struct TtsSettingsPatch {
+    /// 0.5 to 2.5; anything else is refused.
+    #[uniffi(default = None)]
+    pub speed: Option<f32>,
+    #[uniffi(default = None)]
+    pub clean_markdown: Option<bool>,
+    #[uniffi(default = None)]
+    pub speaker: Option<SpeakerChoice>,
+}
+impl From<TtsSettingsPatch> for CoreTtsSettingsPatch {
+    fn from(value: TtsSettingsPatch) -> Self {
         Self {
             speed: value.speed,
             clean_markdown: value.clean_markdown,
-            speakers: value.speakers.into_iter().collect(),
+            speaker: value.speaker.map(|it| (it.model_id, it.speaker)),
         }
     }
 }
@@ -494,14 +513,48 @@ pub fn tts_settings(root: String) -> TtsSettings {
     TtsSettingsStore::new(root).load().into()
 }
 
+/// Changes what `patch` names, safely also while another process does the same. Returns all settings.
 #[uniffi::export]
-pub fn save_tts_settings(
+pub fn update_tts_settings(
     root: String,
-    settings: TtsSettings,
-) -> std::result::Result<(), BindError> {
+    patch: TtsSettingsPatch,
+) -> std::result::Result<TtsSettings, BindError> {
     TtsSettingsStore::new(root)
-        .save(&settings.into())
+        .update(&patch.into())
+        .map(Into::into)
         .map_err(map_error)
+}
+
+/// One speaker of a voice; the rules for its words are in `wispr_core::tts_speakers`.
+#[derive(Clone, Debug, Eq, PartialEq, uniffi::Record)]
+pub struct TtsSpeaker {
+    pub id: i32,
+    /// "Heart", or "Voice 4" when the voice's files don't say.
+    pub name: String,
+    /// "US F"
+    pub detail: Option<String>,
+    pub language: Option<String>,
+}
+
+/// The speakers of a downloaded voice, in the engine's order; empty when they can't be read.
+#[uniffi::export]
+pub fn tts_model_speakers(root: String, id: String) -> Vec<TtsSpeaker> {
+    let (Ok(manifest), Ok(id)) = (ModelManifest::bundled(), ModelId::try_from(id)) else {
+        return Vec::new();
+    };
+    let store = ModelStore::new(root);
+    store
+        .entry(&manifest, &id)
+        .and_then(|entry| wispr_core::tts_speakers::tts_model_speakers(&store, &entry).ok())
+        .unwrap_or_default()
+        .into_iter()
+        .map(|speaker| TtsSpeaker {
+            id: speaker.id,
+            name: speaker.name,
+            detail: speaker.detail,
+            language: speaker.language,
+        })
+        .collect()
 }
 
 /// One loaded model. Loading takes seconds, so keep it for many dictations.
@@ -941,6 +994,51 @@ mod tests {
     }
 
     #[test]
+    fn a_downloaded_voice_lists_its_speakers_and_anything_else_none() {
+        let root = tempfile::tempdir().unwrap();
+        let path = root.path().to_string_lossy().into_owned();
+        install(root.path(), "moonshine-tiny-en-v2", serde_json::json!({}));
+        install(root.path(), "a-voice", a_voice());
+        // ModelProto.metadata_props with one entry: speaker_names = "af_sky,x".
+        let model = b"\x72\x19\x0a\x0dspeaker_names\x12\x08af_sky,x";
+        let entry = root
+            .path()
+            .join("models/a-voice")
+            .join(wispr_core::store::ENTRY_FILE);
+        let sized = std::fs::read_to_string(&entry)
+            .unwrap()
+            .replace("\"size_bytes\":4", "\"size_bytes\":27");
+        std::fs::write(entry, sized).unwrap();
+        std::fs::write(root.path().join("models/a-voice/model.bin"), model).unwrap();
+        assert_eq!(
+            tts_model_speakers(path.clone(), "a-voice".into()),
+            [
+                TtsSpeaker {
+                    id: 0,
+                    name: "Sky".into(),
+                    detail: Some("US F".into()),
+                    language: Some("en".into()),
+                },
+                TtsSpeaker {
+                    id: 1,
+                    name: "Voice 2".into(),
+                    detail: None,
+                    language: None,
+                },
+            ]
+        );
+        for id in [
+            "moonshine-tiny-en-v2",
+            "kokoro-int8-en-v1-0",
+            "no-such-voice",
+            "../a-voice",
+            "",
+        ] {
+            assert_eq!(tts_model_speakers(path.clone(), id.into()), [], "{id}");
+        }
+    }
+
+    #[test]
     fn neither_kind_can_be_activated_or_loaded_as_the_other() {
         let root = tempfile::tempdir().unwrap();
         let path = root.path().to_string_lossy().into_owned();
@@ -1000,14 +1098,22 @@ mod tests {
             clean_markdown: false,
             speakers: HashMap::from([("supertonic-tts-int8".to_owned(), 3)]),
         };
-        save_tts_settings(path.clone(), changed.clone()).unwrap();
+        let patch = TtsSettingsPatch {
+            speed: Some(1.5),
+            clean_markdown: Some(false),
+            speaker: Some(SpeakerChoice {
+                model_id: "supertonic-tts-int8".to_owned(),
+                speaker: 3,
+            }),
+        };
+        assert_eq!(update_tts_settings(path.clone(), patch).unwrap(), changed);
         assert_eq!(tts_settings(path.clone()), changed);
         for speed in [f32::NAN, 0.0, 99.0] {
-            let bad = TtsSettings {
-                speed,
-                ..changed.clone()
+            let bad = TtsSettingsPatch {
+                speed: Some(speed),
+                ..Default::default()
             };
-            assert!(save_tts_settings(path.clone(), bad).is_err());
+            assert!(update_tts_settings(path.clone(), bad).is_err());
         }
         assert_eq!(tts_settings(path), changed);
     }
