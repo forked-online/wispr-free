@@ -268,7 +268,8 @@ All large files are LFS with verified SHA-256; small git blobs (`tts.json`, `tok
   - A voice that ends the `:tts` process shows as "That voice didn't play".
 - **Models → Text to speech → My models** (`Voices.tsx`): Reading settings (speed, Clean / Raw) and, per voice, the default speaker and "Preview voices (54)" with English / All. "Set default" saves the speaker, then makes the voice the one in use. Home shows "Kokoro · Heart · 1.25×".
 - **Hold menu:** `MenuChoice.Voice` when a voice is downloaded: at most four voices (always with the one in use), the speed, and "Preview voices…", which opens the app. It closes the menu and never starts the microphone.
-- **Settings file:** three processes now write `tts-settings.json`, so each change edits what is saved by then, not its own older copy. ponytail: no lock between processes; two changes within milliseconds could still lose one.
+- **Settings file:** three processes write `tts-settings.json`. Each sends only the setting it changes (`TtsSettingsPatch`, `update_tts_settings`); Rust reads, edits and replaces the file under a lock on `tts-settings.lock` (`File::lock`, which is `flock` on Android). `atomic_write` gives every writer its own temporary file and removes ones a killed process left more than an hour ago.
+- **Limits:** a preview that is refused ends the one before it (`refuse` in `preview.rs`); an imported voice lists at most 256 speakers; where the hold menu's usual arc would leave the screen, as in landscape, `fittingArc` finds one that fits.
 
 ### Alternatives considered and rejected
 

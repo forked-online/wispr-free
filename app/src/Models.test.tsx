@@ -1220,7 +1220,7 @@ describe("Voice studio", () => {
   it("says so when a setting can't be saved", async () => {
     await openVoices();
     await screen.findByRole("region", { name: "Reading settings" });
-    vi.mocked(api.saveTtsSettings).mockRejectedValueOnce({ kind: "storage", message: "full" });
+    vi.mocked(api.updateTtsSettings).mockRejectedValueOnce({ kind: "storage", message: "full" });
     fireEvent.click(settingsCard().getByRole("button", { name: "2.0×" }));
     expect(await settingsCard().findByText(/couldn’t save the change/)).toBeTruthy();
     expect(settingsCard().getByRole("button", { name: "1.0×" }).getAttribute("aria-pressed")).toBe("true");
@@ -1296,6 +1296,36 @@ describe("Voice studio", () => {
     await waitFor(() => expect(screen.queryByText("That voice didn’t play. Try again.")).toBeNull());
   });
 
+  it("shows a failed preview and a failed save next to each other", async () => {
+    await openVoices();
+    vi.mocked(api.ttsPreviewPlay).mockRejectedValueOnce({ kind: "internal", message: "crashed" });
+    const list = await expand();
+    fireEvent.click(list.getByRole("button", { name: "Play Heart" }));
+    expect(await screen.findByText("That voice didn’t play. Try again.")).toBeTruthy();
+    vi.mocked(api.updateTtsSettings).mockRejectedValueOnce({ kind: "storage", message: "full" });
+    fireEvent.click(list.getByRole("button", { name: "Set default: Heart" }));
+    expect(await screen.findByText(/couldn’t save the change/)).toBeTruthy();
+    expect(screen.getByText("That voice didn’t play. Try again.")).toBeTruthy();
+  });
+
+  it("stops a speaker that the English filter hides, and only that", async () => {
+    await openVoices();
+    vi.mocked(api.ttsPreviewPlay).mockReturnValue(new Promise(() => undefined));
+    const list = await expand();
+    const filter = (name: string) => fireEvent.click(screen.getByRole("button", { name }));
+    fireEvent.click(list.getByRole("button", { name: "Play Heart" }));
+    filter("All (54)");
+    filter("English (28)");
+    expect(api.ttsPreviewStop).not.toHaveBeenCalled();
+    expect(list.getByRole("button", { name: "Stop Heart" })).toBeTruthy();
+    filter("All (54)");
+    fireEvent.click(list.getByRole("button", { name: "Play Dora" }));
+    filter("English (28)");
+    expect(api.ttsPreviewStop).toHaveBeenCalledOnce();
+    filter("All (54)");
+    expect(list.getByRole("button", { name: "Play Dora" })).toBeTruthy();
+  });
+
   it.each([
     ["another tab", () => fireEvent.click(screen.getByRole("tab", { name: "Compare" }))],
     ["the other kind", () => fireEvent.click(screen.getByRole("button", { name: "Speech to text" }))],
@@ -1342,7 +1372,7 @@ describe("Voice studio", () => {
     await waitFor(() => expect(list.getByText("Default")).toBeTruthy());
     expect(api.activateModel).toHaveBeenCalledExactlyOnceWith(VOICE);
     expect(phone.tts.speakers).toEqual({ [VOICE]: 1 });
-    expect(vi.mocked(api.saveTtsSettings).mock.invocationCallOrder[0])
+    expect(vi.mocked(api.updateTtsSettings).mock.invocationCallOrder[0])
       .toBeLessThan(vi.mocked(api.activateModel).mock.invocationCallOrder[0] ?? 0);
   });
 });

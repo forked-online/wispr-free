@@ -3,9 +3,9 @@ import { invoke } from "@tauri-apps/api/core";
 import {
   activateModel, aiSettings, ApiError, cancelDownload, checkHfModel, clearAiKey, deleteModel, deleteProfile, downloadModel,
   hasAiKey, isApiError, keepScreenOn, listModels, onDownloadProgress, openSettings, requestMicrophone, saveAiKey,
-  saveProfile, setActiveProfile, setAiEnabled, setAiProvider, saveTtsSettings, storageUsed, systemStatus, testAiKey, ttsCompareCancel,
-  ttsComparePlay, ttsCompareRun, ttsCompareStop, ttsModelSpeakers, ttsPreviewPlay, ttsPreviewStop, ttsSettings,
-  type AiKeyTestResult, type AiSettings, type DownloadProgress, type ModelView, type SpeakerInfo, type SystemStatus, type TtsCompareRun, type TtsSettings,
+  saveProfile, setActiveProfile, setAiEnabled, setAiProvider, storageUsed, systemStatus, testAiKey, ttsCompareCancel,
+  ttsComparePlay, ttsCompareRun, ttsCompareStop, ttsModelSpeakers, ttsPreviewPlay, ttsPreviewStop, ttsSettings, updateTtsSettings,
+  type AiKeyTestResult, type AiSettings, type DownloadProgress, type ModelView, type SpeakerInfo, type SystemStatus, type TtsCompareRun, type TtsSettings, type TtsSettingsPatch,
 } from "./api";
 import aiKeyTestFixture from "../fixtures/ai-key-test.json";
 import aiProfilesFixture from "../fixtures/ai-profiles.json";
@@ -14,6 +14,7 @@ import errorFixture from "../fixtures/api-error.json";
 import progressFixture from "../fixtures/download-progress.json";
 import systemFixture from "../fixtures/system-status.json";
 import ttsFixture from "../fixtures/tts-settings.json";
+import ttsPatchesFixture from "../fixtures/tts-settings-patches.json";
 import speakersFixture from "../fixtures/tts-speakers.json";
 
 const models = [
@@ -66,6 +67,9 @@ const models = [
 const voiceSettings = {
   speed: 1.25, cleanMarkdown: true, speakers: { "supertonic-tts-int8": 3 },
 } satisfies TtsSettings;
+const voicePatches = [
+  { speed: 1.25 }, { cleanMarkdown: false }, { speaker: ["supertonic-tts-int8", 3] },
+] satisfies TtsSettingsPatch[];
 const speakers = [
   { id: 0, name: "Heart", detail: "US F", language: "en" },
   { id: 1, name: "Voice 2", detail: null, language: null },
@@ -135,13 +139,14 @@ describe("typed model API", () => {
     expect(invoke).toHaveBeenCalledWith("check_hf_model", { link: "o/r" });
   });
 
-  it("reads and saves the voice settings", async () => {
+  it("reads the voice settings and changes one at a time", async () => {
     expect(ttsFixture).toEqual(voiceSettings);
+    expect(ttsPatchesFixture).toEqual(voicePatches);
     vi.mocked(invoke).mockResolvedValue(voiceSettings);
     await expect(ttsSettings()).resolves.toEqual(voiceSettings);
-    await saveTtsSettings(voiceSettings);
+    for (const patch of voicePatches) await expect(updateTtsSettings(patch)).resolves.toEqual(voiceSettings);
     expect(vi.mocked(invoke).mock.calls).toEqual([
-      ["tts_settings", undefined], ["save_tts_settings", { settings: voiceSettings }],
+      ["tts_settings", undefined], ...voicePatches.map((patch) => ["update_tts_settings", { patch }]),
     ]);
   });
 

@@ -25,9 +25,10 @@ import online.forked.wisprfree.core.activateModel as activateInstalledModel
 import online.forked.wisprfree.core.activateTtsModel
 import online.forked.wisprfree.core.installedModels
 import online.forked.wisprfree.core.installedTtsModels
-import online.forked.wisprfree.core.saveTtsSettings
+import online.forked.wisprfree.core.TtsSettingsPatch
 import online.forked.wisprfree.core.ttsModelSpeakers
 import online.forked.wisprfree.core.ttsSettings
+import online.forked.wisprfree.core.updateTtsSettings
 import online.forked.wisprfree.dictation.tts.EXTRA_OPEN_TAB
 import online.forked.wisprfree.dictation.tts.OPEN_TAB_VOICES
 import online.forked.wisprfree.dictation.tts.nextSpeed
@@ -216,8 +217,7 @@ class DictationAccessibilityService : AccessibilityService() {
         }
 
         override fun nextReadingSpeed(): Float? = changeVoice {
-            val settings = ttsSettings(root)
-            nextSpeed(settings.speed).also { saveTtsSettings(root, settings.copy(speed = it)) }
+            updateTtsSettings(root, TtsSettingsPatch(speed = nextSpeed(ttsSettings(root).speed))).speed
         }
 
         override fun readingSpeedChosen(speed: Float) {

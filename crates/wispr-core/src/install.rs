@@ -4,8 +4,12 @@ use sha2::{Digest, Sha256};
 use std::fs::{self, File, OpenOptions};
 use std::io::{Read, Write};
 use std::path::{Path, PathBuf};
+use std::sync::atomic::{AtomicU64, Ordering};
+use std::time::{Duration, SystemTime};
 
 const CHUNK_SIZE: usize = 64 * 1024;
+/// Far longer than any small file takes to write.
+const ABANDONED_AFTER: Duration = Duration::from_secs(60 * 60);
 
 struct TempFile {
     path: PathBuf,
@@ -40,28 +44,68 @@ impl Drop for TempFile {
     }
 }
 
+/// Replaces a small file in one step. Several threads and processes may write the same one: each has
+/// its own temporary file, and the last to finish wins.
 pub(crate) fn atomic_write(path: &Path, bytes: &[u8]) -> Result<()> {
     let parent = path.parent().unwrap_or_else(|| Path::new("."));
     let name = path
         .file_name()
         .ok_or_else(|| std::io::Error::other("destination has no file name"))?;
-    let temp_path = parent.join(format!(".tmp-{}", name.to_string_lossy()));
-    remove_stale_temp(&temp_path)?;
-    let mut temp = TempFile {
-        path: temp_path.clone(),
-        file: Some(
-            OpenOptions::new()
-                .write(true)
-                .create_new(true)
-                .open(&temp_path)?,
-        ),
-        committed: false,
-    };
+    let prefix = format!(".tmp-{}", name.to_string_lossy());
+    remove_abandoned_temps(parent, &prefix);
+    let mut temp = create_unique_temp(parent, &prefix)?;
     temp.file
         .as_mut()
         .ok_or_else(|| std::io::Error::other("temporary file is closed"))?
         .write_all(bytes)?;
     temp.commit(path)
+}
+
+/// `<prefix>.<pid>.<counter>`. A name can be taken by a killed process that had the same pid.
+fn create_unique_temp(dir: &Path, prefix: &str) -> Result<TempFile> {
+    static COUNTER: AtomicU64 = AtomicU64::new(0);
+    loop {
+        let count = COUNTER.fetch_add(1, Ordering::Relaxed);
+        let path = dir.join(format!("{prefix}.{}.{count}", std::process::id()));
+        match OpenOptions::new().write(true).create_new(true).open(&path) {
+            Ok(file) => {
+                return Ok(TempFile {
+                    path,
+                    file: Some(file),
+                    committed: false,
+                })
+            }
+            Err(error) if error.kind() == std::io::ErrorKind::AlreadyExists => {}
+            Err(error) => return Err(error.into()),
+        }
+    }
+}
+
+/// What a process left that was killed while writing. Only tidying up: a file that can't be removed
+/// is in nobody's way.
+fn remove_abandoned_temps(dir: &Path, prefix: &str) {
+    let Ok(entries) = fs::read_dir(dir) else {
+        return;
+    };
+    for entry in entries.flatten() {
+        let name = entry.file_name();
+        let ours = name
+            .to_string_lossy()
+            .strip_prefix(prefix)
+            .is_some_and(|rest| rest.is_empty() || rest.starts_with('.'));
+        let abandoned = ours
+            && entry
+                .metadata()
+                .and_then(|metadata| metadata.modified())
+                .is_ok_and(|modified| {
+                    SystemTime::now()
+                        .duration_since(modified)
+                        .is_ok_and(|age| age > ABANDONED_AFTER)
+                });
+        if abandoned {
+            let _ = fs::remove_file(entry.path());
+        }
+    }
 }
 
 fn remove_stale_temp(path: &Path) -> Result<()> {
@@ -148,4 +192,70 @@ pub fn install_file<R: Read>(
         return Err(CoreError::ChecksumMismatch);
     }
     temp.commit(&destination)
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    fn names(dir: &Path) -> Vec<String> {
+        let mut names: Vec<String> = fs::read_dir(dir)
+            .expect("read dir")
+            .map(|entry| entry.expect("entry").file_name().to_string_lossy().into())
+            .collect();
+        names.sort();
+        names
+    }
+
+    #[test]
+    fn writers_at_the_same_time_all_succeed_and_never_mix() {
+        let dir = tempfile::tempdir().expect("temp dir");
+        let path = dir.path().join("settings.json");
+        std::thread::scope(|scope| {
+            for writer in 0..8u8 {
+                let path = &path;
+                scope.spawn(move || {
+                    for _ in 0..25 {
+                        atomic_write(path, &[writer; 4096]).expect("write");
+                        let read = fs::read(path).expect("read");
+                        assert_eq!(read.len(), 4096);
+                        assert!(read.iter().all(|byte| *byte == read[0]), "mixed");
+                    }
+                });
+            }
+        });
+        assert_eq!(names(dir.path()), ["settings.json"]);
+    }
+
+    #[test]
+    fn a_failed_write_leaves_no_temporary_file() {
+        let dir = tempfile::tempdir().expect("temp dir");
+        let path = dir.path().join("taken");
+        fs::create_dir(&path).expect("a directory in the way");
+        assert!(atomic_write(&path, b"x").is_err());
+        assert_eq!(names(dir.path()), ["taken"]);
+    }
+
+    /// Android may kill a process between creating and renaming.
+    #[test]
+    fn what_a_killed_writer_left_goes_later_but_a_writer_at_work_is_left_alone() {
+        let dir = tempfile::tempdir().expect("temp dir");
+        let old = SystemTime::now() - Duration::from_secs(2 * 60 * 60);
+        for (name, stale) in [
+            (".tmp-a.json", true),
+            (".tmp-a.json.77.0", true),
+            (".tmp-a.json.78.0", false),
+            (".tmp-a.jsonl.77.0", true),
+        ] {
+            let file = File::create(dir.path().join(name)).expect("create");
+            if stale {
+                file.set_modified(old).expect("age");
+            }
+        }
+        atomic_write(&dir.path().join("a.json"), b"x").expect("write");
+        assert_eq!(
+            names(dir.path()),
+            [".tmp-a.json.78.0", ".tmp-a.jsonl.77.0", "a.json"]
+        );
+    }
 }

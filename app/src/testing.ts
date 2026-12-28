@@ -69,7 +69,11 @@ export function fakePhone(status: Partial<SystemStatus> = {}, states: Record<str
   vi.mocked(api.activateModel).mockResolvedValue();
   vi.mocked(api.deleteModel).mockResolvedValue();
   vi.mocked(api.ttsSettings).mockImplementation(async () => ({ ...phone.tts, speakers: { ...phone.tts.speakers } }));
-  vi.mocked(api.saveTtsSettings).mockImplementation(async (settings) => { phone.tts = settings; });
+  vi.mocked(api.updateTtsSettings).mockImplementation(async ({ speaker, ...changed }) => {
+    const speakers = { ...phone.tts.speakers, ...(speaker && { [speaker[0]]: speaker[1] }) };
+    phone.tts = { ...phone.tts, ...changed, speakers };
+    return phone.tts;
+  });
   vi.mocked(api.ttsModelSpeakers).mockImplementation(async (id) => id === KOKORO ? KOKORO_SPEAKERS
     : [1, 2].map((number) => ({ id: number - 1, name: `Voice ${number}`, detail: null, language: null })));
   vi.mocked(api.ttsPreviewPlay).mockResolvedValue(true);

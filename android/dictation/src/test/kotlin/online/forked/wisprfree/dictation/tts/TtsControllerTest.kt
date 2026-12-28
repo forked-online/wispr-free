@@ -4,7 +4,9 @@ import android.media.AudioManager
 import java.util.concurrent.CopyOnWriteArrayList
 import java.util.concurrent.CountDownLatch
 import java.util.concurrent.TimeUnit
+import online.forked.wisprfree.core.SpeakerChoice
 import online.forked.wisprfree.core.TtsSettings
+import online.forked.wisprfree.core.TtsSettingsPatch
 import org.junit.After
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
@@ -22,6 +24,8 @@ class TtsControllerTest {
     private val lines = CopyOnWriteArrayList<String>()
     private val states = mutableListOf<TtsState>()
     private var saved = TtsSettings(1f, true, emptyMap())
+    private val patches = mutableListOf<TtsSettingsPatch>()
+    private var numSpeakers = 10
     private var saveFails = false
     private var released = 0
     @Volatile private var active: String? = "v1"
@@ -530,6 +534,35 @@ class TtsControllerTest {
         assertTrue("what is read stays as it was prepared", speaking().cleanMarkdown)
     }
 
+    @Test fun aChangeSavesOnlyTheSettingThatWasTapped() {
+        controller.speakNow("a|b")
+        playing("a")
+        controller.setSpeed(1.5f)
+        controller.setSpeaker(3)
+        controller.setCleanMarkdown(false)
+        assertEquals(
+            listOf(
+                TtsSettingsPatch(speed = 1.5f),
+                TtsSettingsPatch(speaker = SpeakerChoice("v1", 3)),
+                TtsSettingsPatch(cleanMarkdown = false),
+            ),
+            patches,
+        )
+    }
+
+    /** An imported voice can claim any number of speakers. */
+    @Test fun anAbsurdNumberOfSpeakersIsCut() {
+        for ((claimed, used) in listOf(1_000_000 to 256, Int.MAX_VALUE to 256, 0 to 1, -5 to 1)) {
+            numSpeakers = claimed
+            active = "claims $claimed"
+            controller.speakNow("a$claimed")
+            playing("a$claimed")
+            assertEquals(used, speaking().numSpeakers)
+            controller.setSpeaker(256)
+            assertTrue(patches.isEmpty())
+        }
+    }
+
     @Test fun theSpeedChipCyclesAndRecoversFromAnyOtherSpeed() {
         assertEquals(
             listOf(1.25f, 1.5f, 1.75f, 2f, 1f),
@@ -558,7 +591,7 @@ class TtsControllerTest {
         return object : SpeechSynthesizer {
             override val modelId = id
             override val sampleRate = 24_000
-            override val numSpeakers = 10
+            override val numSpeakers = this@TtsControllerTest.numSpeakers
             override fun synthesizePcm16(text: String, speed: Float, sid: Int): ByteArray {
                 onSynthesize(text)
                 synthesized += "$text $speed sid=$sid"
@@ -623,9 +656,13 @@ class TtsControllerTest {
             text.split('|').filter { it.isNotBlank() && !(cleanMarkdown && it == "~") }
         override fun activeVoice() = active?.let { Voice(it, "Voice $it") }
         override fun loadSettings() = saved
-        override fun saveSettings(settings: TtsSettings) {
+        /** As `update_tts_settings` in Rust, which has its own tests. */
+        override fun updateSettings(patch: TtsSettingsPatch) {
             if (saveFails) error("disk full")
-            saved = settings
+            patches += patch
+            patch.speed?.let { saved = saved.copy(speed = it) }
+            patch.cleanMarkdown?.let { saved = saved.copy(cleanMarkdown = it) }
+            patch.speaker?.let { saved = saved.copy(speakers = saved.speakers + (it.modelId to it.speaker)) }
         }
         override fun render(state: TtsState) { states += state }
         override fun log(line: String) { lines += line }

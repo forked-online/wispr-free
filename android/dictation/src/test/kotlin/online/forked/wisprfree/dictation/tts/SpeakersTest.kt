@@ -33,6 +33,16 @@ class SpeakersTest {
         assertEquals(listOf("Voice 1", "Voice 2"), speakerOptions(emptyList(), 2, numbered).map { it.name })
     }
 
+    /** The menu is built on the main thread, and an imported voice can claim any number. */
+    @Test fun neverListsMoreThan256Speakers() {
+        for (count in listOf(257, 1_000_000, Int.MAX_VALUE)) {
+            val options = speakerOptions(all, count, numbered)
+            assertEquals("$count", 256, options.size)
+            assertEquals(listOf(heart, emma), options.take(2))
+        }
+        assertEquals(emptyList<TtsSpeaker>(), speakerOptions(all, -1, numbered))
+    }
+
     /** The engine uses its last speaker for a number that is too high. */
     @Test fun theSavedSpeakerIsTheOneTheEngineWouldUse() {
         assertEquals(dora, savedSpeaker(all, null))

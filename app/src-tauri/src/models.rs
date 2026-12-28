@@ -9,7 +9,7 @@ use tauri::{AppHandle, Emitter, State};
 use wispr_core::huggingface::{self, Problem};
 use wispr_core::manifest::{ModelEntry, ModelId, ModelKind, ModelManifest, Status, Tier};
 use wispr_core::store::ModelStore;
-use wispr_core::tts_prefs::{TtsSettings, TtsSettingsStore};
+use wispr_core::tts_prefs::{TtsSettings, TtsSettingsPatch, TtsSettingsStore};
 use wispr_core::tts_speakers::{self, SpeakerInfo};
 use wispr_core::{catalog, download};
 use wispr_core::{CoreError, Result as CoreResult};
@@ -681,13 +681,14 @@ pub async fn tts_settings(state: State<'_, ModelsState>) -> ApiResult<TtsSetting
     blocking(move || Ok(store.load())).await
 }
 
+/// Changes what `patch` names and answers with all settings, also those saved elsewhere meanwhile.
 #[tauri::command]
-pub async fn save_tts_settings(
+pub async fn update_tts_settings(
     state: State<'_, ModelsState>,
-    settings: TtsSettings,
-) -> ApiResult<()> {
+    patch: TtsSettingsPatch,
+) -> ApiResult<TtsSettings> {
     let store = TtsSettingsStore::new(&state.root);
-    blocking(move || store.save(&settings)).await
+    blocking(move || store.update(&patch)).await
 }
 
 /// Who can speak with a downloaded voice.
@@ -1153,6 +1154,27 @@ mod tests {
             serde_json::to_value(store.load()).expect("what the UI gets"),
             fixture
         );
+    }
+
+    #[test]
+    fn voice_setting_changes_match_the_shared_json_fixture() {
+        let patches: Vec<TtsSettingsPatch> =
+            serde_json::from_str(include_str!("../../fixtures/tts-settings-patches.json"))
+                .expect("what the UI sends");
+        let root = tempfile::tempdir().expect("temp dir");
+        let store = TtsSettingsStore::new(root.path());
+        for patch in &patches {
+            store.update(patch).expect("update");
+        }
+        assert_eq!(
+            store.load(),
+            TtsSettings {
+                speed: 1.25,
+                clean_markdown: false,
+                speakers: [("supertonic-tts-int8".to_owned(), 3)].into(),
+            }
+        );
+        assert!(serde_json::from_str::<TtsSettingsPatch>(r#"{"sped":1}"#).is_err());
     }
 
     #[test]

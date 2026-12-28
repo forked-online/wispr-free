@@ -23,12 +23,12 @@ import android.os.Looper
 import android.os.PowerManager
 import android.util.Log
 import android.widget.Toast
-import online.forked.wisprfree.core.TtsSettings
+import online.forked.wisprfree.core.TtsSettingsPatch
 import online.forked.wisprfree.core.activeTtsModel
 import online.forked.wisprfree.core.installedTtsModels
 import online.forked.wisprfree.core.prepareTtsSentences
-import online.forked.wisprfree.core.saveTtsSettings
 import online.forked.wisprfree.core.ttsSettings
+import online.forked.wisprfree.core.updateTtsSettings
 import online.forked.wisprfree.dictation.R
 import online.forked.wisprfree.dictation.engine.modelsRoot
 
@@ -326,7 +326,9 @@ class TtsPlaybackService : Service() {
             return Voice(id, installedTtsModels(root).firstOrNull { it.id == id }?.name ?: id)
         }
         override fun loadSettings() = ttsSettings(root)
-        override fun saveSettings(settings: TtsSettings) = saveTtsSettings(root, settings)
+        override fun updateSettings(patch: TtsSettingsPatch) {
+            updateTtsSettings(root, patch)
+        }
         override fun render(state: TtsState) = onState(state)
         override fun log(line: String) = this@TtsPlaybackService.log(line)
     }

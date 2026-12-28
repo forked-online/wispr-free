@@ -2,6 +2,7 @@
 //! side checks the request and keeps the commands in the order the UI sent them.
 
 use serde::Deserialize;
+use std::future::Future;
 use std::num::NonZeroU64;
 use std::sync::atomic::{AtomicU64, Ordering};
 use tauri::{AppHandle, State};
@@ -46,11 +47,32 @@ impl TtsPreviewGate {
         newest
     }
 
+    /// Whether no later command came since.
+    fn is_latest(&self, seq: u64) -> bool {
+        self.latest.load(Ordering::SeqCst) == seq
+    }
+
     /// Notes a stop. False when Kotlin plays a newer preview, which goes on.
     fn stop(&self, seq: u64) -> bool {
         self.latest.fetch_max(seq, Ordering::SeqCst);
         seq > self.played.load(Ordering::SeqCst)
     }
+}
+
+/// Passes on why preview `seq` can't play, after ending the one before it: the UI already shows that
+/// one as stopped and would not stop it again.
+async fn refuse<F: Future<Output = ApiResult<()>>>(
+    gate: &TtsPreviewGate,
+    seq: u64,
+    error: ApiError,
+    stop: impl FnOnce(u64) -> F,
+) -> ApiError {
+    if gate.is_latest(seq) {
+        if let Err(problem) = stop(seq).await {
+            eprintln!("Could not stop the last voice preview: {}", problem.message);
+        }
+    }
+    error
 }
 
 /// The values come from the WebView.
@@ -78,8 +100,14 @@ pub async fn tts_preview_play(
     if !GATE.play(seq.get()) {
         return Ok(false);
     }
-    check(speaker_id, speed)?;
-    let voice = state.installed_voice(&model_id)?;
+    let checked = check(speaker_id, speed).and_then(|()| state.installed_voice(&model_id));
+    let voice = match checked {
+        Ok(voice) => voice,
+        Err(error) => {
+            let stop = |seq| platform::tts_preview_stop(&app, seq);
+            return Err(refuse(&GATE, seq.get(), error, stop).await);
+        }
+    };
     platform::tts_preview_play(&app, seq.get(), voice.id().as_str(), speaker_id, speed).await
 }
 
@@ -123,6 +151,48 @@ mod tests {
         assert!(!gate.play(3));
         assert!(gate.play(5));
         assert!(!gate.stop(4));
+    }
+
+    fn refused(gate: &TtsPreviewGate, seq: u64, stopped: ApiResult<()>) -> (ErrorKind, Vec<u64>) {
+        let mut stops = Vec::new();
+        let error = ApiError {
+            kind: ErrorKind::NotInstalled,
+            message: "gone".into(),
+        };
+        let error = tauri::async_runtime::block_on(refuse(gate, seq, error, |seq| {
+            stops.push(seq);
+            async { stopped }
+        }));
+        (error.kind, stops)
+    }
+
+    #[test]
+    fn a_preview_that_cannot_play_ends_the_one_before() {
+        let gate = TtsPreviewGate::new();
+        assert!(gate.play(1), "speaker A");
+        assert!(gate.play(2), "speaker B, whose voice was deleted");
+        assert_eq!(
+            refused(&gate, 2, Ok(())),
+            (ErrorKind::NotInstalled, vec![2])
+        );
+        let failed = Err(ApiError {
+            kind: ErrorKind::Internal,
+            message: "no service".into(),
+        });
+        assert!(gate.play(3));
+        assert_eq!(
+            refused(&gate, 3, failed),
+            (ErrorKind::NotInstalled, vec![3])
+        );
+    }
+
+    #[test]
+    fn a_refused_preview_leaves_a_later_command_alone() {
+        let gate = TtsPreviewGate::new();
+        assert!(gate.play(1));
+        assert!(gate.play(2));
+        assert!(gate.play(3), "speaker C came while B was checked");
+        assert_eq!(refused(&gate, 2, Ok(())), (ErrorKind::NotInstalled, vec![]));
     }
 
     #[test]

@@ -97,6 +97,14 @@ export interface TtsSettings {
   speakers: Record<string, number>;
 }
 
+/** What one tap changes; the rest stays as the hold menu or the player saved it. */
+export interface TtsSettingsPatch {
+  speed?: number;
+  cleanMarkdown?: boolean;
+  /** A voice's model id and the speaker it reads with. */
+  speaker?: [modelId: string, speakerId: number];
+}
+
 /** One speaker of a voice. `detail` ("US F") and `language` are null when its files don't say. */
 export interface SpeakerInfo {
   id: number;
@@ -181,7 +189,7 @@ export function toApiError(error: unknown): ApiError {
   return { kind: "internal", message };
 }
 
-async function call<T>(command: string, args?: Record<string, string | string[] | number | boolean | TtsSettings | null | undefined>): Promise<T> {
+async function call<T>(command: string, args?: Record<string, string | string[] | number | boolean | TtsSettingsPatch | null | undefined>): Promise<T> {
   try {
     return await invoke<T>(command, args);
   } catch (error: unknown) {
@@ -200,7 +208,8 @@ export const refreshCatalog = (): Promise<void> => call("refresh_catalog");
 export const checkHfModel = (link: string): Promise<HfCheck> => call("check_hf_model", { link });
 export const storageUsed = (): Promise<number> => call("storage_used");
 export const ttsSettings = (): Promise<TtsSettings> => call("tts_settings");
-export const saveTtsSettings = (settings: TtsSettings): Promise<void> => call("save_tts_settings", { settings });
+/** Answers with all settings, also those changed elsewhere meanwhile. */
+export const updateTtsSettings = (patch: TtsSettingsPatch): Promise<TtsSettings> => call("update_tts_settings", { patch });
 /** Starts recording one sentence, at most 15 s, kept in memory on the phone. */
 export const compareRecord = (): Promise<void> => call("compare_record");
 /** Stops the recording and runs it through each model, one at a time. */

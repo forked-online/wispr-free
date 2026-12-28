@@ -1,8 +1,8 @@
 import { useCallback, useEffect, useRef, useState } from "react";
 import { useAction } from "./actions";
 import {
-  activateModel, saveTtsSettings, ttsModelSpeakers, ttsPreviewPlay, ttsPreviewStop, ttsSettings,
-  type ModelView, type SpeakerInfo, type TtsSettings,
+  activateModel, ttsModelSpeakers, ttsPreviewPlay, ttsPreviewStop, ttsSettings, updateTtsSettings,
+  type ModelView, type SpeakerInfo, type TtsSettings, type TtsSettingsPatch,
 } from "./api";
 import { FORMATTING_HELP, modelInfo, PREVIEW_PROBLEM, speakerText, speedText } from "./copy";
 import { Notice } from "./ui";
@@ -10,15 +10,15 @@ import { Notice } from "./ui";
 /** The same steps as SPEEDS in TtsController.kt. */
 const SPEEDS = [1, 1.25, 1.5, 1.75, 2];
 
-export type ChangeSettings = (edit: (now: TtsSettings) => TtsSettings) => Promise<void>;
+export type ChangeSettings = (patch: TtsSettingsPatch) => Promise<void>;
 
 /**
  * The reading settings; null until read. The hold menu and the player write them too, so they are
- * read again when the user comes back, and a change edits what is saved by then.
+ * read again when the user comes back, and a change names only what it changes.
  */
 export function useTtsSettings(): { settings: TtsSettings | null; change: ChangeSettings } {
   const [settings, setSettings] = useState<TtsSettings | null>(null);
-  // One at a time: two quick taps must not both start from the same old settings.
+  // One at a time, so that the answers come in order and the last one is what is saved.
   const queue = useRef<Promise<void>>(Promise.resolve());
 
   const enqueue = useCallback((task: () => Promise<void>) => {
@@ -37,11 +37,8 @@ export function useTtsSettings(): { settings: TtsSettings | null; change: Change
     return () => document.removeEventListener("visibilitychange", read);
   }, [enqueue]);
 
-  const change = useCallback<ChangeSettings>((edit) => enqueue(async () => {
-    const next = edit(await ttsSettings());
-    await saveTtsSettings(next);
-    setSettings(next);
-  }), [enqueue]);
+  const change = useCallback<ChangeSettings>((patch) =>
+    enqueue(async () => setSettings(await updateTtsSettings(patch))), [enqueue]);
   return { settings, change };
 }
 
@@ -121,7 +118,7 @@ type Preview = ReturnType<typeof usePreview>;
 
 export function ReadingSettings({ settings, change }: { settings: TtsSettings; change: ChangeSettings }) {
   const action = useAction(async () => undefined);
-  const save = (edit: (now: TtsSettings) => TtsSettings) => void action.run(() => change(edit));
+  const save = (patch: TtsSettingsPatch) => void action.run(() => change(patch));
   return (
     <section className="card reading-settings" aria-labelledby="reading-settings-title">
       <h2 id="reading-settings-title">Reading settings</h2>
@@ -129,14 +126,14 @@ export function ReadingSettings({ settings, change }: { settings: TtsSettings; c
       <div className="chips" role="group" aria-labelledby="reading-speed">
         {SPEEDS.map((speed) => (
           <button key={speed} type="button" className="chip" aria-pressed={settings.speed === speed}
-            onClick={() => save((now) => ({ ...now, speed }))}>{speedText(speed)}</button>
+            onClick={() => save({ speed })}>{speedText(speed)}</button>
         ))}
       </div>
       <h3 id="reading-formatting">Agent formatting</h3>
       <div className="segmented" role="group" aria-labelledby="reading-formatting">
         {([["Clean", true], ["Raw", false]] as const).map(([label, cleanMarkdown]) => (
           <button key={label} type="button" aria-pressed={settings.cleanMarkdown === cleanMarkdown}
-            onClick={() => save((now) => ({ ...now, cleanMarkdown }))}>{label}</button>
+            onClick={() => save({ cleanMarkdown })}>{label}</button>
         ))}
       </div>
       <p className="fine">{settings.cleanMarkdown ? FORMATTING_HELP.clean : FORMATTING_HELP.raw}</p>
@@ -185,8 +182,14 @@ function SpeakerList({ model, settings, change, preview, refresh, speakers, curr
   playingHere.current = playing?.modelId === model.id;
   useEffect(() => () => { if (playingHere.current) stop(); }, [stop]);
 
+  // The row that goes has the only Stop button.
+  function showEnglish() {
+    setOnlyEnglish(true);
+    if (playing?.modelId === model.id && !english.some((speaker) => speaker.id === playing.speakerId)) stop();
+  }
+
   const setDefault = (speaker: SpeakerInfo) => void action.run(async () => {
-    await change((now) => ({ ...now, speakers: { ...now.speakers, [model.id]: speaker.id } }));
+    await change({ speaker: [model.id, speaker.id] });
     if (model.state !== "active") await activateModel(model.id);
   });
 
@@ -195,12 +198,13 @@ function SpeakerList({ model, settings, change, preview, refresh, speakers, curr
       {mixed && (
         <div className="chips" role="group" aria-label="Languages of the speakers">
           <button type="button" className="chip" aria-pressed={onlyEnglish}
-            onClick={() => setOnlyEnglish(true)}>English ({english.length})</button>
+            onClick={showEnglish}>English ({english.length})</button>
           <button type="button" className="chip" aria-pressed={!onlyEnglish}
             onClick={() => setOnlyEnglish(false)}>All ({speakers.length})</button>
         </div>
       )}
-      <Notice>{failed === model.id ? PREVIEW_PROBLEM : action.problem}</Notice>
+      <Notice>{failed === model.id && PREVIEW_PROBLEM}</Notice>
+      <Notice>{action.problem}</Notice>
       <ul className="speaker-list" aria-label={`Speakers of ${modelInfo(model).name}`}>
         {(onlyEnglish ? english : speakers).map((speaker) => {
           const phase = playing?.modelId === model.id && playing.speakerId === speaker.id ? playing.phase : null;

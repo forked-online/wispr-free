@@ -2,6 +2,7 @@ package online.forked.wisprfree.dictation.ui
 
 import android.view.HapticFeedbackConstants
 import kotlin.math.abs
+import kotlin.math.asin
 import kotlin.math.ceil
 import kotlin.math.cos
 import kotlin.math.hypot
@@ -144,6 +145,7 @@ fun monogram(name: String): String {
  * ±70° for five or six options, ±60° for three or four and ±25° for two; a corner always spans 90°. The
  * radius grows so neighbours stay 56 dp apart. Each label sits further out along the same direction
  * and is kept 6 dp inside the screen. Sizes follow `prototypes/hold-menu.html` (`span`, `radius`).
+ * Where that would leave the screen, as on a phone on its side, [fittingArc] finds another arc.
  */
 fun menuLayout(
     bubbleCenterX: Float,
@@ -153,7 +155,6 @@ fun menuLayout(
     density: Float,
     labelWidths: List<Float>,
 ): List<MenuSlot> {
-    val towardMiddle = if (bubbleCenterX < screenWidth / 2f) 1f else -1f
     val vertical = when {
         bubbleCenterY < 200 * density -> 1
         bubbleCenterY > screenHeight - 200 * density -> -1
@@ -168,11 +169,61 @@ fun menuLayout(
     }
     val step = if (count > 1) 2 * half / (count - 1) else 0.0
     val fewest = if (vertical == 0) 100.0 else 104.0
-    val radius = (if (step > 0) maxOf(fewest, ceil(56 / (2 * sin(Math.toRadians(step / 2))))) else fewest).toFloat() * density
+    val radius = if (step > 0) maxOf(fewest, ceil(56 / (2 * sin(Math.toRadians(step / 2))))) else fewest
+    val place = { arc: MenuArc ->
+        arcSlots(bubbleCenterX, bubbleCenterY, screenWidth, density, labelWidths, arc)
+    }
+    val usual = place(MenuArc(vertical * 45.0, step, radius))
+    if (fitsScreen(usual, screenWidth, screenHeight, density)) return usual
+    return fittingArc(count, place) { fitsScreen(it, screenWidth, screenHeight, density) } ?: usual
+}
+
+/** Angles in degrees, 0 toward the screen's middle and 90 downward; [radius] in dp. */
+private class MenuArc(val middle: Double, val step: Double, val radius: Double)
+
+/** The smallest arc on the screen with neighbours 56 dp apart, turned as little as possible. */
+private fun fittingArc(
+    count: Int,
+    place: (MenuArc) -> List<MenuSlot>,
+    fits: (List<MenuSlot>) -> Boolean,
+): List<MenuSlot>? {
+    for (radius in 100..300 step 4) {
+        val step = 2 * Math.toDegrees(asin(28.0 / radius))
+        val most = 90 - (count - 1) * step / 2 // further round is behind the icon
+        for (turn in 0..90 step 3) {
+            if (turn > most) break
+            for (side in listOf(1, -1)) {
+                place(MenuArc(side * turn.toDouble(), step, radius.toDouble())).let { if (fits(it)) return it }
+            }
+        }
+    }
+    return null
+}
+
+/** Whether every option (48 dp) and label (about 24 dp high) is on the screen; labels are kept inside sideways. */
+private fun fitsScreen(slots: List<MenuSlot>, screenWidth: Int, screenHeight: Int, density: Float): Boolean {
+    val option = 24 * density - 0.5f // for rounding
+    val label = 12 * density
+    return slots.all {
+        it.x in option..screenWidth - option && it.y in option..screenHeight - option &&
+            it.labelY in label..screenHeight - label
+    }
+}
+
+private fun arcSlots(
+    bubbleCenterX: Float,
+    bubbleCenterY: Float,
+    screenWidth: Int,
+    density: Float,
+    labelWidths: List<Float>,
+    arc: MenuArc,
+): List<MenuSlot> {
+    val towardMiddle = if (bubbleCenterX < screenWidth / 2f) 1f else -1f
+    val radius = arc.radius.toFloat() * density
     val labelRadius = radius + 32 * density
     val margin = 6 * density
     return labelWidths.mapIndexed { index, labelWidth ->
-        val angle = Math.toRadians(vertical * 45.0 + (index - (count - 1) / 2.0) * step)
+        val angle = Math.toRadians(arc.middle + (index - (labelWidths.size - 1) / 2.0) * arc.step)
         val cos = cos(angle).toFloat()
         val sin = sin(angle).toFloat()
         val anchor = towardMiddle * cos

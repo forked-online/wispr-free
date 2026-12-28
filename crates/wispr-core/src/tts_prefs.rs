@@ -10,6 +10,7 @@ use std::io::Read;
 use std::path::{Path, PathBuf};
 
 pub const SETTINGS_FILE: &str = "tts-settings.json";
+const LOCK_FILE: &str = "tts-settings.lock";
 pub const MIN_SPEED: f32 = 0.5;
 pub const MAX_SPEED: f32 = 2.5;
 const MAX_SETTINGS_BYTES: u64 = 16 * 1024;
@@ -77,6 +78,16 @@ fn validate_speaker_entry(model_id: &str, sid: i32) -> Result<()> {
         ));
     }
     Ok(())
+}
+
+/// The settings one tap changes; the others stay as another process may just have saved them.
+#[derive(Clone, Debug, Default, PartialEq, Deserialize)]
+#[serde(rename_all = "camelCase", default, deny_unknown_fields)]
+pub struct TtsSettingsPatch {
+    pub speed: Option<f32>,
+    pub clean_markdown: Option<bool>,
+    /// A voice's model id and the speaker it reads with.
+    pub speaker: Option<(String, i32)>,
 }
 
 #[derive(Deserialize, Serialize)]
@@ -150,11 +161,51 @@ impl TtsSettingsStore {
         }
     }
 
+    /// Changes only what `patch` names. Reads and writes under a lock that all processes of the app
+    /// take, so changes made at the same time never undo one another.
+    pub fn update(&self, patch: &TtsSettingsPatch) -> Result<TtsSettings> {
+        let _lock = self.lock()?;
+        let mut settings = self.load();
+        if let Some(speed) = patch.speed {
+            settings.speed = speed;
+        }
+        if let Some(clean_markdown) = patch.clean_markdown {
+            settings.clean_markdown = clean_markdown;
+        }
+        if let Some((model_id, speaker)) = &patch.speaker {
+            settings.set_speaker(model_id, *speaker)?;
+        }
+        self.write(&settings)?;
+        Ok(settings)
+    }
+
+    /// Replaces everything. To change one setting use [`Self::update`].
     pub fn save(&self, settings: &TtsSettings) -> Result<()> {
-        settings.validate()?;
+        let _lock = self.lock()?;
+        self.write(settings)
+    }
+
+    /// Held until the file is dropped, also by a process that dies. A file of its own, because every
+    /// write puts a new file in the place of the settings.
+    fn lock(&self) -> Result<File> {
         if let Some(parent) = self.path.parent() {
             fs::create_dir_all(parent)?;
         }
+        let file = File::options()
+            .write(true)
+            .create(true)
+            .truncate(false)
+            .open(self.path.with_file_name(LOCK_FILE))?;
+        while let Err(error) = file.lock() {
+            if error.kind() != std::io::ErrorKind::Interrupted {
+                return Err(error.into());
+            }
+        }
+        Ok(file)
+    }
+
+    fn write(&self, settings: &TtsSettings) -> Result<()> {
+        settings.validate()?;
         let payload = SettingsFile {
             version: 1,
             speed: settings.speed,

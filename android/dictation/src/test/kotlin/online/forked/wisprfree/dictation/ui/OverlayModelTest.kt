@@ -260,6 +260,37 @@ class OverlayModelTest {
         }
     }
 
+    /** Codex's case: a phone on its side, 800 x 360 dp, with the bubble a little below the middle. */
+    @Test fun sixOptionsFitInLandscapeBelowTheMiddle() =
+        assertMenuFits(6, cx = 800 - 32f, cy = 190f, screenWidth = 800, screenHeight = 360)
+
+    @Test fun everyMenuFitsWhereverTheBubbleIs() {
+        for ((screenWidth, screenHeight) in listOf(800 to 360, 640 to 360, 360 to 733, 360 to 640)) {
+            for (count in 2..6) for (cx in listOf(32f, screenWidth - 32f)) for (cy in 32..screenHeight - 32 step 4) {
+                assertMenuFits(count, cx, cy.toFloat(), screenWidth, screenHeight)
+            }
+        }
+    }
+
+    /** In dp. An option is 48 dp wide and high, a label about 24 dp high. */
+    private fun assertMenuFits(count: Int, cx: Float, cy: Float, screenWidth: Int, screenHeight: Int) {
+        val slots = menuLayout(
+            cx * density, cy * density, (screenWidth * density).toInt(), (screenHeight * density).toInt(), density,
+            List(count) { 70 * density },
+        ).map { MenuSlot(it.x / density, it.y / density, it.labelX / density, it.labelY / density) }
+        val at = "$count at ($cx, $cy) of $screenWidth x $screenHeight"
+        assertEquals(count, slots.size)
+        slots.forEachIndexed { i, slot ->
+            assertTrue("$at: option $i $slot", slot.x in 23.9f..screenWidth - 23.9f && slot.y in 23.9f..screenHeight - 23.9f)
+            assertTrue("$at: label $i x $slot", slot.labelX in 35f..screenWidth - 35f)
+            assertTrue("$at: label $i y $slot", slot.labelY in 11.9f..screenHeight - 11.9f)
+        }
+        for (i in slots.indices) for (j in i + 1 until slots.size) {
+            val gap = kotlin.math.hypot(slots[i].x - slots[j].x, slots[i].y - slots[j].y)
+            assertTrue("$at: $i and $j are $gap dp apart", gap >= 55.8f)
+        }
+    }
+
     @Test fun theVoiceColumnHasRoomForSpeedAndPreviewsAndKeepsTheVoiceInUse() {
         fun voices(count: Int, active: Int) = List(count) { VoiceChoice("$it", "Voice $it", "", it == active) }
         assertEquals(voices(4, 3), shownVoices(voices(4, 3), 4))

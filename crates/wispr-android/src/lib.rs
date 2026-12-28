@@ -11,7 +11,9 @@ use wispr_core::rewrite as core_rewrite;
 use wispr_core::sherpa_tts::{f32_to_pcm16_le, SherpaTts, TtsSynthesizer};
 use wispr_core::store::ModelStore;
 use wispr_core::transcribe::Session;
-use wispr_core::tts_prefs::{TtsSettings as CoreTtsSettings, TtsSettingsStore};
+use wispr_core::tts_prefs::{
+    TtsSettings as CoreTtsSettings, TtsSettingsPatch as CoreTtsSettingsPatch, TtsSettingsStore,
+};
 use wispr_core::CoreError;
 
 /// No `Debug`: it would print the text in the user's field.
@@ -464,7 +466,6 @@ pub fn prepare_tts_sentences(raw: String, clean_markdown: bool) -> Vec<String> {
 
 #[derive(Clone, Debug, PartialEq, uniffi::Record)]
 pub struct TtsSettings {
-    /// 0.5 to 2.5; saving refuses anything else.
     pub speed: f32,
     pub clean_markdown: bool,
     /// The speaker chosen for each voice, by model id; 0 for those not listed.
@@ -479,12 +480,30 @@ impl From<CoreTtsSettings> for TtsSettings {
         }
     }
 }
-impl From<TtsSettings> for CoreTtsSettings {
-    fn from(value: TtsSettings) -> Self {
+
+#[derive(Clone, Debug, uniffi::Record)]
+pub struct SpeakerChoice {
+    pub model_id: String,
+    pub speaker: i32,
+}
+
+/// What one tap changes; the rest stays as it is.
+#[derive(Clone, Debug, Default, uniffi::Record)]
+pub struct TtsSettingsPatch {
+    /// 0.5 to 2.5; anything else is refused.
+    #[uniffi(default = None)]
+    pub speed: Option<f32>,
+    #[uniffi(default = None)]
+    pub clean_markdown: Option<bool>,
+    #[uniffi(default = None)]
+    pub speaker: Option<SpeakerChoice>,
+}
+impl From<TtsSettingsPatch> for CoreTtsSettingsPatch {
+    fn from(value: TtsSettingsPatch) -> Self {
         Self {
             speed: value.speed,
             clean_markdown: value.clean_markdown,
-            speakers: value.speakers.into_iter().collect(),
+            speaker: value.speaker.map(|it| (it.model_id, it.speaker)),
         }
     }
 }
@@ -494,13 +513,15 @@ pub fn tts_settings(root: String) -> TtsSettings {
     TtsSettingsStore::new(root).load().into()
 }
 
+/// Changes what `patch` names, safely also while another process does the same. Returns all settings.
 #[uniffi::export]
-pub fn save_tts_settings(
+pub fn update_tts_settings(
     root: String,
-    settings: TtsSettings,
-) -> std::result::Result<(), BindError> {
+    patch: TtsSettingsPatch,
+) -> std::result::Result<TtsSettings, BindError> {
     TtsSettingsStore::new(root)
-        .save(&settings.into())
+        .update(&patch.into())
+        .map(Into::into)
         .map_err(map_error)
 }
 
@@ -1077,14 +1098,22 @@ mod tests {
             clean_markdown: false,
             speakers: HashMap::from([("supertonic-tts-int8".to_owned(), 3)]),
         };
-        save_tts_settings(path.clone(), changed.clone()).unwrap();
+        let patch = TtsSettingsPatch {
+            speed: Some(1.5),
+            clean_markdown: Some(false),
+            speaker: Some(SpeakerChoice {
+                model_id: "supertonic-tts-int8".to_owned(),
+                speaker: 3,
+            }),
+        };
+        assert_eq!(update_tts_settings(path.clone(), patch).unwrap(), changed);
         assert_eq!(tts_settings(path.clone()), changed);
         for speed in [f32::NAN, 0.0, 99.0] {
-            let bad = TtsSettings {
-                speed,
-                ..changed.clone()
+            let bad = TtsSettingsPatch {
+                speed: Some(speed),
+                ..Default::default()
             };
-            assert!(save_tts_settings(path.clone(), bad).is_err());
+            assert!(update_tts_settings(path.clone(), bad).is_err());
         }
         assert_eq!(tts_settings(path), changed);
     }
