@@ -135,6 +135,22 @@ class TtsEngineHolderTest {
         assertNull(results.poll(50, TimeUnit.MILLISECONDS))
     }
 
+    @Test fun aPreviewLoadsTheVoiceItNamesAndReadingGoesBackToTheActiveOne() {
+        synthesize()
+        assertEquals("v2", (synthesize(model = "v2") as SynthesisResult.Audio).modelId)
+        synthesize(model = "v2")
+        assertEquals("v1", (synthesize() as SynthesisResult.Audio).modelId)
+        assertEquals(
+            listOf("load v1", "close v1", "load v2", "close v2", "load v1"),
+            events.filterNot { it.startsWith("speak") },
+        )
+    }
+
+    @Test fun aPreviewNeedsNoActiveVoice() {
+        active = null
+        assertEquals("v2", (synthesize(model = "v2") as SynthesisResult.Audio).modelId)
+    }
+
     @Test fun neverPrintsAudioOrText() {
         assertEquals("Audio(bytes=2)", SynthesisResult.Audio(byteArrayOf(7, 7), 24_000, "v1", 1).toString())
         assertEquals("Failed(IllegalStateException)", SynthesisResult.Failed(IllegalStateException("secret")).toString())
@@ -142,9 +158,9 @@ class TtsEngineHolderTest {
         assertFalse(lines.any { "hello" in it })
     }
 
-    private fun synthesize(): SynthesisResult {
+    private fun synthesize(model: String? = null): SynthesisResult {
         val results = LinkedBlockingQueue<SynthesisResult>()
-        holder.synthesize("hello", 1.5f, { if (it == "v1") 3 else 0 }, { true }) { results += it }
+        holder.synthesize("hello", 1.5f, { if (it == "v1") 3 else 0 }, { true }, model) { results += it }
         return checkNotNull(results.poll(2, TimeUnit.SECONDS)) { "no result" }
     }
 
@@ -155,9 +171,8 @@ class TtsEngineHolderTest {
         assertTrue(done.await(2, TimeUnit.SECONDS))
     }
 
-    private fun load(): SpeechSynthesizer {
+    private fun load(id: String): SpeechSynthesizer {
         onLoad()
-        val id = active!!
         events += "load $id"
         return object : SpeechSynthesizer {
             override val modelId = id

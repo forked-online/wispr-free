@@ -97,6 +97,14 @@ export interface TtsSettings {
   speakers: Record<string, number>;
 }
 
+/** One speaker of a voice. `detail` ("US F") and `language` are null when its files don't say. */
+export interface SpeakerInfo {
+  id: number;
+  name: string;
+  detail: string | null;
+  language: string | null;
+}
+
 export type AiProvider = "openrouter" | "opencode-go";
 
 export interface AiProfile {
@@ -237,6 +245,23 @@ export const ttsComparePlay = (id: string): Promise<boolean> => call("tts_compar
 export const ttsCompareStop = ({ keep }: { keep: boolean } = { keep: false }): Promise<void> => call("tts_compare_stop", { seq: nextSeq(), keep });
 /** Ends the voice in progress, skips the rest and wipes the samples. */
 export const ttsCompareCancel = (): Promise<void> => call("tts_compare_cancel", { seq: nextSeq() });
+
+/** The speakers of a downloaded voice, in the order of their numbers. */
+export const ttsModelSpeakers = (id: string): Promise<SpeakerInfo[]> => call("tts_model_speakers", { id });
+
+/**
+ * Speaks a short text with one speaker of a downloaded voice, in use or not. Calls `onStart` when
+ * the sound begins and answers when it ended; false when a later command came before the sound.
+ */
+export async function ttsPreviewPlay(modelId: string, speakerId: number, speed: number, onStart: () => void): Promise<boolean> {
+  const seq = nextSeq();
+  if (!await call<boolean>("tts_preview_play", { seq, modelId, speakerId, speed })) return false;
+  onStart();
+  await call<void>("tts_preview_wait", { seq });
+  return true;
+}
+/** Ends every preview asked for before. */
+export const ttsPreviewStop = (): Promise<void> => call("tts_preview_stop", { seq: nextSeq() });
 
 export const systemStatus = (): Promise<SystemStatus> => call("system_status");
 export const requestMicrophone = (): Promise<Microphone> => call("request_microphone");

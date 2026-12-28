@@ -517,6 +517,19 @@ class TtsControllerTest {
         assertFalse("secret" in controller.toString())
     }
 
+    /** The app and the hold menu write the same file from other processes. */
+    @Test fun aChangeKeepsWhatWasSavedElsewhereMeanwhile() {
+        controller.speakNow("a|b")
+        playing("a")
+        saved = saved.copy(speed = 2f, speakers = mapOf("other" to 5))
+        controller.setSpeaker(3)
+        assertEquals(TtsSettings(2f, true, mapOf("other" to 5, "v1" to 3)), saved)
+        saved = saved.copy(cleanMarkdown = false)
+        controller.setSpeed(1.5f)
+        assertEquals(TtsSettings(1.5f, false, mapOf("other" to 5, "v1" to 3)), saved)
+        assertTrue("what is read stays as it was prepared", speaking().cleanMarkdown)
+    }
+
     @Test fun theSpeedChipCyclesAndRecoversFromAnyOtherSpeed() {
         assertEquals(
             listOf(1.25f, 1.5f, 1.75f, 2f, 1f),
@@ -539,9 +552,8 @@ class TtsControllerTest {
         main.runPending()
     }
 
-    private fun load(): SpeechSynthesizer {
+    private fun load(id: String): SpeechSynthesizer {
         onLoad()
-        val id = active!!
         loads += id
         return object : SpeechSynthesizer {
             override val modelId = id

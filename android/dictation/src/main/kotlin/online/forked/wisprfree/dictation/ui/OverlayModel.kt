@@ -92,16 +92,19 @@ sealed interface MenuChoice {
     data class Mode(val mode: RewriteMode) : MenuChoice
     data object Profile : MenuChoice
     data object Model : MenuChoice
+
+    /** The voice that reads aloud, and its speed. */
+    data object Voice : MenuChoice
 }
 
 /** With AI writing off only speech to text and the model are left. */
-fun menuChoices(aiOn: Boolean): List<MenuChoice> =
-    if (aiOn) {
+fun menuChoices(aiOn: Boolean, hasVoices: Boolean = false): List<MenuChoice> =
+    (if (aiOn) {
         listOf(RewriteMode.Generate, RewriteMode.Polish, RewriteMode.Stt).map(MenuChoice::Mode) +
             listOf(MenuChoice.Profile, MenuChoice.Model)
     } else {
         listOf(MenuChoice.Mode(RewriteMode.Stt), MenuChoice.Model)
-    }
+    }) + if (hasVoices) listOf(MenuChoice.Voice) else emptyList()
 
 /** A downloaded model as the hold menu lists it; [icon] names one of the overlay's drawings. */
 data class ModelChoice(
@@ -112,6 +115,15 @@ data class ModelChoice(
     val measuredMs: Long?,
     val active: Boolean,
 )
+
+/** A downloaded voice as the hold menu lists it, with the speaker it reads with ("Heart · US F"). */
+data class VoiceChoice(val id: String, val name: String, val speakerName: String, val active: Boolean)
+
+/** At most [most] of the [voices], with the active one always among them. */
+fun shownVoices(voices: List<VoiceChoice>, most: Int): List<VoiceChoice> {
+    val active = voices.indexOfFirst { it.active }
+    return if (active < most) voices.take(most) else voices.take(most - 1) + voices[active]
+}
 
 /** "0.9 s" when Compare measured it, then [testing] for Testing models, joined by " · ". */
 fun modelNote(model: ModelChoice, testing: String): String {
@@ -129,7 +141,7 @@ fun monogram(name: String): String {
 /**
  * Places one option per label width (in menu order) on an arc around the icon, toward the screen's
  * horizontal middle; it opens downward near the top and upward near the bottom. The middle spans
- * ±70° for five options, ±60° for three or four and ±25° for two; a corner always spans 90°. The
+ * ±70° for five or six options, ±60° for three or four and ±25° for two; a corner always spans 90°. The
  * radius grows so neighbours stay 56 dp apart. Each label sits further out along the same direction
  * and is kept 6 dp inside the screen. Sizes follow `prototypes/hold-menu.html` (`span`, `radius`).
  */

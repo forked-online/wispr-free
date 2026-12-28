@@ -504,6 +504,38 @@ pub fn save_tts_settings(
         .map_err(map_error)
 }
 
+/// One speaker of a voice; the rules for its words are in `wispr_core::tts_speakers`.
+#[derive(Clone, Debug, Eq, PartialEq, uniffi::Record)]
+pub struct TtsSpeaker {
+    pub id: i32,
+    /// "Heart", or "Voice 4" when the voice's files don't say.
+    pub name: String,
+    /// "US F"
+    pub detail: Option<String>,
+    pub language: Option<String>,
+}
+
+/// The speakers of a downloaded voice, in the engine's order; empty when they can't be read.
+#[uniffi::export]
+pub fn tts_model_speakers(root: String, id: String) -> Vec<TtsSpeaker> {
+    let (Ok(manifest), Ok(id)) = (ModelManifest::bundled(), ModelId::try_from(id)) else {
+        return Vec::new();
+    };
+    let store = ModelStore::new(root);
+    store
+        .entry(&manifest, &id)
+        .and_then(|entry| wispr_core::tts_speakers::tts_model_speakers(&store, &entry).ok())
+        .unwrap_or_default()
+        .into_iter()
+        .map(|speaker| TtsSpeaker {
+            id: speaker.id,
+            name: speaker.name,
+            detail: speaker.detail,
+            language: speaker.language,
+        })
+        .collect()
+}
+
 /// One loaded model. Loading takes seconds, so keep it for many dictations.
 /// `transcribe_pcm16` blocks; call it from a worker thread.
 #[derive(uniffi::Object)]
@@ -938,6 +970,51 @@ mod tests {
             Some("supertonic-tts-int8")
         );
         assert_eq!(active_model(path).as_deref(), Some("moonshine-tiny-en-v2"));
+    }
+
+    #[test]
+    fn a_downloaded_voice_lists_its_speakers_and_anything_else_none() {
+        let root = tempfile::tempdir().unwrap();
+        let path = root.path().to_string_lossy().into_owned();
+        install(root.path(), "moonshine-tiny-en-v2", serde_json::json!({}));
+        install(root.path(), "a-voice", a_voice());
+        // ModelProto.metadata_props with one entry: speaker_names = "af_sky,x".
+        let model = b"\x72\x19\x0a\x0dspeaker_names\x12\x08af_sky,x";
+        let entry = root
+            .path()
+            .join("models/a-voice")
+            .join(wispr_core::store::ENTRY_FILE);
+        let sized = std::fs::read_to_string(&entry)
+            .unwrap()
+            .replace("\"size_bytes\":4", "\"size_bytes\":27");
+        std::fs::write(entry, sized).unwrap();
+        std::fs::write(root.path().join("models/a-voice/model.bin"), model).unwrap();
+        assert_eq!(
+            tts_model_speakers(path.clone(), "a-voice".into()),
+            [
+                TtsSpeaker {
+                    id: 0,
+                    name: "Sky".into(),
+                    detail: Some("US F".into()),
+                    language: Some("en".into()),
+                },
+                TtsSpeaker {
+                    id: 1,
+                    name: "Voice 2".into(),
+                    detail: None,
+                    language: None,
+                },
+            ]
+        );
+        for id in [
+            "moonshine-tiny-en-v2",
+            "kokoro-int8-en-v1-0",
+            "no-such-voice",
+            "../a-voice",
+            "",
+        ] {
+            assert_eq!(tts_model_speakers(path.clone(), id.into()), [], "{id}");
+        }
     }
 
     #[test]

@@ -1,4 +1,4 @@
-import type { AiKeyErrorKind, AiProfile, AiProvider, ApiError, HfProblem, ModelKind, ModelView, SettingsTarget } from "./api";
+import type { AiKeyErrorKind, AiProfile, AiProvider, ApiError, HfProblem, ModelKind, ModelView, SettingsTarget, SpeakerInfo } from "./api";
 import type { DownloadOutcome } from "./actions";
 import { spaceNeeded, type MemoryNeed } from "./setup";
 
@@ -200,6 +200,19 @@ export function deleteText(model: ModelView): string {
     ? `Deleting ${name} stops reading aloud until you choose another voice. It ${frees}`
     : `Deleting ${name} stops dictation until you choose another model. It ${frees}`;
 }
+
+/** "1.0×", "1.25×", as the hold menu and the player show it (speedText in TtsController.kt). */
+export const speedText = (speed: number): string => `${speed.toFixed(2).replace(/0$/, "")}×`;
+
+/** "Heart · US F"; only the name when the voice's files say no more. */
+export const speakerText = (speaker: SpeakerInfo): string =>
+  speaker.detail === null ? speaker.name : `${speaker.name} · ${speaker.detail}`;
+
+export const PREVIEW_PROBLEM = "That voice didn’t play. Try again.";
+export const FORMATTING_HELP = {
+  clean: "Skips code and leaves out Markdown signs.",
+  raw: "Reads everything as it is written, code and signs too.",
+};
 
 export const COMPARE_VOICES =
   "Each voice on your phone speaks the same short text, one after another; no microphone needed. Then listen to each one. The samples are deleted when you leave.";

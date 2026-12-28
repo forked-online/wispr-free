@@ -17,8 +17,10 @@ import android.widget.PopupMenu
 import android.widget.TextView
 import android.widget.Toast
 import kotlin.math.abs
+import online.forked.wisprfree.core.TtsSpeaker
 import online.forked.wisprfree.core.activeTtsModel
 import online.forked.wisprfree.core.prepareTtsSentences
+import online.forked.wisprfree.core.ttsModelSpeakers
 import online.forked.wisprfree.core.ttsSettings
 import online.forked.wisprfree.dictation.R
 import online.forked.wisprfree.dictation.engine.modelsRoot
@@ -57,6 +59,9 @@ class SpeakActivity : Activity() {
     private var downX = 0f
     private var downY = 0f
     private val root by lazy { modelsRoot(this).path }
+
+    /** The speakers of the voice with this id; [render] comes with every sentence. */
+    private var speakersOf = "" to emptyList<TtsSpeaker>()
 
     private val connection = object : ServiceConnection {
         override fun onServiceConnected(name: ComponentName, binder: IBinder) {
@@ -212,11 +217,8 @@ class SpeakActivity : Activity() {
         val speed = getString(R.string.tts_speed, speedText(at.speed))
         chip(R.id.tts_speed, speed, getString(R.string.tts_speed_description, speed))
         show(R.id.tts_speaker, at.numSpeakers > 1)
-        chip(
-            R.id.tts_speaker,
-            getString(R.string.tts_speaker, at.speakerId + 1, at.numSpeakers),
-            getString(R.string.tts_speaker_description, at.speakerId + 1, at.numSpeakers),
-        )
+        val speaker = speakerFor(speakers(at.modelId), at.speakerId, ::numbered)
+        chip(R.id.tts_speaker, speaker.name, getString(R.string.tts_speaker_description, speakerText(speaker)))
         if (at.cleanMarkdown) {
             chip(R.id.tts_clean, getString(R.string.tts_clean), getString(R.string.tts_clean_description))
         } else {
@@ -226,15 +228,24 @@ class SpeakActivity : Activity() {
 
     /** A list rather than a cycle: Kokoro has 54 speakers. */
     private fun chooseSpeaker() {
-        val count = at()?.numSpeakers ?: return
+        val at = at() ?: return
         PopupMenu(this, findViewById(R.id.tts_speaker)).apply {
-            repeat(count) { menu.add(0, it, it, getString(R.string.tts_speaker_option, it + 1)) }
+            speakerOptions(speakers(at.modelId), at.numSpeakers, ::numbered).forEachIndexed { order, speaker ->
+                menu.add(0, speaker.id, order, speakerText(speaker))
+            }
             setOnMenuItemClickListener { item ->
                 service?.controller?.setSpeaker(item.itemId)
                 true
             }
         }.show()
     }
+
+    private fun speakers(modelId: String): List<TtsSpeaker> {
+        if (speakersOf.first != modelId) speakersOf = modelId to ttsModelSpeakers(root, modelId)
+        return speakersOf.second
+    }
+
+    private fun numbered(number: Int) = getString(R.string.tts_speaker_option, number)
 
     private fun at(state: TtsState? = service?.controller?.state) = when (state) {
         is TtsState.Speaking -> state

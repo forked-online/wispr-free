@@ -30,12 +30,15 @@ sealed interface TtsState {
 /** True while there is a text to read, also when paused. */
 val TtsState.isActive get() = this is TtsState.Loading || this is TtsState.Speaking || this is TtsState.Paused
 
+/** True while a text is read or about to be, not while it is paused. */
+val TtsState.isReading get() = this is TtsState.Loading || this is TtsState.Speaking
+
 /**
  * Whether unplugged earbuds matter: sound is playing, or will start again without the user. The
  * second case is a call during which the earbuds go away.
  */
 val TtsState.needsNoiseWarning
-    get() = this is TtsState.Loading || this is TtsState.Speaking || (this is TtsState.Paused && resumesByItself)
+    get() = isReading || (this is TtsState.Paused && resumesByItself)
 
 enum class TtsProblem { VOICE_FAILED, AUDIO_FAILED, START_FAILED }
 
@@ -176,11 +179,12 @@ class TtsController(
 
     fun stop() = end(TtsState.Idle)
 
-    fun setSpeed(speed: Float) = change(settings.copy(speed = speed))
+    fun setSpeed(speed: Float) = change { it.copy(speed = speed) }
 
     fun setSpeaker(sid: Int) {
         if (queue.current == null || sid !in 0 until numSpeakers) return
-        change(settings.copy(speakers = settings.speakers + (voice.id to sid)))
+        val model = voice.id
+        change { it.copy(speakers = it.speakers + (model to sid)) }
     }
 
     /**
@@ -197,7 +201,7 @@ class TtsController(
             val moved = next * sentences.size / before
             index = if (playing) (moved - 1).coerceAtLeast(0) else moved
         }
-        change(settings.copy(cleanMarkdown = enabled))
+        change { it.copy(cleanMarkdown = enabled) }
     }
 
     /** [change] is one of `AudioManager.AUDIOFOCUS_…`. */
@@ -332,10 +336,14 @@ class TtsController(
 
     private fun takeFocus(): Boolean = focus.request().also { if (it) player.duck(false) }
 
-    private fun change(new: TtsSettings) {
-        settings = new
+    /**
+     * Edits the file as it is now: the app and the hold menu write it too. ponytail: no lock between
+     * the processes, so two changes within milliseconds can lose one; lock it in tts_prefs if seen.
+     */
+    private fun change(edit: (TtsSettings) -> TtsSettings) {
+        settings = edit(settings)
         try {
-            platform.saveSettings(new)
+            platform.saveSettings(edit(platform.loadSettings()))
         } catch (error: Exception) {
             platform.log("tts settings error=${error.javaClass.simpleName}")
         }

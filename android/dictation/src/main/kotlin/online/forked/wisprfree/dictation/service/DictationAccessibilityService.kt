@@ -22,7 +22,19 @@ import online.forked.wisprfree.dictation.engine.engineSource
 import online.forked.wisprfree.dictation.engine.modelsRoot
 import online.forked.wisprfree.core.BindException
 import online.forked.wisprfree.core.activateModel as activateInstalledModel
+import online.forked.wisprfree.core.activateTtsModel
 import online.forked.wisprfree.core.installedModels
+import online.forked.wisprfree.core.installedTtsModels
+import online.forked.wisprfree.core.saveTtsSettings
+import online.forked.wisprfree.core.ttsModelSpeakers
+import online.forked.wisprfree.core.ttsSettings
+import online.forked.wisprfree.dictation.tts.EXTRA_OPEN_TAB
+import online.forked.wisprfree.dictation.tts.OPEN_TAB_VOICES
+import online.forked.wisprfree.dictation.tts.nextSpeed
+import online.forked.wisprfree.dictation.tts.savedSpeaker
+import online.forked.wisprfree.dictation.tts.speakerText
+import online.forked.wisprfree.dictation.tts.speedText
+import online.forked.wisprfree.dictation.ui.VoiceChoice
 import online.forked.wisprfree.dictation.ui.ModelChoice
 import online.forked.wisprfree.dictation.insertion.AccessibilityField
 import online.forked.wisprfree.dictation.insertion.copyTranscript
@@ -145,6 +157,7 @@ class DictationAccessibilityService : AccessibilityService() {
 
     private inner class AndroidPlatform : Platform {
         private val service = this@DictationAccessibilityService
+        private val root = modelsRoot(service).path
 
         override fun focusedField() = focusedNode?.let { AccessibilityField(service, it) }
         override fun hasMicPermission() =
@@ -156,9 +169,11 @@ class DictationAccessibilityService : AccessibilityService() {
         override fun schedule(delayMillis: Long, task: () -> Unit) { handler.postDelayed(task, delayMillis) }
         override fun log(line: String) = service.log(line)
 
-        override fun openApp() {
+        override fun openApp() = launchApp {}
+
+        private fun launchApp(prepare: Intent.() -> Unit) {
             val intent = packageManager.getLaunchIntentForPackage(packageName) ?: return log("app has no launcher")
-            startActivity(intent.addFlags(Intent.FLAG_ACTIVITY_NEW_TASK))
+            startActivity(intent.addFlags(Intent.FLAG_ACTIVITY_NEW_TASK).apply(prepare))
         }
 
         override fun notice(kind: NoticeKind) {
@@ -166,6 +181,7 @@ class DictationAccessibilityService : AccessibilityService() {
                 NoticeKind.NEEDS_MICROPHONE -> R.string.notice_needs_microphone
                 NoticeKind.NEEDS_MODEL -> R.string.notice_needs_model
                 NoticeKind.MODEL_SWITCH_FAILED -> R.string.notice_model_switch_failed
+                NoticeKind.VOICE_CHANGE_FAILED -> R.string.notice_voice_change_failed
                 NoticeKind.MIC_UNAVAILABLE -> R.string.notice_microphone_unavailable
                 NoticeKind.NOTHING_HEARD -> R.string.notice_nothing_heard
                 NoticeKind.TRANSCRIPTION_FAILED -> R.string.notice_transcription_failed
@@ -190,6 +206,33 @@ class DictationAccessibilityService : AccessibilityService() {
             Toast.makeText(service, getString(R.string.notice_model, name), Toast.LENGTH_SHORT).show()
         }
 
+        override fun activateVoice(id: String): String? = changeVoice {
+            activateTtsModel(root, id)
+            installedTtsModels(root).firstOrNull { it.id == id }?.name ?: id
+        }
+
+        override fun voiceChosen(name: String) {
+            Toast.makeText(service, getString(R.string.notice_voice, name), Toast.LENGTH_SHORT).show()
+        }
+
+        override fun nextReadingSpeed(): Float? = changeVoice {
+            val settings = ttsSettings(root)
+            nextSpeed(settings.speed).also { saveTtsSettings(root, settings.copy(speed = it)) }
+        }
+
+        override fun readingSpeedChosen(speed: Float) {
+            Toast.makeText(service, getString(R.string.notice_reading_speed, speedText(speed)), Toast.LENGTH_SHORT).show()
+        }
+
+        private fun <T> changeVoice(change: () -> T): T? = try {
+            change()
+        } catch (error: BindException) {
+            log("voice change error=${error.javaClass.simpleName}")
+            null
+        }
+
+        override fun openVoices() = launchApp { putExtra(EXTRA_OPEN_TAB, OPEN_TAB_VOICES) }
+
         override fun render(state: SessionState) {
             log("phase=${state.phase.javaClass.simpleName}")
             overlay?.render(overlayFor(state))
@@ -209,6 +252,18 @@ class DictationAccessibilityService : AccessibilityService() {
             ModelChoice(it.id, it.name, it.icon, it.testing, measuredMs, it.active)
         }
         override fun chooseModel(id: String) { controller?.chooseModel(id) }
+        override fun voices(): List<VoiceChoice> {
+            val root = modelsRoot(this@DictationAccessibilityService).path
+            val speakers = ttsSettings(root).speakers
+            return installedTtsModels(root).map {
+                val speaker = savedSpeaker(ttsModelSpeakers(root, it.id), speakers[it.id])
+                VoiceChoice(it.id, it.name, speaker?.let(::speakerText).orEmpty(), it.active)
+            }
+        }
+        override fun readingSpeed() = ttsSettings(modelsRoot(this@DictationAccessibilityService).path).speed
+        override fun chooseVoice(id: String) { controller?.chooseVoice(id) }
+        override fun cycleReadingSpeed() { controller?.cycleReadingSpeed() }
+        override fun openVoices() { controller?.openVoices() }
         override fun confirm() { controller?.dispatch(Event.Confirm) }
         override fun cancel() { controller?.dispatch(Event.Cancel) }
         override fun close() { controller?.dispatch(Event.DismissFallback) }

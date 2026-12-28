@@ -4,8 +4,8 @@ import {
   activateModel, aiSettings, ApiError, cancelDownload, checkHfModel, clearAiKey, deleteModel, deleteProfile, downloadModel,
   hasAiKey, isApiError, keepScreenOn, listModels, onDownloadProgress, openSettings, requestMicrophone, saveAiKey,
   saveProfile, setActiveProfile, setAiEnabled, setAiProvider, saveTtsSettings, storageUsed, systemStatus, testAiKey, ttsCompareCancel,
-  ttsComparePlay, ttsCompareRun, ttsCompareStop, ttsSettings,
-  type AiKeyTestResult, type AiSettings, type DownloadProgress, type ModelView, type SystemStatus, type TtsCompareRun, type TtsSettings,
+  ttsComparePlay, ttsCompareRun, ttsCompareStop, ttsModelSpeakers, ttsPreviewPlay, ttsPreviewStop, ttsSettings,
+  type AiKeyTestResult, type AiSettings, type DownloadProgress, type ModelView, type SpeakerInfo, type SystemStatus, type TtsCompareRun, type TtsSettings,
 } from "./api";
 import aiKeyTestFixture from "../fixtures/ai-key-test.json";
 import aiProfilesFixture from "../fixtures/ai-profiles.json";
@@ -14,6 +14,7 @@ import errorFixture from "../fixtures/api-error.json";
 import progressFixture from "../fixtures/download-progress.json";
 import systemFixture from "../fixtures/system-status.json";
 import ttsFixture from "../fixtures/tts-settings.json";
+import speakersFixture from "../fixtures/tts-speakers.json";
 
 const models = [
   {
@@ -65,6 +66,10 @@ const models = [
 const voiceSettings = {
   speed: 1.25, cleanMarkdown: true, speakers: { "supertonic-tts-int8": 3 },
 } satisfies TtsSettings;
+const speakers = [
+  { id: 0, name: "Heart", detail: "US F", language: "en" },
+  { id: 1, name: "Voice 2", detail: null, language: null },
+] satisfies SpeakerInfo[];
 const apiError = { kind: "checksum", message: "checksum mismatch" } satisfies ApiError;
 const progress = { id: "moonshine-tiny-en-v2", doneBytes: 30, totalBytes: 100 } satisfies DownloadProgress;
 const status = {
@@ -138,6 +143,50 @@ describe("typed model API", () => {
     expect(vi.mocked(invoke).mock.calls).toEqual([
       ["tts_settings", undefined], ["save_tts_settings", { settings: voiceSettings }],
     ]);
+  });
+
+  it("lists the speakers of a voice", async () => {
+    vi.mocked(invoke).mockResolvedValue(speakers);
+    await expect(ttsModelSpeakers("a")).resolves.toEqual(speakers);
+    expect(invoke).toHaveBeenCalledWith("tts_model_speakers", { id: "a" });
+  });
+
+  it("previews a speaker: tells when the sound begins, answers when it ends", async () => {
+    let end = (): void => undefined;
+    vi.mocked(invoke).mockResolvedValueOnce(true).mockReturnValueOnce(new Promise((resolve) => { end = () => resolve(undefined); }));
+    const onStart = vi.fn();
+    const preview = ttsPreviewPlay("a", 3, 1.25, onStart);
+    expect(onStart).not.toHaveBeenCalled();
+    await vi.waitFor(() => expect(onStart).toHaveBeenCalledOnce());
+    end();
+    await expect(preview).resolves.toBe(true);
+    const seq = (vi.mocked(invoke).mock.calls[0]?.[1] as { seq: number }).seq;
+    expect(vi.mocked(invoke).mock.calls).toEqual([
+      ["tts_preview_play", { seq, modelId: "a", speakerId: 3, speed: 1.25 }],
+      ["tts_preview_wait", { seq }],
+    ]);
+  });
+
+  it("waits for nothing when a preview was overtaken, and passes on a failure", async () => {
+    const onStart = vi.fn();
+    vi.mocked(invoke).mockResolvedValueOnce(false);
+    await expect(ttsPreviewPlay("a", 0, 1, onStart)).resolves.toBe(false);
+    expect(invoke).toHaveBeenCalledOnce();
+    vi.mocked(invoke).mockRejectedValueOnce({ kind: "internal", message: "x" });
+    await expect(ttsPreviewPlay("a", 0, 1, onStart)).rejects.toMatchObject({ kind: "internal" });
+    expect(onStart).not.toHaveBeenCalled();
+  });
+
+  it("numbers previews and stops in the order they are called", () => {
+    vi.mocked(invoke).mockReturnValue(new Promise(() => undefined));
+    void ttsPreviewPlay("a", 0, 1, () => undefined);
+    void ttsPreviewStop();
+    void ttsPreviewPlay("a", 1, 1, () => undefined);
+    void ttsPreviewStop();
+    const calls = vi.mocked(invoke).mock.calls;
+    expect(calls.map(([command]) => command)).toEqual(["tts_preview_play", "tts_preview_stop", "tts_preview_play", "tts_preview_stop"]);
+    const seqs = calls.map(([, args]) => (args as { seq: number }).seq);
+    expect(seqs.every((seq, i) => seq > (seqs[i - 1] ?? 0))).toBe(true);
   });
 
   it("compares voices with the Tauri command names and arguments", async () => {
@@ -220,6 +269,7 @@ describe("typed model API", () => {
   it("keeps the shared contract fixtures type checked", () => {
     expect(modelFixture).toEqual(models);
     expect(errorFixture).toEqual(apiError);
+    expect(speakersFixture).toEqual(speakers);
     expect(progressFixture).toEqual(progress);
     expect(models[2]?.recommended).toBe(true);
     expect(apiError.kind).toBe("checksum");

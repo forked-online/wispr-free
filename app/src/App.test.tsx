@@ -228,6 +228,18 @@ describe("Home", () => {
     expect(card().getByText("No voice in use. Choose one of those on your phone.")).toBeTruthy();
   });
 
+  it("shows the speaker and the speed that read aloud, also after the hold menu changed them", async () => {
+    const phone = fakePhone({}, { [LITE]: "active", [KOKORO]: "active" });
+    phone.tts = { speed: 1.25, cleanMarkdown: true, speakers: { [KOKORO]: 3 } };
+    render(<App />);
+    await heading("Ready to talk");
+    const card = within(screen.getByRole("region", { name: "Read aloud" }));
+    expect(await card.findByText("Kokoro · Heart · 1.25×")).toBeTruthy();
+    phone.tts = { speed: 2, cleanMarkdown: true, speakers: { [KOKORO]: 99 } };
+    await phone.comeBack();
+    expect(await card.findByText("Kokoro · Speaker53 · 2.0×")).toBeTruthy();
+  });
+
   it("stays ready but offers the battery fix", async () => {
     fakePhone({ vendor: "vivo", batteryUnrestricted: false });
     render(<App />);

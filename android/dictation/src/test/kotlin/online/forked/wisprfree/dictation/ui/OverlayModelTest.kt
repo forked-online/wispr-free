@@ -234,6 +234,40 @@ class OverlayModelTest {
         )
     }
 
+    @Test fun aDownloadedVoiceAddsTheVoiceOptionLast() {
+        assertEquals(menuChoices(aiOn = true) + MenuChoice.Voice, menuChoices(aiOn = true, hasVoices = true))
+        assertEquals(6, menuChoices(aiOn = true, hasVoices = true).size)
+        assertEquals(
+            listOf(MenuChoice.Mode(RewriteMode.Stt), MenuChoice.Model, MenuChoice.Voice),
+            menuChoices(aiOn = false, hasVoices = true),
+        )
+    }
+
+    @Test fun sixOptionsKeepTheirDistanceAndStayOnTheScreen() {
+        val six = List(6) { 200f }
+        for (cx in listOf(90f, 990f)) for (cy in listOf(150 * density, 1100f, height - 150 * density)) {
+            val slots = menuLayout(cx, cy, width, height, density, six)
+            for (i in slots.indices) for (j in i + 1 until slots.size) {
+                val gap = kotlin.math.hypot(slots[i].x - slots[j].x, slots[i].y - slots[j].y)
+                assertTrue("($cx, $cy) $i and $j: ${gap / density} dp", gap >= 56 * density - 0.5f)
+            }
+            slots.forEach {
+                // Half an option, 24 dp, on every side.
+                assertTrue("($cx, $cy) $it", it.x in 24 * density..width - 24 * density)
+                assertTrue("($cx, $cy) $it", it.y in 24 * density..height - 24 * density)
+                assertTrue("label", it.labelX in 100 + margin - 0.01f..width - 100 - margin + 0.01f)
+            }
+        }
+    }
+
+    @Test fun theVoiceColumnHasRoomForSpeedAndPreviewsAndKeepsTheVoiceInUse() {
+        fun voices(count: Int, active: Int) = List(count) { VoiceChoice("$it", "Voice $it", "", it == active) }
+        assertEquals(voices(4, 3), shownVoices(voices(4, 3), 4))
+        assertEquals(listOf("0", "1", "2", "3"), shownVoices(voices(6, 1), 4).map { it.id })
+        assertEquals(listOf("0", "1", "2", "5"), shownVoices(voices(6, 5), 4).map { it.id })
+        assertEquals("none in use", listOf("0", "1", "2", "3"), shownVoices(voices(6, -1), 4).map { it.id })
+    }
+
     @Test fun modelPillNoteShowsTimeAndTesting() {
         assertEquals("0.9 s", modelNote(ModelChoice("a", "A", "bird", testing = false, measuredMs = 900, active = false), "Testing"))
         assertEquals("1.2 s · Testing", modelNote(ModelChoice("a", "A", null, testing = true, measuredMs = 1150, active = false), "Testing"))
