@@ -92,7 +92,7 @@ fn remove_abandoned_temps(dir: &Path, prefix: &str) {
         let ours = name
             .to_string_lossy()
             .strip_prefix(prefix)
-            .is_some_and(|rest| rest.is_empty() || rest.starts_with('.'));
+            .is_some_and(|rest| rest.is_empty() || is_temp_suffix(rest));
         let abandoned = ours
             && entry
                 .metadata()
@@ -106,6 +106,15 @@ fn remove_abandoned_temps(dir: &Path, prefix: &str) {
             let _ = fs::remove_file(entry.path());
         }
     }
+}
+
+/// `.<pid>.<counter>`, as `create_unique_temp` makes it.
+fn is_temp_suffix(suffix: &str) -> bool {
+    let number = |part: &str| !part.is_empty() && part.bytes().all(|byte| byte.is_ascii_digit());
+    suffix
+        .strip_prefix('.')
+        .and_then(|rest| rest.split_once('.'))
+        .is_some_and(|(pid, counter)| number(pid) && number(counter))
 }
 
 fn remove_stale_temp(path: &Path) -> Result<()> {
@@ -246,6 +255,12 @@ mod tests {
             (".tmp-a.json.77.0", true),
             (".tmp-a.json.78.0", false),
             (".tmp-a.jsonl.77.0", true),
+            (".tmp-a.json.backup", true),
+            (".tmp-a.json.77", true),
+            (".tmp-a.json.77.", true),
+            (".tmp-a.json.77.x", true),
+            (".tmp-a.json.+7.0", true),
+            (".tmp-a.json.77.0.1", true),
         ] {
             let file = File::create(dir.path().join(name)).expect("create");
             if stale {
@@ -255,7 +270,17 @@ mod tests {
         atomic_write(&dir.path().join("a.json"), b"x").expect("write");
         assert_eq!(
             names(dir.path()),
-            [".tmp-a.json.78.0", ".tmp-a.jsonl.77.0", "a.json"]
+            [
+                ".tmp-a.json.+7.0",
+                ".tmp-a.json.77",
+                ".tmp-a.json.77.",
+                ".tmp-a.json.77.0.1",
+                ".tmp-a.json.77.x",
+                ".tmp-a.json.78.0",
+                ".tmp-a.json.backup",
+                ".tmp-a.jsonl.77.0",
+                "a.json"
+            ]
         );
     }
 }

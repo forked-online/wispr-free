@@ -59,20 +59,22 @@ impl TtsPreviewGate {
     }
 }
 
-/// Passes on why preview `seq` can't play, after ending the one before it: the UI already shows that
-/// one as stopped and would not stop it again.
-async fn refuse<F: Future<Output = ApiResult<()>>>(
+/// Runs a step of preview `seq`. When it fails, for whatever reason, everything up to `seq` is stopped:
+/// the UI then shows no Stop button, also not for the preview before, which may still be playing.
+async fn attempt<T, F: Future<Output = ApiResult<()>>>(
     gate: &TtsPreviewGate,
     seq: u64,
-    error: ApiError,
+    step: impl Future<Output = ApiResult<T>>,
     stop: impl FnOnce(u64) -> F,
-) -> ApiError {
-    if gate.is_latest(seq) {
+) -> ApiResult<T> {
+    let result = step.await;
+    // A later command has ended or replaced it already.
+    if result.is_err() && gate.is_latest(seq) {
         if let Err(problem) = stop(seq).await {
             eprintln!("Could not stop the last voice preview: {}", problem.message);
         }
     }
-    error
+    result
 }
 
 /// The values come from the WebView.
@@ -100,21 +102,26 @@ pub async fn tts_preview_play(
     if !GATE.play(seq.get()) {
         return Ok(false);
     }
-    let checked = check(speaker_id, speed).and_then(|()| state.installed_voice(&model_id));
-    let voice = match checked {
-        Ok(voice) => voice,
-        Err(error) => {
-            let stop = |seq| platform::tts_preview_stop(&app, seq);
-            return Err(refuse(&GATE, seq.get(), error, stop).await);
-        }
+    let seq = seq.get();
+    let play = async {
+        check(speaker_id, speed)?;
+        let voice = state.installed_voice(&model_id)?;
+        platform::tts_preview_play(&app, seq, voice.id().as_str(), speaker_id, speed).await
     };
-    platform::tts_preview_play(&app, seq.get(), voice.id().as_str(), speaker_id, speed).await
+    attempt(&GATE, seq, play, |seq| {
+        platform::tts_preview_stop(&app, seq)
+    })
+    .await
 }
 
 /// Answers when preview `seq`, whose sound began, was heard or stopped.
 #[tauri::command]
 pub async fn tts_preview_wait(app: AppHandle, seq: NonZeroU64) -> ApiResult<()> {
-    platform::tts_preview_wait(&app, seq.get()).await
+    let seq = seq.get();
+    attempt(&GATE, seq, platform::tts_preview_wait(&app, seq), |seq| {
+        platform::tts_preview_stop(&app, seq)
+    })
+    .await
 }
 
 /// Ends every preview before `seq`.
@@ -153,46 +160,67 @@ mod tests {
         assert!(!gate.stop(4));
     }
 
-    fn refused(gate: &TtsPreviewGate, seq: u64, stopped: ApiResult<()>) -> (ErrorKind, Vec<u64>) {
+    fn error(kind: ErrorKind) -> ApiError {
+        ApiError {
+            kind,
+            message: "test".into(),
+        }
+    }
+
+    /// Runs `step` as preview `seq`; the result, and the stops Kotlin got.
+    fn run(
+        gate: &TtsPreviewGate,
+        seq: u64,
+        step: impl Future<Output = ApiResult<bool>>,
+        stopped: ApiResult<()>,
+    ) -> (Result<bool, ErrorKind>, Vec<u64>) {
         let mut stops = Vec::new();
-        let error = ApiError {
-            kind: ErrorKind::NotInstalled,
-            message: "gone".into(),
-        };
-        let error = tauri::async_runtime::block_on(refuse(gate, seq, error, |seq| {
+        let result = tauri::async_runtime::block_on(attempt(gate, seq, step, |seq| {
             stops.push(seq);
             async { stopped }
         }));
-        (error.kind, stops)
+        (result.map_err(|error| error.kind), stops)
     }
 
+    /// Refused here, or lost on the way to Kotlin: speaker A must not go on without a Stop button.
     #[test]
-    fn a_preview_that_cannot_play_ends_the_one_before() {
+    fn a_preview_that_fails_ends_the_one_before() {
         let gate = TtsPreviewGate::new();
         assert!(gate.play(1), "speaker A");
-        assert!(gate.play(2), "speaker B, whose voice was deleted");
-        assert_eq!(
-            refused(&gate, 2, Ok(())),
-            (ErrorKind::NotInstalled, vec![2])
-        );
-        let failed = Err(ApiError {
-            kind: ErrorKind::Internal,
-            message: "no service".into(),
-        });
-        assert!(gate.play(3));
-        assert_eq!(
-            refused(&gate, 3, failed),
-            (ErrorKind::NotInstalled, vec![3])
-        );
+        for (seq, kind, stopped) in [
+            (2, ErrorKind::NotInstalled, Ok(())),
+            (3, ErrorKind::Internal, Ok(())),
+            (4, ErrorKind::NotInstalled, Err(error(ErrorKind::Internal))),
+        ] {
+            assert!(gate.play(seq));
+            let step = async { Err(error(kind)) };
+            assert_eq!(run(&gate, seq, step, stopped), (Err(kind), vec![seq]));
+        }
     }
 
     #[test]
-    fn a_refused_preview_leaves_a_later_command_alone() {
+    fn a_failed_preview_leaves_a_later_command_alone() {
         let gate = TtsPreviewGate::new();
         assert!(gate.play(1));
         assert!(gate.play(2));
-        assert!(gate.play(3), "speaker C came while B was checked");
-        assert_eq!(refused(&gate, 2, Ok(())), (ErrorKind::NotInstalled, vec![]));
+        let overtaken = async {
+            assert!(gate.play(3), "speaker C comes while B is on its way");
+            Err(error(ErrorKind::Internal))
+        };
+        assert_eq!(
+            run(&gate, 2, overtaken, Ok(())),
+            (Err(ErrorKind::Internal), vec![])
+        );
+    }
+
+    #[test]
+    fn a_preview_that_works_stops_nothing() {
+        let gate = TtsPreviewGate::new();
+        assert!(gate.play(1));
+        for started in [true, false] {
+            let step = async { Ok(started) };
+            assert_eq!(run(&gate, 1, step, Ok(())), (Ok(started), vec![]));
+        }
     }
 
     #[test]
