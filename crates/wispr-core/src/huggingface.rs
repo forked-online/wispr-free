@@ -575,19 +575,42 @@ fn slug(prefix: &str, name: &str) -> String {
     slug
 }
 
+/// Hex digits of the hash that tells apart ids whose readable part is not exact.
+const ID_HASH_CHARS: usize = 8;
+
 /// The id of the model a link adds: `model_id`, or, for a link to one TinyASR pack of many,
-/// one with the owner and the pack, which is never cut off before the repo's name is.
+/// one with the owner and the pack ("hf-telegrammessenger-tinyasr-fr-de"). When the pack's name
+/// had to be changed or anything cut to fit, a hash of the real names follows, so that "fr_de"
+/// is not taken for "fr-de".
 pub fn link_id(link: &Link) -> Result<ModelId, Problem> {
     let Some(stem) = linked_pack(link) else {
         return model_id(&link.repo);
     };
-    let mut id = slug("hf-", &format!("{}/{}", link.owner, link.repo));
-    let pack = slug("-", stem);
-    id.truncate(MAX_ID_BYTES.saturating_sub(pack.len()).max("hf".len()));
-    let id = format!("{}{pack}", id.trim_end_matches('-'));
-    // Only ASCII above, so any cut is a character boundary.
-    let id: String = id.chars().take(MAX_ID_BYTES).collect();
-    ModelId::try_from(id.trim_end_matches('-').to_owned()).map_err(|_| Problem::BadLink)
+    let mut repo = slug("hf-", &format!("{}/{}", link.owner, link.repo));
+    let mut pack = slug("-", stem);
+    let exact = pack.strip_prefix('-') == Some(stem) && !stem.ends_with('-');
+    let whole = format!("{}{pack}", repo.trim_end_matches('-'));
+    if exact && whole.len() <= MAX_ID_BYTES {
+        return ModelId::try_from(whole).map_err(|_| Problem::BadLink);
+    }
+    // By stem, not file name: the zipped and the plain file are the same pack.
+    let dir = link.dir.as_deref().unwrap_or_default();
+    let mut hash = sha256_hex(format!("{}/{}/{dir}/{stem}", link.owner, link.repo).as_bytes());
+    hash.truncate(ID_HASH_CHARS);
+    // The pack says more than the repo, so the repo is cut first. Slugs are ASCII.
+    let room = MAX_ID_BYTES - ID_HASH_CHARS - 1;
+    pack.truncate(room - "hf".len());
+    let pack = pack.trim_end_matches('-');
+    repo.truncate(room - pack.len());
+    let id = format!("{}{pack}-{hash}", repo.trim_end_matches('-'));
+    ModelId::try_from(id).map_err(|_| Problem::BadLink)
+}
+
+fn sha256_hex(bytes: &[u8]) -> String {
+    Sha256::digest(bytes)
+        .iter()
+        .map(|byte| format!("{byte:02x}"))
+        .collect()
 }
 
 /// The sha256 of a file fetched at Check; its size must be the one the tree gave.
@@ -600,10 +623,7 @@ pub fn verify_prefetched(bytes: &[u8], expected: u64) -> Result<String, Problem>
             "file size differs from the tree".into(),
         ));
     }
-    Ok(Sha256::digest(bytes)
-        .iter()
-        .map(|byte| format!("{byte:02x}"))
-        .collect())
+    Ok(sha256_hex(bytes))
 }
 
 /// The repo name without the "sherpa-onnx-" prefix most such repos share, cut to 40 characters
@@ -1332,10 +1352,43 @@ mod tests {
             build_entry(&link, &info, &detected).expect("entry")
         };
         let (french, japanese) = (entry("fr-de"), entry("ja"));
-        assert!(french.id().as_str().ends_with("-fr-de"));
+        assert!(french.id().as_str().contains("-fr-de-"));
         assert_ne!(french.id(), japanese.id());
         assert!(french.name().is_some_and(|name| name.ends_with(" fr-de")));
         entry(&"x".repeat(100));
+    }
+
+    #[test]
+    fn sibling_tinyasr_packs_never_share_an_id() {
+        let id = |file: &str| {
+            link_id(&tinyasr_link(&format!("/blob/main/models/{file}")))
+                .expect("id")
+                .to_string()
+        };
+        assert_eq!(id("fr-de.tzf.gz"), "hf-telegrammessenger-tinyasr-fr-de");
+        let long = "x".repeat(70);
+        let stems = [
+            "fr-de".to_owned(),
+            "fr_de".into(),
+            "fr.de".into(),
+            "fr--de".into(),
+            "FR-DE".into(),
+            "fr-de-".into(),
+            "-fr-de".into(),
+            "_".into(),
+            "__".into(),
+            format!("{long}a"),
+            format!("{long}b"),
+        ];
+        let ids: Vec<String> = stems.iter().map(|s| id(&format!("{s}.tzf.gz"))).collect();
+        for (at, one) in ids.iter().enumerate() {
+            assert!(one.starts_with("hf-") && one.len() <= 64, "{one}");
+            assert!(!ids[..at].contains(one), "{one} twice, for {}", stems[at]);
+        }
+        // The zipped and the plain file are the same pack.
+        for stem in &stems {
+            assert_eq!(id(&format!("{stem}.tzf")), id(&format!("{stem}.tzf.gz")));
+        }
     }
 
     #[test]
@@ -1358,6 +1411,8 @@ mod tests {
             })
         };
         assert_eq!(check("fr-de.tzf.gz"), Err(Problem::AlreadyAdded));
+        // The listing has no such file, so it gets past the "already added" check only.
+        assert_eq!(check("fr_de.tzf.gz"), Err(Problem::NoEngine));
         let entry = check("ja.tzf.gz").expect("another pack");
         assert_eq!(entry.id().as_str(), "hf-telegrammessenger-tinyasr-ja");
     }

@@ -3,9 +3,9 @@ use crate::manifest::{Engine, ModelEntry, ModelKind};
 use crate::store::ModelStore;
 use crate::transcribe::Transcriber;
 use crate::{CoreError, Result};
-use flate2::read::GzDecoder;
+use flate2::bufread::GzDecoder;
 use std::fs::File;
-use std::io::Read;
+use std::io::{BufRead, BufReader, Read};
 use std::num::NonZeroU8;
 use std::panic::{catch_unwind, AssertUnwindSafe};
 use std::path::Path;
@@ -113,15 +113,24 @@ fn guarded<T>(body: impl FnOnce() -> T) -> Result<T> {
 /// A model file, unzipped if it is a `.gz`, that is at most `max_bytes` once unzipped.
 fn read_model_bytes(path: &Path, max_bytes: u64) -> Result<Vec<u8>> {
     let name = path.file_name().unwrap_or_default().to_string_lossy();
+    let damaged = || failed(format!("{name} is damaged"));
     let too_large = || failed(format!("{name} is too large (over {max_bytes} bytes)"));
     let file = File::open(path)?;
     let limit = max_bytes.saturating_add(1);
     let mut bytes = Vec::new();
     if name.ends_with(".gz") {
-        GzDecoder::new(file)
+        let mut decoder = GzDecoder::new(BufReader::new(file));
+        decoder
+            .by_ref()
             .take(limit)
             .read_to_end(&mut bytes)
-            .map_err(|_| failed(format!("{name} is damaged")))?;
+            .map_err(|_| damaged())?;
+        // The decoder stops after the first gzip member and says nothing about what follows.
+        // At the limit it hasn't reached that end yet; the size check below refuses the file.
+        let complete = u64::try_from(bytes.len()).is_ok_and(|len| len <= max_bytes);
+        if complete && !decoder.into_inner().fill_buf()?.is_empty() {
+            return Err(damaged());
+        }
     } else {
         if file.metadata()?.len() > max_bytes {
             return Err(too_large());
@@ -277,6 +286,30 @@ mod tests {
             read_model_bytes(&dir.path().join("none.gz"), 1024),
             Err(CoreError::Io(_))
         ));
+    }
+
+    #[test]
+    fn anything_after_the_first_gzip_member_is_damage() {
+        let dir = tempfile::tempdir().unwrap();
+        let path = dir.path().join("a.tzf.gz");
+        let good = gz(b"12345678");
+        let mut damaged_second = good.clone();
+        let at = damaged_second.len() - 8;
+        damaged_second[at] ^= 0xff;
+        for tail in [&b"garbage"[..], &[0], &damaged_second, &good[..5], &good] {
+            std::fs::write(&path, [&good, tail].concat()).unwrap();
+            let message = refusal(&path, 1024);
+            assert!(message.contains("damaged"), "{message}");
+        }
+        // Past the first read of the buffer, too.
+        let noise: Vec<u8> = (0..100_000u32)
+            .map(|i| (i.wrapping_mul(2_654_435_761) >> 24) as u8)
+            .collect();
+        let large = gz(&noise);
+        std::fs::write(&path, &large).unwrap();
+        assert_eq!(read_model_bytes(&path, 100_000).unwrap(), noise);
+        std::fs::write(&path, [&large[..], b"x"].concat()).unwrap();
+        assert!(refusal(&path, 100_000).contains("damaged"));
     }
 
     #[test]

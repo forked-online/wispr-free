@@ -25,6 +25,8 @@ const CATALOG_FILE: &str = "catalog.json";
 pub struct ModelView {
     id: String,
     kind: ModelKind,
+    /// The engine type, as in models.json.
+    engine: String,
     tier: Tier,
     status: Status,
     /// The display name for a model outside the bundled list.
@@ -276,6 +278,13 @@ fn size_bytes(entry: &ModelEntry) -> Option<u64> {
         .try_fold(0u64, |sum, file| sum.checked_add(file.size_bytes()))
 }
 
+/// The `type` of an engine in models.json.
+fn engine_type(entry: &ModelEntry) -> CoreResult<String> {
+    let engine = serde_json::to_value(entry.engine())
+        .map_err(|error| CoreError::InvalidManifest(error.to_string()))?;
+    Ok(engine["type"].as_str().unwrap_or_default().to_owned())
+}
+
 fn list_models_at(
     root: &std::path::Path,
     manifest: &ModelManifest,
@@ -336,6 +345,7 @@ fn list_models_at(
             Ok(ModelView {
                 id: entry.id().to_string(),
                 kind: entry.kind(),
+                engine: engine_type(own.unwrap_or(entry))?,
                 tier: entry.tier(),
                 status: entry.status(),
                 name: entry
@@ -434,13 +444,13 @@ pub enum HfCheck {
 }
 
 fn hf_preview(entry: &ModelEntry) -> CoreResult<HfPreview> {
-    let engine = serde_json::to_value(entry.engine())
-        .map_err(|error| CoreError::InvalidManifest(error.to_string()))?;
+    let engine = engine_type(entry)?;
     Ok(HfPreview {
         kind: entry.kind(),
         model: ModelView {
             id: entry.id().to_string(),
             kind: entry.kind(),
+            engine: engine.clone(),
             tier: entry.tier(),
             status: entry.status(),
             name: entry.name().map(str::to_owned),
@@ -461,7 +471,7 @@ fn hf_preview(entry: &ModelEntry) -> CoreResult<HfPreview> {
             .strip_suffix(" on Hugging Face")
             .unwrap_or(entry.attribution())
             .to_owned(),
-        engine: engine["type"].as_str().unwrap_or_default().to_owned(),
+        engine,
         files: entry
             .files()
             .iter()

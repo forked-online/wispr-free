@@ -1072,7 +1072,7 @@ describe("speech to text and text to speech", () => {
 
 describe("adding a model from Hugging Face", () => {
   const user: ModelView = {
-    id: "hf-sherpa-onnx-nemo-parakeet-tdt-0-6b-v3-int8", kind: "stt", tier: "standard", status: "testing",
+    id: "hf-sherpa-onnx-nemo-parakeet-tdt-0-6b-v3-int8", kind: "stt", engine: "nemo-transducer", tier: "standard", status: "testing",
     name: "sherpa-onnx-nemo-parakeet-tdt-0.6b-v3-int8", languages: ["und"], license: "unknown",
     attribution: "csukuangfj/sherpa-onnx-nemo-parakeet-tdt-0.6b-v3-int8 on Hugging Face",
     sizeBytes: 671607391, state: "notDownloaded", recommended: false, inCatalog: false,
@@ -1157,7 +1157,7 @@ describe("adding a model from Hugging Face", () => {
   });
 
   it("previews a voice, and says so when it is not the kind being looked at", async () => {
-    const voice: ModelView = { ...user, id: "hf-kokoro", kind: "tts", name: "kokoro-int8", sizeBytes: 148e6 };
+    const voice: ModelView = { ...user, id: "hf-kokoro", kind: "tts", engine: "kokoro", name: "kokoro-int8", sizeBytes: 148e6 };
     await openForm();
     vi.mocked(api.checkHfModel).mockResolvedValue({
       preview: { ...preview, kind: "tts", model: voice, engine: "kokoro" },

@@ -34,6 +34,15 @@ describe("what a model needs in memory", () => {
     expect(memoryNeed(model, 2e9)).toEqual({ bytes: 400e6, measured: false, warn: false });
   });
 
+  it("counts a TinyASR model as more than its zipped files until it is measured", () => {
+    const tiny: ModelView = (modelFixture as ModelView[]).find(({ id }) => id === "tinyasr-en-es-it-pt")!;
+    expect(memoryNeed(tiny, 100e6)).toEqual({ bytes: 180e6, measured: false, warn: true });
+    expect(memoryNeed({ ...tiny, sizeBytes: 200e6 }, 300e6)).toEqual({ bytes: 200e6, measured: false, warn: false });
+    expect(memoryNeed({ ...tiny, peakBytes: 90e6 }, 100e6)).toEqual({ bytes: 90e6, measured: true, warn: false });
+    // One added from Hugging Face has another id.
+    expect(memoryNeed({ ...tiny, id: "hf-telegrammessenger-tinyasr-fr-de" }, 100e6).warn).toBe(true);
+  });
+
   it("warns only when the need is above known free RAM", () => {
     expect(memoryNeed(model, 300e6).warn).toBe(true);
     expect(memoryNeed({ ...model, peakBytes: 500e6 }, 450e6).warn).toBe(true);

@@ -12,6 +12,8 @@ export type ModelKind = "stt" | "tts";
 export interface ModelView {
   id: string;
   kind: ModelKind;
+  /** The engine type, as in models.json. */
+  engine: string;
   tier: Tier;
   status: ModelStatus;
   /** The list's display name; the app's own words in copy.ts win over it. */

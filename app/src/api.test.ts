@@ -19,67 +19,67 @@ import speakersFixture from "../fixtures/tts-speakers.json";
 
 const models = [
   {
-    id: "parakeet-tdt-0-6b-v2-int8", kind: "stt", tier: "high", status: "stable", languages: ["en"], license: "CC-BY-4.0",
+    id: "parakeet-tdt-0-6b-v2-int8", kind: "stt", engine: "nemo-transducer", tier: "high", status: "stable", languages: ["en"], license: "CC-BY-4.0",
     attribution: "NVIDIA Parakeet TDT 0.6B v2, CC-BY-4.0 (https://huggingface.co/nvidia/parakeet-tdt-0.6b-v2), converted to ONNX and int8-quantized by k2-fsa/sherpa-onnx.",
     sizeBytes: 661288526, state: "notDownloaded", recommended: false, inCatalog: true,
   },
   {
-    id: "parakeet-tdt-110m-int8", kind: "stt", tier: "standard", status: "stable", languages: ["en"], license: "CC-BY-4.0",
+    id: "parakeet-tdt-110m-int8", kind: "stt", engine: "nemo-transducer", tier: "standard", status: "stable", languages: ["en"], license: "CC-BY-4.0",
     attribution: "NVIDIA Parakeet TDT 110M, CC-BY-4.0 (https://huggingface.co/nvidia/parakeet-tdt_ctc-110m), converted to ONNX and int8-quantized by k2-fsa/sherpa-onnx.",
     sizeBytes: 136490421, state: "notDownloaded", recommended: false, inCatalog: true,
   },
   {
-    id: "moonshine-tiny-en-v2", kind: "stt", tier: "lite", status: "stable", languages: ["en"], license: "MIT",
+    id: "moonshine-tiny-en-v2", kind: "stt", engine: "moonshine-v2", tier: "lite", status: "stable", languages: ["en"], license: "MIT",
     attribution: "Moonshine tiny-en by Useful Sensors, Inc. (dba Moonshine AI), MIT.",
     sizeBytes: 44243206, state: "notDownloaded", recommended: true, inCatalog: true,
   },
   {
-    id: "indicconformer-hi-ctc-int8", kind: "stt", tier: "standard", status: "testing", languages: ["hi"], license: "MIT",
+    id: "indicconformer-hi-ctc-int8", kind: "stt", engine: "nemo-ctc", tier: "standard", status: "testing", languages: ["hi"], license: "MIT",
     attribution: "IndicConformer Hindi by AI4Bharat, MIT, Copyright (c) AI4Bharat. NeMo CTC converted to sherpa-onnx int8 by daxpatel235 (https://huggingface.co/daxpatel235/sherpa-onnx-indicconformer-hi-ctc-int8).",
     sizeBytes: 137509939, state: "notDownloaded", recommended: false, inCatalog: true,
   },
   {
-    id: "indicconformer-ta-ctc-int8", kind: "stt", tier: "standard", status: "testing", languages: ["ta"], license: "MIT",
+    id: "indicconformer-ta-ctc-int8", kind: "stt", engine: "nemo-ctc", tier: "standard", status: "testing", languages: ["ta"], license: "MIT",
     attribution: "IndicConformer Tamil by AI4Bharat, MIT (https://huggingface.co/ai4bharat/indicconformer_stt_ta_hybrid_ctc_rnnt_large). NeMo CTC converted to sherpa-onnx int8 by csndhanasekar (https://huggingface.co/csndhanasekar/sherpa-onnx-indicconformer-ta-int8).",
     sizeBytes: 137567017, state: "notDownloaded", recommended: false, inCatalog: true,
   },
   {
-    id: "omnilingual-asr-300m-ctc-int8", kind: "stt", tier: "high", status: "testing", languages: ["en", "hi", "ta", "te", "kn", "ml", "bn", "mr", "gu", "pa", "or", "as", "ur"], license: "Apache-2.0",
+    id: "omnilingual-asr-300m-ctc-int8", kind: "stt", engine: "omnilingual-ctc", tier: "high", status: "testing", languages: ["en", "hi", "ta", "te", "kn", "ml", "bn", "mr", "gu", "pa", "or", "as", "ur"], license: "Apache-2.0",
     attribution: "Omnilingual ASR CTC 300M by Meta, Apache-2.0 (https://github.com/facebookresearch/omnilingual-asr), converted to ONNX and int8-quantized by k2-fsa/sherpa-onnx.",
     sizeBytes: 365438543, state: "notDownloaded", recommended: false, inCatalog: true,
   },
   {
-    id: "supertonic-tts-int8", kind: "tts", tier: "standard", status: "stable", languages: ["en"], license: "OpenRAIL-M",
+    id: "supertonic-tts-int8", kind: "tts", engine: "supertonic", tier: "standard", status: "stable", languages: ["en"], license: "OpenRAIL-M",
     attribution: "Supertonic TTS by Supertone Inc. (https://huggingface.co/Supertone/supertonic), model weights under OpenRAIL-M, sample code under MIT, int8 ONNX packaged by k2-fsa/sherpa-onnx.",
     sizeBytes: 96404644, state: "notDownloaded", recommended: true, inCatalog: true,
   },
   {
-    id: "supertonic-3-tts-int8", kind: "tts", tier: "high", status: "testing", languages: ["en"], license: "OpenRAIL-M",
+    id: "supertonic-3-tts-int8", kind: "tts", engine: "supertonic", tier: "high", status: "testing", languages: ["en"], license: "OpenRAIL-M",
     attribution: "Supertonic 3 TTS by Supertone Inc. (https://huggingface.co/Supertone/supertonic-3), model weights under OpenRAIL-M, sample code under MIT, int8 ONNX packaged by k2-fsa/sherpa-onnx.",
     sizeBytes: 145295768, state: "notDownloaded", recommended: false, inCatalog: true,
   },
   {
-    id: "kokoro-int8-en-v1-0", kind: "tts", tier: "high", status: "testing", languages: ["en"], license: "Apache-2.0",
+    id: "kokoro-int8-en-v1-0", kind: "tts", engine: "kokoro", tier: "high", status: "testing", languages: ["en"], license: "Apache-2.0",
     attribution: "Kokoro-82M by hexgrad, Apache-2.0 (https://huggingface.co/hexgrad/Kokoro-82M), converted to int8 ONNX with US English lexicon by k2-fsa/sherpa-onnx.",
     sizeBytes: 148419067, state: "notDownloaded", recommended: false, inCatalog: true,
   },
   {
-    id: "tinyasr-en-es-it-pt", kind: "stt", tier: "lite", status: "testing", languages: ["en", "es", "it", "pt"], license: "Apache-2.0",
+    id: "tinyasr-en-es-it-pt", kind: "stt", engine: "tiny-asr", tier: "lite", status: "testing", languages: ["en", "es", "it", "pt"], license: "Apache-2.0",
     attribution: "TinyASR and tinylid by Telegram, Apache-2.0 (https://huggingface.co/TelegramMessenger/TinyASR). Speech detection: Silero VAD by the Silero Team, MIT (https://github.com/snakers4/silero-vad).",
     sizeBytes: 38016698, state: "notDownloaded", recommended: false, inCatalog: true,
   },
   {
-    id: "tinyasr-hi-mr-ur", kind: "stt", tier: "lite", status: "testing", languages: ["hi", "mr", "ur"], license: "Apache-2.0",
+    id: "tinyasr-hi-mr-ur", kind: "stt", engine: "tiny-asr", tier: "lite", status: "testing", languages: ["hi", "mr", "ur"], license: "Apache-2.0",
     attribution: "TinyASR and tinylid by Telegram, Apache-2.0 (https://huggingface.co/TelegramMessenger/TinyASR). Speech detection: Silero VAD by the Silero Team, MIT (https://github.com/snakers4/silero-vad).",
     sizeBytes: 37660439, state: "notDownloaded", recommended: false, inCatalog: true,
   },
   {
-    id: "tinyasr-ta-te-kn-ml", kind: "stt", tier: "lite", status: "testing", languages: ["ta", "te", "kn", "ml"], license: "Apache-2.0",
+    id: "tinyasr-ta-te-kn-ml", kind: "stt", engine: "tiny-asr", tier: "lite", status: "testing", languages: ["ta", "te", "kn", "ml"], license: "Apache-2.0",
     attribution: "TinyASR and tinylid by Telegram, Apache-2.0 (https://huggingface.co/TelegramMessenger/TinyASR). Speech detection: Silero VAD by the Silero Team, MIT (https://github.com/snakers4/silero-vad).",
     sizeBytes: 44564251, state: "notDownloaded", recommended: false, inCatalog: true,
   },
   {
-    id: "tinyasr-gu-bn-pa-si-or-as", kind: "stt", tier: "lite", status: "testing", languages: ["gu", "bn", "pa", "si", "or", "as"], license: "Apache-2.0",
+    id: "tinyasr-gu-bn-pa-si-or-as", kind: "stt", engine: "tiny-asr", tier: "lite", status: "testing", languages: ["gu", "bn", "pa", "si", "or", "as"], license: "Apache-2.0",
     attribution: "TinyASR and tinylid by Telegram, Apache-2.0 (https://huggingface.co/TelegramMessenger/TinyASR). Speech detection: Silero VAD by the Silero Team, MIT (https://github.com/snakers4/silero-vad).",
     sizeBytes: 44105650, state: "notDownloaded", recommended: false, inCatalog: true,
   },
