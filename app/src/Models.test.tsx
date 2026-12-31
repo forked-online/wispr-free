@@ -107,16 +107,16 @@ describe("the model library", () => {
     const shown = () => screen.getAllByRole("article").map((article) => within(article).getByRole("heading").textContent);
     const filter = within(screen.getByRole("group", { name: "Language" }));
     expect(filter.getByRole("button", { name: "All languages" }).getAttribute("aria-pressed")).toBe("true");
-    expect(shown()).toHaveLength(6);
+    expect(shown()).toHaveLength(10);
     fireEvent.click(filter.getByRole("button", { name: "Hindi" }));
     expect(filter.getByRole("button", { name: "Hindi" }).getAttribute("aria-pressed")).toBe("true");
-    expect(shown()).toEqual(["Hindi", "Many languages"]);
+    expect(shown()).toEqual(["Hindi", "Many languages", "TinyASR Hindi"]);
     fireEvent.click(filter.getByRole("button", { name: "Tamil" }));
-    expect(shown()).toEqual(["Tamil", "Many languages"]);
+    expect(shown()).toEqual(["Tamil", "Many languages", "TinyASR South Indian"]);
     fireEvent.click(filter.getByRole("button", { name: "English" }));
-    expect(shown()).toEqual(["Most accurate", "Balanced", "Light", "Many languages"]);
+    expect(shown()).toEqual(["Most accurate", "Balanced", "Light", "Many languages", "TinyASR English"]);
     fireEvent.click(filter.getByRole("button", { name: "All languages" }));
-    expect(shown()).toHaveLength(6);
+    expect(shown()).toHaveLength(10);
   });
 
   it("asks before deleting the active model and does not switch to another", async () => {
@@ -345,7 +345,7 @@ describe("the model tabs", () => {
     fireEvent.click(screen.getByRole("button", { name: "Refresh" }));
     expect(await screen.findByText(/Couldn’t refresh/)).toBeTruthy();
     expect(api.refreshCatalog).toHaveBeenCalledTimes(2);
-    expect(headings()).toHaveLength(6);
+    expect(headings()).toHaveLength(10);
   });
 });
 
@@ -952,7 +952,7 @@ describe("speech to text and text to speech", () => {
   it("starts with speech to text and shows only the chosen kind", async () => {
     await openModels({ [LITE]: "active", [VOICE]: "active", [KOKORO]: "ready" });
     expect(kind("Speech to text").getAttribute("aria-pressed")).toBe("true");
-    expect(headings()).toHaveLength(6);
+    expect(headings()).toHaveLength(10);
     showVoices();
     expect(kind("Speech to text").getAttribute("aria-pressed")).toBe("false");
     expect(kind("Text to speech").getAttribute("aria-pressed")).toBe("true");
@@ -983,7 +983,7 @@ describe("speech to text and text to speech", () => {
     expect(headings()).toHaveLength(3);
     expect(screen.queryByRole("group", { name: "Language" })).toBeNull();
     fireEvent.click(kind("Speech to text"));
-    expect(headings()).toHaveLength(6);
+    expect(headings()).toHaveLength(10);
   });
 
   it("says what deleting the voice in use stops", async () => {
@@ -1125,7 +1125,7 @@ describe("adding a model from Hugging Face", () => {
     ["noEngine", /no speech model we can run/i],
     ["missingLexicon", /needs an English lexicon file/i],
     ["trainingWeights", /These are training weights, not a ready-to-run model.*Find models that work.*sherpa-onnx version/i],
-    ["severalModels", /several models; link to one folder/],
+    ["severalModels", /several models; link to one folder, or to one \.tzf\.gz file/],
     ["tooLarge", /too large/i],
     ["offline", /couldn’t reach Hugging Face/i],
     ["alreadyAdded", /already added/i],
@@ -1138,8 +1138,22 @@ describe("adding a model from Hugging Face", () => {
     expect(screen.queryByText("Added by you")).toBeNull();
   });
 
-  it("names the Whisper, Supertonic and Kokoro engines", () => {
-    expect(["whisper", "supertonic", "kokoro"].map(engineName)).toEqual(["Whisper", "Supertonic", "Kokoro"]);
+  it("says which languages each bundled TinyASR pack knows", () => {
+    for (const [id, languages] of [
+      ["tinyasr-en-es-it-pt", ["English", "Spanish", "Italian", "Portuguese"]],
+      ["tinyasr-hi-mr-ur", ["Hindi", "Marathi", "Urdu"]],
+      ["tinyasr-ta-te-kn-ml", ["Tamil", "Telugu", "Kannada", "Malayalam"]],
+      ["tinyasr-gu-bn-pa-si-or-as", ["Gujarati", "Bengali", "Punjabi", "Sinhala", "Odia", "Assamese"]],
+    ] as const) {
+      const { exactName, description } = modelInfo({ ...user, id, kind: "stt" });
+      expect(exactName).toContain("TinyASR");
+      for (const language of languages) expect(description).toContain(language);
+      expect(description).toContain("Still being tested on phones.");
+    }
+  });
+
+  it("names the Whisper, Supertonic, Kokoro and TinyASR engines", () => {
+    expect(["whisper", "supertonic", "kokoro", "tiny-asr"].map(engineName)).toEqual(["Whisper", "Supertonic", "Kokoro", "TinyASR"]);
   });
 
   it("previews a voice, and says so when it is not the kind being looked at", async () => {

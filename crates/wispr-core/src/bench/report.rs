@@ -35,7 +35,8 @@ pub struct Summary {
     pub repeat: u8,
     pub unix_time: u64,
     pub build_profile: &'static str,
-    pub sherpa_version: &'static str,
+    /// `None` for a model that runs in another engine.
+    pub sherpa_version: Option<&'static str>,
     pub load_ms: f64,
     pub peak_rss_mb: Option<f64>,
     pub medium_p50_ms: Option<f64>,

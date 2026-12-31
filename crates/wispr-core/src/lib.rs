@@ -24,6 +24,8 @@ pub mod store;
 #[cfg(feature = "sherpa")]
 mod supertonic_text;
 pub mod text;
+#[cfg(feature = "tinyasr")]
+pub mod tinyasr_stt;
 pub mod transcribe;
 pub mod tts_compare;
 pub mod tts_prefs;

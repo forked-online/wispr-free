@@ -16,10 +16,11 @@ use wispr_core::{
         },
         wer::word_errors,
     },
-    manifest::{ModelId, ModelManifest},
+    manifest::{Engine, ModelId, ModelManifest},
     sherpa::SherpaTranscriber,
     store::ModelStore,
-    transcribe::Session,
+    tinyasr_stt::TinyAsrTranscriber,
+    transcribe::{Session, Transcriber},
     CoreError,
 };
 
@@ -129,7 +130,12 @@ fn run() -> wispr_core::Result<()> {
         .ok_or_else(|| CoreError::UnknownModel(options.model.clone()))?;
     let store = ModelStore::new(&options.models_root);
     let load_start = Instant::now();
-    let transcriber = SherpaTranscriber::load(&store, entry, options.threads)?;
+    let is_tinyasr = matches!(entry.engine(), Engine::TinyAsr { .. });
+    let transcriber: Box<dyn Transcriber> = if is_tinyasr {
+        Box::new(TinyAsrTranscriber::load(&store, entry, options.threads)?)
+    } else {
+        Box::new(SherpaTranscriber::load(&store, entry, options.threads)?)
+    };
     let load_ms = load_start.elapsed().as_secs_f64() * 1000.0;
     let session = Session::new(transcriber);
     let clips = load_clips(&options.clips)?;
@@ -222,7 +228,7 @@ fn run() -> wispr_core::Result<()> {
         } else {
             "release"
         },
-        sherpa_version: SHERPA_VERSION,
+        sherpa_version: (!is_tinyasr).then_some(SHERPA_VERSION),
         load_ms,
         peak_rss_mb,
         medium_p50_ms,

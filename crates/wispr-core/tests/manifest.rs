@@ -380,7 +380,7 @@ fn recommend_never_picks_a_testing_model() {
 }
 
 #[test]
-fn bundled_testing_models_are_the_indian_language_ones_and_the_larger_voices() {
+fn bundled_testing_models_are_the_indian_language_ones_tinyasr_and_the_larger_voices() {
     let manifest = ModelManifest::bundled().expect("bundled manifest is valid");
     let testing: Vec<(&str, &[String])> = manifest
         .models()
@@ -395,7 +395,11 @@ fn bundled_testing_models_are_the_indian_language_ones_and_the_larger_voices() {
             "indicconformer-ta-ctc-int8",
             "omnilingual-asr-300m-ctc-int8",
             "supertonic-3-tts-int8",
-            "kokoro-int8-en-v1-0"
+            "kokoro-int8-en-v1-0",
+            "tinyasr-en-es-it-pt",
+            "tinyasr-hi-mr-ur",
+            "tinyasr-ta-te-kn-ml",
+            "tinyasr-gu-bn-pa-si-or-as"
         ]
     );
     assert_eq!(testing[0].1, ["hi"]);
@@ -518,6 +522,22 @@ fn bundled_models_all_have_a_name_and_the_dictation_ones_an_icon() {
             ("supertonic-tts-int8", None, Some("Supertonic")),
             ("supertonic-3-tts-int8", None, Some("Supertonic 3")),
             ("kokoro-int8-en-v1-0", None, Some("Kokoro")),
+            (
+                "tinyasr-en-es-it-pt",
+                Some(Icon::Globe),
+                Some("TinyASR English")
+            ),
+            ("tinyasr-hi-mr-ur", Some(Icon::Deva), Some("TinyASR Hindi")),
+            (
+                "tinyasr-ta-te-kn-ml",
+                Some(Icon::Tamil),
+                Some("TinyASR South Indian")
+            ),
+            (
+                "tinyasr-gu-bn-pa-si-or-as",
+                Some(Icon::Globe),
+                Some("TinyASR Indic")
+            ),
         ]
     );
 }
@@ -685,10 +705,138 @@ fn parses_and_round_trips_supertonic_and_kokoro_tts_engines() {
     assert!(err.to_string().contains("engine"), "{err}");
 }
 
+fn tinyasr_entry(lid: Option<&str>) -> serde_json::Value {
+    let mut engine = serde_json::json!({
+        "type": "tiny-asr", "model": "fr-de.tzf.gz", "vad": "silero_vad.onnx.gz"
+    });
+    let mut names = vec!["fr-de.tzf.gz", "silero_vad.onnx.gz"];
+    if let Some(lid) = lid {
+        engine["lid"] = serde_json::json!(lid);
+        names.push(lid);
+    }
+    entry(
+        "tinyasr-fr-de",
+        engine,
+        names
+            .into_iter()
+            .map(|name| file(name, &format!("https://huggingface.co/example/model/resolve/0123456789abcdef0123456789abcdef01234567/models/{name}"), 1024))
+            .collect(),
+    )
+}
+
+#[test]
+fn parses_and_round_trips_tinyasr_with_and_without_language_detection() {
+    for lid in [Some("tinylid.bin.gz"), None] {
+        let parsed =
+            ModelManifest::parse(&manifest_with(tinyasr_entry(lid))).expect("tiny-asr parses");
+        assert_eq!(parsed.models()[0].kind(), ModelKind::Stt);
+        match parsed.models()[0].engine() {
+            Engine::TinyAsr {
+                model,
+                vad,
+                lid: got,
+            } => {
+                assert_eq!(model.as_str(), "fr-de.tzf.gz");
+                assert_eq!(vad.as_str(), "silero_vad.onnx.gz");
+                assert_eq!(got.as_ref().map(|name| name.as_str()), lid);
+            }
+            engine => panic!("not tiny-asr: {engine:?}"),
+        }
+        let json = parsed.to_json().expect("serialize");
+        assert_eq!(json.contains("\"lid\""), lid.is_some());
+        assert_eq!(ModelManifest::parse(&json).expect("round trip"), parsed);
+    }
+}
+
+#[test]
+fn every_tinyasr_role_must_be_a_listed_safe_file() {
+    for role in ["model", "vad", "lid"] {
+        for bad in ["missing.gz", "../x"] {
+            let mut value = tinyasr_entry(Some("tinylid.bin.gz"));
+            value["engine"][role] = serde_json::json!(bad);
+            assert!(
+                ModelManifest::parse(&manifest_with(value)).is_err(),
+                "{role}={bad}"
+            );
+        }
+    }
+    let mut value = tinyasr_entry(None);
+    value["engine"]["tokens"] = serde_json::json!("fr-de.tzf.gz");
+    assert!(ModelManifest::parse(&manifest_with(value)).is_err());
+}
+
+#[test]
+fn bundled_tinyasr_packs_are_the_pinned_files() {
+    const VAD: (&str, u64, &str) = (
+        "silero_vad.onnx.gz",
+        1_936_861,
+        "4f4fd094f7d05a852d037c5c190c91fd2c0b87047f4f788da63ad7322e7fbc13",
+    );
+    const LID: (&str, u64, &str) = (
+        "tinylid.bin.gz",
+        3_877_996,
+        "40237963d6012b31ac8a62a3efe887f0a1a1a07ed6dd99bf0b3e48b739029876",
+    );
+    let packs = [
+        (
+            "en-es-it-pt",
+            32_201_841,
+            "7f2dcfcf16abd076769291aff538afa48ae08697c1ec69b90c7b9896f28b2e20",
+        ),
+        (
+            "hi-mr-ur",
+            31_845_582,
+            "e3e961db0dfb0fc7508b70015280a1e7aae97d5a458840ca08b7d475e59a94ed",
+        ),
+        (
+            "ta-te-kn-ml",
+            38_749_394,
+            "650a602c38c3472f0edc7aed79419fa059dc1b8887dc2e49e2333503add04853",
+        ),
+        (
+            "gu-bn-pa-si-or-as",
+            38_290_793,
+            "5199fb8981ed019731d7baa1b078043607814b9c10ee76f0ef741a4583d9c83d",
+        ),
+    ];
+    let manifest = ModelManifest::bundled().expect("bundled manifest is valid");
+    let entries: Vec<_> = manifest
+        .models()
+        .iter()
+        .filter(|model| matches!(model.engine(), Engine::TinyAsr { .. }))
+        .collect();
+    assert_eq!(entries.len(), packs.len());
+    for (entry, (stem, size, sha256)) in entries.into_iter().zip(packs) {
+        assert_eq!(entry.id().as_str(), format!("tinyasr-{stem}"));
+        assert_eq!(entry.languages(), stem.split('-').collect::<Vec<_>>());
+        assert_eq!(
+            (entry.tier(), entry.license()),
+            (Tier::Lite, "Apache-2.0"),
+            "{stem}"
+        );
+        for credit in ["Telegram", "Apache-2.0", "Silero", "MIT"] {
+            assert!(entry.attribution().contains(credit), "{stem}: {credit}");
+        }
+        let model = format!("{stem}.tzf.gz");
+        let files: Vec<_> = entry
+            .files()
+            .iter()
+            .map(|f| (f.name().as_str(), f.size_bytes(), f.sha256().as_str()))
+            .collect();
+        assert_eq!(files, [(model.as_str(), size, sha256), VAD, LID]);
+        for file in entry.files() {
+            assert_eq!(
+                file.url().as_str(),
+                format!("https://huggingface.co/TelegramMessenger/TinyASR/resolve/0b8ad96c026b90e3d47e20fa2b3d7b0c87a68239/models/{}", file.name().as_str())
+            );
+        }
+    }
+}
+
 #[test]
 fn bundled_voices_are_the_verified_files() {
     let manifest = ModelManifest::bundled().expect("bundled manifest is valid");
-    assert_eq!(manifest.revision(), 3);
+    assert_eq!(manifest.revision(), 4);
     let voices: Vec<_> = manifest
         .models()
         .iter()
@@ -816,7 +964,18 @@ fn the_bundled_list_still_loads_in_v0_1_0() {
         .filter_map(engine)
         .filter(|engine| !ENGINES.contains(&engine.as_str()))
         .collect();
-    assert_eq!(dropped, ["supertonic", "supertonic", "kokoro"]);
+    assert_eq!(
+        dropped,
+        [
+            "supertonic",
+            "supertonic",
+            "kokoro",
+            "tiny-asr",
+            "tiny-asr",
+            "tiny-asr",
+            "tiny-asr"
+        ]
+    );
     models.retain(|model| engine(model).is_some_and(|e| ENGINES.contains(&e.as_str())));
 
     let seen = ModelManifest::parse(&list.to_string()).expect("v0.1.0 accepts the rest");
@@ -824,7 +983,9 @@ fn the_bundled_list_still_loads_in_v0_1_0() {
     let stt: Vec<_> = bundled
         .models()
         .iter()
-        .filter(|model| model.kind() == ModelKind::Stt)
+        .filter(|model| {
+            model.kind() == ModelKind::Stt && !matches!(model.engine(), Engine::TinyAsr { .. })
+        })
         .cloned()
         .collect();
     assert_eq!(seen.models(), stt);

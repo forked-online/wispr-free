@@ -106,7 +106,7 @@ describe("onboarding", () => {
     phone.models = [...phone.models].reverse();
     render(<App />);
     await heading("Pick a speech model");
-    expect(screen.getAllByRole("radio")).toHaveLength(6);
+    expect(screen.getAllByRole("radio")).toHaveLength(10);
     expect(screen.queryByText(/Supertonic|Kokoro/)).toBeNull();
     expect((screen.getByRole("radio", { name: /Light/ }) as HTMLInputElement).checked).toBe(true);
     expect(screen.queryByRole("button", { name: "Continue" })).toBeNull();

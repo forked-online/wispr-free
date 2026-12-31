@@ -76,6 +76,8 @@ pub struct Link {
     pub revision: String,
     /// The one subfolder the link points into; `None` for the root or the whole repo.
     pub dir: Option<String>,
+    /// The file a `/blob/` link points at.
+    pub file: Option<String>,
 }
 
 /// A file of the repo tree. `sha256` is known only for LFS files.
@@ -114,14 +116,14 @@ pub fn parse_link(link: &str) -> Result<Link, Problem> {
     if !segments.iter().all(|segment| plain_segment(segment)) {
         return Err(Problem::BadLink);
     }
-    let (owner, repo, revision, dir) = match segments.as_slice() {
-        [owner, repo] => (owner, repo, "main", None),
+    let (owner, repo, revision, dir, file) = match segments.as_slice() {
+        [owner, repo] => (owner, repo, "main", None, None),
         _ if bare => return Err(Problem::BadLink),
-        [owner, repo, "tree", revision] | [owner, repo, "blob", revision, _] => {
-            (owner, repo, *revision, None)
-        }
-        [owner, repo, "tree", revision, dir] | [owner, repo, "blob", revision, dir, _] => {
-            (owner, repo, *revision, Some((*dir).to_owned()))
+        [owner, repo, "tree", revision] => (owner, repo, *revision, None, None),
+        [owner, repo, "tree", revision, dir] => (owner, repo, *revision, Some(*dir), None),
+        [owner, repo, "blob", revision, file] => (owner, repo, *revision, None, Some(*file)),
+        [owner, repo, "blob", revision, dir, file] => {
+            (owner, repo, *revision, Some(*dir), Some(*file))
         }
         _ => return Err(Problem::BadLink),
     };
@@ -132,7 +134,8 @@ pub fn parse_link(link: &str) -> Result<Link, Problem> {
         owner: (*owner).to_owned(),
         repo: (*repo).to_owned(),
         revision: revision.to_owned(),
-        dir,
+        dir: dir.map(str::to_owned),
+        file: file.map(str::to_owned),
     })
 }
 
@@ -265,11 +268,44 @@ enum Found {
     MoonshineV1,
     /// Kokoro's layout, as KittenTTS shares it, but with no file that spells English words.
     MissingLexicon,
+    /// Several TinyASR packs, and the link names none of them.
+    SeveralPacks,
     Nothing,
+}
+
+/// "fr-de" of "fr-de.tzf.gz" or "fr-de.tzf"; `None` for a file that is no TinyASR pack.
+fn tinyasr_stem(name: &str) -> Option<&str> {
+    name.strip_suffix(".gz")
+        .unwrap_or(name)
+        .strip_suffix(".tzf")
+        .filter(|stem| !stem.is_empty())
+}
+
+/// The TinyASR pack a link points at, without its extension.
+fn linked_pack(link: &Link) -> Option<&str> {
+    link.file.as_deref().and_then(tinyasr_stem)
 }
 
 /// The one model in `dir`, or in the only folder (root or one subfolder) that holds one.
 pub fn detect(repo: &str, files: &[RepoFile], dir: Option<&str>) -> Result<Detected, Problem> {
+    detect_pack(repo, files, dir, None)
+}
+
+/// As `detect`, but a link to a TinyASR pack picks that one: a folder may hold many.
+pub fn detect_for_link(link: &Link, files: &[RepoFile]) -> Result<Detected, Problem> {
+    let pack = link
+        .file
+        .as_deref()
+        .filter(|file| tinyasr_stem(file).is_some());
+    detect_pack(&link.repo, files, link.dir.as_deref(), pack)
+}
+
+fn detect_pack(
+    repo: &str,
+    files: &[RepoFile],
+    dir: Option<&str>,
+    pack: Option<&str>,
+) -> Result<Detected, Problem> {
     let mut folders: BTreeMap<Option<&str>, Vec<&str>> = BTreeMap::new();
     for file in files {
         let (folder, name) = match file.path.split_once('/') {
@@ -279,11 +315,22 @@ pub fn detect(repo: &str, files: &[RepoFile], dir: Option<&str>) -> Result<Detec
         };
         folders.entry(folder).or_default().push(name);
     }
+    // Names the problem below: its other files look like training weights.
+    let mut has_pack = pack.is_some();
     let found: Vec<(Option<&str>, Found)> = folders
         .into_iter()
-        .filter(|(folder, _)| dir.is_none() || *folder == dir)
-        .map(|(folder, names)| (folder, classify(repo, &names)))
+        .filter(|(folder, _)| (dir.is_none() && pack.is_none()) || *folder == dir)
+        .map(|(folder, names)| {
+            has_pack |= names.iter().any(|name| tinyasr_stem(name).is_some());
+            (folder, classify(repo, &names, pack))
+        })
         .collect();
+    if found
+        .iter()
+        .any(|(_, found)| matches!(found, Found::SeveralPacks))
+    {
+        return Err(Problem::SeveralModels);
+    }
     let mut models = found.iter().filter_map(|(folder, found)| match found {
         Found::Model(engine, names) => Some((folder, engine, names)),
         _ => None,
@@ -300,6 +347,8 @@ pub fn detect(repo: &str, files: &[RepoFile], dir: Option<&str>) -> Result<Detec
                 .any(|(_, found)| matches!(found, Found::MissingLexicon))
             {
                 Problem::MissingLexicon
+            } else if has_pack {
+                Problem::NoEngine
             } else if files.iter().any(|file| {
                 [".safetensors", ".bin", ".pt", ".pth", ".ckpt", ".nemo"]
                     .iter()
@@ -337,7 +386,52 @@ pub fn detect(repo: &str, files: &[RepoFile], dir: Option<&str>) -> Result<Detec
     })
 }
 
-fn classify(repo: &str, names: &[&str]) -> Found {
+/// The TinyASR pack among `names`: `pack` if given, else the only one.
+fn classify_tinyasr(names: &[&str], pack: Option<&str>) -> Found {
+    let either = |zipped: &'static str, plain: &'static str| {
+        [zipped, plain]
+            .into_iter()
+            .find(|name| names.contains(name))
+    };
+    let Some(vad) = either("silero_vad.onnx.gz", "silero_vad.onnx") else {
+        return Found::Nothing;
+    };
+    let model = match pack {
+        Some(pack) if names.contains(&pack) => pack,
+        Some(_) => return Found::Nothing,
+        None => {
+            // By stem, so that a pack and its zipped copy count once; the zipped one wins.
+            let mut packs: BTreeMap<&str, &str> = BTreeMap::new();
+            for name in names {
+                if let Some(stem) = tinyasr_stem(name) {
+                    let known = packs.entry(stem).or_insert(name);
+                    if name.ends_with(".gz") {
+                        *known = name;
+                    }
+                }
+            }
+            match (packs.pop_first(), packs.is_empty()) {
+                (Some((_, only)), true) => only,
+                (Some(_), false) => return Found::SeveralPacks,
+                (None, _) => return Found::Nothing,
+            }
+        }
+    };
+    let mut engine = serde_json::json!({"type": "tiny-asr", "model": model, "vad": vad});
+    let mut files = vec![model.to_owned(), vad.to_owned()];
+    if let Some(lid) = either("tinylid.bin.gz", "tinylid.bin") {
+        engine["lid"] = lid.into();
+        files.push(lid.to_owned());
+    }
+    Found::Model(engine, files)
+}
+
+/// `pack`: the TinyASR file the link points at.
+fn classify(repo: &str, names: &[&str], pack: Option<&str>) -> Found {
+    match classify_tinyasr(names, pack) {
+        Found::Nothing if pack.is_none() => {}
+        found => return found,
+    }
     // The int8 variant when there is one, else the first by name.
     let pick = |prefix: &str, suffix: &str| -> Option<&str> {
         let mut candidates: Vec<&str> = names
@@ -458,20 +552,42 @@ fn classify(repo: &str, names: &[&str]) -> Found {
     Found::Nothing
 }
 
+const MAX_ID_BYTES: usize = 64;
+
 /// `hf-` and the repo name, lowercased, every other character a single '-', at most 64 bytes.
 pub fn model_id(repo: &str) -> Result<ModelId, Problem> {
-    let mut id = String::from("hf-");
-    for c in repo.chars() {
-        let c = c.to_ascii_lowercase();
-        if c.is_ascii_lowercase() || c.is_ascii_digit() {
-            id.push(c);
-        } else if !id.ends_with('-') {
-            id.push('-');
-        }
-    }
-    id.truncate(64);
+    let mut id = slug("hf-", repo);
+    id.truncate(MAX_ID_BYTES);
     let id = id.trim_end_matches('-').to_owned();
     ModelId::try_from(id).map_err(|_| Problem::BadLink)
+}
+
+fn slug(prefix: &str, name: &str) -> String {
+    let mut slug = String::from(prefix);
+    for c in name.chars() {
+        let c = c.to_ascii_lowercase();
+        if c.is_ascii_lowercase() || c.is_ascii_digit() {
+            slug.push(c);
+        } else if !slug.ends_with('-') {
+            slug.push('-');
+        }
+    }
+    slug
+}
+
+/// The id of the model a link adds: `model_id`, or, for a link to one TinyASR pack of many,
+/// one with the owner and the pack, which is never cut off before the repo's name is.
+pub fn link_id(link: &Link) -> Result<ModelId, Problem> {
+    let Some(stem) = linked_pack(link) else {
+        return model_id(&link.repo);
+    };
+    let mut id = slug("hf-", &format!("{}/{}", link.owner, link.repo));
+    let pack = slug("-", stem);
+    id.truncate(MAX_ID_BYTES.saturating_sub(pack.len()).max("hf".len()));
+    let id = format!("{}{pack}", id.trim_end_matches('-'));
+    // Only ASCII above, so any cut is a character boundary.
+    let id: String = id.chars().take(MAX_ID_BYTES).collect();
+    ModelId::try_from(id.trim_end_matches('-').to_owned()).map_err(|_| Problem::BadLink)
 }
 
 /// The sha256 of a file fetched at Check; its size must be the one the tree gave.
@@ -497,8 +613,43 @@ fn display_name(repo: &str) -> String {
         .strip_prefix("sherpa-onnx-")
         .filter(|rest| !rest.is_empty())
         .unwrap_or(repo);
-    let cut: String = name.chars().take(MAX_NAME_CHARS).collect();
+    cut_name(name, MAX_NAME_CHARS)
+}
+
+fn cut_name(name: &str, max_chars: usize) -> String {
+    let cut: String = name.chars().take(max_chars).collect();
     cut.trim_end_matches(['-', '_', '.']).to_owned()
+}
+
+/// "TinyASR fr-de" for a link to one TinyASR pack, whose name is what tells it apart.
+fn link_name(link: &Link) -> String {
+    let repo = display_name(&link.repo);
+    let Some(stem) = linked_pack(link) else {
+        return repo;
+    };
+    let room = MAX_NAME_CHARS.saturating_sub(stem.chars().count() + 1);
+    let name = format!("{} {stem}", cut_name(&repo, room));
+    cut_name(name.trim_start(), MAX_NAME_CHARS)
+}
+
+/// ["fr", "de"] for the TinyASR pack "fr-de": its repo's card lists the languages of all packs.
+/// Empty unless every part looks like an ISO 639 code, so "model" is not taken for a language.
+fn pack_languages(link: &Link) -> Vec<String> {
+    let mut languages: Vec<String> = Vec::new();
+    for code in linked_pack(link)
+        .into_iter()
+        .flat_map(|stem| stem.split('-'))
+    {
+        let is_code =
+            (2..=3).contains(&code.len()) && code.bytes().all(|byte| byte.is_ascii_lowercase());
+        if !is_code {
+            return Vec::new();
+        }
+        if !languages.iter().any(|known| known == code) {
+            languages.push(code.to_owned());
+        }
+    }
+    languages
 }
 
 /// The list entry for a detected model whose files all have their sha256.
@@ -524,16 +675,18 @@ pub fn build_entry(
             }))
         })
         .collect::<Result<Vec<_>, Problem>>()?;
-    let languages = if info.languages.is_empty() {
-        vec!["und".to_owned()]
-    } else {
-        info.languages.clone()
-    };
+    let mut languages = pack_languages(link);
+    if languages.is_empty() {
+        languages.clone_from(&info.languages);
+    }
+    if languages.is_empty() {
+        languages.push("und".to_owned());
+    }
     let entry = serde_json::json!({
-        "id": model_id(&link.repo)?.as_str(),
+        "id": link_id(link)?.as_str(),
         "tier": "standard",
         "status": "testing",
-        "name": display_name(&link.repo),
+        "name": link_name(link),
         "languages": languages,
         "license": info.license.as_deref().unwrap_or("unknown"),
         "attribution": format!("{}/{} on Hugging Face", link.owner, link.repo),
@@ -557,7 +710,7 @@ fn check_at(
     is_installed: &dyn Fn(&ModelId) -> bool,
 ) -> Result<ModelEntry, Problem> {
     let link = parse_link(link)?;
-    if is_installed(&model_id(&link.repo)?) {
+    if is_installed(&link_id(&link)?) {
         return Err(Problem::AlreadyAdded);
     }
     let api_limit = u64::try_from(MAX_MANIFEST_BYTES).map_err(|_| Problem::TooLarge)?;
@@ -573,7 +726,7 @@ fn check_at(
         &format!("{repo}/tree/{}?recursive=true", info.sha),
         api_limit,
     )?)?)?;
-    let mut detected = detect(&link.repo, &tree, link.dir.as_deref())?;
+    let mut detected = detect_for_link(&link, &tree)?;
     // `resolve` answers with a same-host redirect to the file.
     let files = agent(allow_http, 5);
     for file in detected
@@ -699,6 +852,14 @@ mod tests {
             repo: repo.into(),
             revision: revision.into(),
             dir: dir.map(str::to_owned),
+            file: None,
+        }
+    }
+
+    fn file_link(owner: &str, repo: &str, revision: &str, dir: Option<&str>, file: &str) -> Link {
+        Link {
+            file: Some(file.into()),
+            ..link(owner, repo, revision, dir)
         }
     }
 
@@ -731,11 +892,11 @@ mod tests {
             ),
             (
                 "https://huggingface.co/a/b/blob/main/tokens.txt",
-                link("a", "b", "main", None),
+                file_link("a", "b", "main", None, "tokens.txt"),
             ),
             (
                 "https://huggingface.co/a/b/blob/0123abc/int8/model.onnx",
-                link("a", "b", "0123abc", Some("int8")),
+                file_link("a", "b", "0123abc", Some("int8"), "model.onnx"),
             ),
             (
                 "Some-Owner/repo_1.x",
@@ -1003,6 +1164,202 @@ mod tests {
             Err(Problem::MissingLexicon)
         );
         assert_eq!(Problem::MissingLexicon.kind(), "missingLexicon");
+    }
+
+    const TINYASR: &str = "TinyASR";
+    const TINYASR_SHA: &str = "0b8ad96c026b90e3d47e20fa2b3d7b0c87a68239";
+
+    fn tinyasr_link(path: &str) -> Link {
+        parse_link(&format!(
+            "https://huggingface.co/TelegramMessenger/TinyASR{path}"
+        ))
+        .expect("link")
+    }
+
+    fn detect_at(path: &str, files: &[RepoFile]) -> Result<Detected, Problem> {
+        detect_for_link(&tinyasr_link(path), files)
+    }
+
+    #[test]
+    fn a_tinyasr_link_must_name_one_of_several_packs() {
+        let files = tree(TINYASR);
+        for path in [
+            "",
+            "/tree/main",
+            "/tree/main/models",
+            // Another file of the folder says nothing about which pack is meant.
+            "/blob/main/models/silero_vad.onnx.gz",
+        ] {
+            assert_eq!(
+                detect_at(path, &files),
+                Err(Problem::SeveralModels),
+                "{path}"
+            );
+        }
+        for path in [
+            "/blob/main/models/xx.tzf.gz",
+            "/blob/main/fr-de.tzf.gz",
+            "/blob/main/train/fr-de.tzf.gz",
+        ] {
+            assert_eq!(detect_at(path, &files), Err(Problem::NoEngine), "{path}");
+        }
+    }
+
+    #[test]
+    fn a_link_to_a_tinyasr_file_adds_that_pack() {
+        let files = tree(TINYASR);
+        let info = parse_revision(&fixture(TINYASR, "revision")).expect("revision");
+        assert_eq!(info.languages.len(), 74);
+        let add = |file: &str| {
+            let link = tinyasr_link(&format!("/blob/main/models/{file}"));
+            let detected = detect_for_link(&link, &files).expect("pack");
+            (
+                build_entry(&link, &info, &detected).expect("entry"),
+                detected,
+            )
+        };
+        let (french, detected) = add("fr-de.tzf.gz");
+        assert_eq!(
+            detected.engine,
+            serde_json::json!({
+                "type": "tiny-asr", "model": "fr-de.tzf.gz",
+                "vad": "silero_vad.onnx.gz", "lid": "tinylid.bin.gz"
+            })
+        );
+        assert_eq!(
+            names(&detected),
+            [
+                "models/fr-de.tzf.gz",
+                "models/silero_vad.onnx.gz",
+                "models/tinylid.bin.gz"
+            ]
+        );
+        assert!(matches!(french.engine(), Engine::TinyAsr { .. }));
+        assert_eq!(french.id().as_str(), "hf-telegrammessenger-tinyasr-fr-de");
+        assert_eq!(french.name(), Some("TinyASR fr-de"));
+        assert_eq!(french.languages(), ["fr", "de"]);
+        assert_eq!(french.license(), "apache-2.0");
+        assert_eq!(
+            french.files()[0].url().as_str(),
+            format!("https://huggingface.co/TelegramMessenger/TinyASR/resolve/{TINYASR_SHA}/models/fr-de.tzf.gz")
+        );
+        let (japanese, _) = add("ja.tzf.gz");
+        assert_eq!(japanese.languages(), ["ja"]);
+        assert_ne!(japanese.id(), french.id());
+    }
+
+    #[test]
+    fn a_repo_with_one_tinyasr_pack_needs_no_file_link() {
+        let mut files = vec![
+            small("README.md"),
+            small("mine.tzf.gz"),
+            small("mine.tzf"),
+            small("silero_vad.onnx"),
+        ];
+        let detected = detect("mirror", &files, None).expect("pack");
+        assert_eq!(
+            detected.engine,
+            serde_json::json!({"type": "tiny-asr", "model": "mine.tzf.gz", "vad": "silero_vad.onnx"})
+        );
+        let entry = entry_for("o", "mirror", &detected);
+        assert!(matches!(entry.engine(), Engine::TinyAsr { lid: None, .. }));
+        assert_eq!(
+            (entry.id().as_str(), entry.name()),
+            ("hf-mirror", Some("mirror"))
+        );
+
+        files.push(small("tinylid.bin"));
+        files.push(small("silero_vad.onnx.gz"));
+        let detected = detect("mirror", &files, None).expect("pack");
+        assert_eq!(detected.engine["lid"], "tinylid.bin");
+        assert_eq!(detected.engine["vad"], "silero_vad.onnx.gz");
+        // tinylid.bin must not make several packs, or a missing part, look like training weights.
+        files.push(small("other.tzf"));
+        assert_eq!(detect("mirror", &files, None), Err(Problem::SeveralModels));
+        files.retain(|file| !file.path.starts_with("silero_vad"));
+        assert_eq!(detect("mirror", &files, None), Err(Problem::NoEngine));
+    }
+
+    #[test]
+    fn a_tinyasr_pack_in_the_root_ignores_models_in_folders() {
+        let files = [
+            small("a.tzf"),
+            small("silero_vad.onnx"),
+            small("other/a.tzf"),
+            small("other/silero_vad.onnx"),
+        ];
+        let detected = detect_at("/blob/main/a.tzf", &files).expect("root pack");
+        assert_eq!(names(&detected), ["a.tzf", "silero_vad.onnx"]);
+    }
+
+    #[test]
+    fn a_tinyasr_file_name_gives_languages_only_when_made_of_codes() {
+        let info = |languages: &[&str]| RepoInfo {
+            sha: HI_SHA.into(),
+            license: None,
+            languages: languages.iter().map(|tag| (*tag).to_owned()).collect(),
+        };
+        let languages = |stem: &str, card: &[&str]| -> Vec<String> {
+            let name = format!("{stem}.tzf");
+            let link = file_link("o", "r", "main", None, &name);
+            let files = [small(&name), small("silero_vad.onnx")];
+            let detected = detect_for_link(&link, &files).expect("pack");
+            build_entry(&link, &info(card), &detected)
+                .expect("entry")
+                .languages()
+                .to_vec()
+        };
+        assert_eq!(languages("yue-en-en", &["fr"]), ["yue", "en"]);
+        // Words that pass for BCP-47 tags but name no language.
+        for stem in ["model", "tiny", "en-US", "en-v2", "uz_latin"] {
+            assert_eq!(languages(stem, &["fr"]), ["fr"], "{stem}");
+            assert_eq!(languages(stem, &[]), ["und"], "{stem}");
+        }
+    }
+
+    #[test]
+    fn long_tinyasr_names_keep_the_part_that_tells_packs_apart() {
+        let entry = |stem: &str| {
+            let name = format!("{stem}.tzf");
+            let link = file_link(&"o".repeat(90), &"r".repeat(90), "main", None, &name);
+            let files = [small(&name), small("silero_vad.onnx")];
+            let info = RepoInfo {
+                sha: HI_SHA.into(),
+                license: None,
+                languages: Vec::new(),
+            };
+            let detected = detect_for_link(&link, &files).expect("pack");
+            build_entry(&link, &info, &detected).expect("entry")
+        };
+        let (french, japanese) = (entry("fr-de"), entry("ja"));
+        assert!(french.id().as_str().ends_with("-fr-de"));
+        assert_ne!(french.id(), japanese.id());
+        assert!(french.name().is_some_and(|name| name.ends_with(" fr-de")));
+        entry(&"x".repeat(100));
+    }
+
+    #[test]
+    fn a_tinyasr_pack_is_already_added_only_under_its_own_id() {
+        let base = serve(vec![
+            ok(
+                "/api/models/TelegramMessenger/TinyASR/revision/main",
+                fixture(TINYASR, "revision").into_bytes(),
+            ),
+            ok(
+                &format!("/api/models/TelegramMessenger/TinyASR/tree/{TINYASR_SHA}"),
+                fixture(TINYASR, "tree").into_bytes(),
+            ),
+        ]);
+        let check = |file: &str| {
+            let link =
+                format!("https://huggingface.co/TelegramMessenger/TinyASR/blob/main/models/{file}");
+            check_at(&base, true, &link, &|id| {
+                id.as_str() == "hf-telegrammessenger-tinyasr-fr-de"
+            })
+        };
+        assert_eq!(check("fr-de.tzf.gz"), Err(Problem::AlreadyAdded));
+        let entry = check("ja.tzf.gz").expect("another pack");
+        assert_eq!(entry.id().as_str(), "hf-telegrammessenger-tinyasr-ja");
     }
 
     #[test]

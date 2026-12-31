@@ -1,7 +1,8 @@
 // Run with: node --test scripts/licenses.test.mjs
 import assert from "node:assert/strict";
+import { readFileSync } from "node:fs";
 import { test } from "node:test";
-import { detect, resolveLicense, TextStore } from "./licenses.mjs";
+import { detect, models, resolveLicense, TextStore } from "./licenses.mjs";
 
 const MIT = "Copyright (c) 2020 Jo\n\nPermission is hereby granted, free of charge, to any person";
 const APACHE = "                                 Apache License\n                           Version 2.0, January 2004";
@@ -51,6 +52,24 @@ test("falls back to the standard text only where no copyright line is needed", (
   assert.match(texts[0], /Apache License/);
   assert.equal(pick("MPL-2.0").standard, true);
   assert.throws(() => pick("MIT"), /demo 1\.0.*no text for MIT/);
+});
+
+test("accepts GPL-3.0-or-later, whose text the crate must ship", () => {
+  const GPL = readFileSync(new URL("../LICENSE", import.meta.url), "utf8");
+  assert.deepEqual(detect(GPL), ["GPL-3.0-or-later"]);
+  assert.equal(pick("GPL-3.0-or-later", GPL).used, "GPL-3.0-or-later");
+  assert.throws(() => pick("GPL-3.0-or-later"), /no text for GPL-3\.0-or-later/);
+});
+
+test("gives every model in the list its license terms", () => {
+  const store = new TextStore();
+  const tiny = models(store).filter((model) => model.id.startsWith("tinyasr-"));
+  assert.equal(tiny.length, 4);
+  for (const { id, license, texts } of tiny) {
+    assert.equal(license, "Apache-2.0");
+    assert.deepEqual(texts.map((text) => detect(store.texts[text])), [["Apache-2.0"], ["MIT"]], id);
+    assert.match(store.texts[texts[1]], /Copyright \(c\) 2020-present Silero Team/);
+  }
 });
 
 test("refuses licenses that are not on the list, and names the package", () => {

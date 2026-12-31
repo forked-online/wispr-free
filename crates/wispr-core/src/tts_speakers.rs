@@ -63,7 +63,8 @@ pub fn tts_model_speakers(store: &ModelStore, entry: &ModelEntry) -> Result<Vec<
         | Engine::MoonshineV2 { .. }
         | Engine::NemoCtc { .. }
         | Engine::OmnilingualCtc { .. }
-        | Engine::Whisper { .. } => Err(CoreError::WrongModelKind),
+        | Engine::Whisper { .. }
+        | Engine::TinyAsr { .. } => Err(CoreError::WrongModelKind),
     }
 }
 

@@ -1,6 +1,6 @@
 {
   "version": 1,
-  "revision": 3,
+  "revision": 4,
   "recommendation_evidence": "research/bench-laptop-i5-1135g7.md (2026-12-16)",
   "models": [
     {
@@ -400,6 +400,154 @@
           "url": "https://huggingface.co/csukuangfj/kokoro-int8-multi-lang-v1_0/resolve/d384ef19c482b7ada4a247f3441a652c9c3a7c87/lexicon-us-en.txt",
           "sha256": "7daaab53a181be9885b853a8582bf1838186317e5dadacbcef9c426d6fa0da14",
           "size_bytes": 5956885
+        }
+      ]
+    },
+    {
+      "id": "tinyasr-en-es-it-pt",
+      "name": "TinyASR English",
+      "icon": "globe",
+      "tier": "lite",
+      "status": "testing",
+      "recommend_min_ram_bytes": null,
+      "languages": ["en", "es", "it", "pt"],
+      "license": "Apache-2.0",
+      "attribution": "TinyASR and tinylid by Telegram, Apache-2.0 (https://huggingface.co/TelegramMessenger/TinyASR). Speech detection: Silero VAD by the Silero Team, MIT (https://github.com/snakers4/silero-vad).",
+      "engine": {
+        "type": "tiny-asr",
+        "model": "en-es-it-pt.tzf.gz",
+        "vad": "silero_vad.onnx.gz",
+        "lid": "tinylid.bin.gz"
+      },
+      "files": [
+        {
+          "name": "en-es-it-pt.tzf.gz",
+          "url": "https://huggingface.co/TelegramMessenger/TinyASR/resolve/0b8ad96c026b90e3d47e20fa2b3d7b0c87a68239/models/en-es-it-pt.tzf.gz",
+          "sha256": "7f2dcfcf16abd076769291aff538afa48ae08697c1ec69b90c7b9896f28b2e20",
+          "size_bytes": 32201841
+        },
+        {
+          "name": "silero_vad.onnx.gz",
+          "url": "https://huggingface.co/TelegramMessenger/TinyASR/resolve/0b8ad96c026b90e3d47e20fa2b3d7b0c87a68239/models/silero_vad.onnx.gz",
+          "sha256": "4f4fd094f7d05a852d037c5c190c91fd2c0b87047f4f788da63ad7322e7fbc13",
+          "size_bytes": 1936861
+        },
+        {
+          "name": "tinylid.bin.gz",
+          "url": "https://huggingface.co/TelegramMessenger/TinyASR/resolve/0b8ad96c026b90e3d47e20fa2b3d7b0c87a68239/models/tinylid.bin.gz",
+          "sha256": "40237963d6012b31ac8a62a3efe887f0a1a1a07ed6dd99bf0b3e48b739029876",
+          "size_bytes": 3877996
+        }
+      ]
+    },
+    {
+      "id": "tinyasr-hi-mr-ur",
+      "name": "TinyASR Hindi",
+      "icon": "deva",
+      "tier": "lite",
+      "status": "testing",
+      "recommend_min_ram_bytes": null,
+      "languages": ["hi", "mr", "ur"],
+      "license": "Apache-2.0",
+      "attribution": "TinyASR and tinylid by Telegram, Apache-2.0 (https://huggingface.co/TelegramMessenger/TinyASR). Speech detection: Silero VAD by the Silero Team, MIT (https://github.com/snakers4/silero-vad).",
+      "engine": {
+        "type": "tiny-asr",
+        "model": "hi-mr-ur.tzf.gz",
+        "vad": "silero_vad.onnx.gz",
+        "lid": "tinylid.bin.gz"
+      },
+      "files": [
+        {
+          "name": "hi-mr-ur.tzf.gz",
+          "url": "https://huggingface.co/TelegramMessenger/TinyASR/resolve/0b8ad96c026b90e3d47e20fa2b3d7b0c87a68239/models/hi-mr-ur.tzf.gz",
+          "sha256": "e3e961db0dfb0fc7508b70015280a1e7aae97d5a458840ca08b7d475e59a94ed",
+          "size_bytes": 31845582
+        },
+        {
+          "name": "silero_vad.onnx.gz",
+          "url": "https://huggingface.co/TelegramMessenger/TinyASR/resolve/0b8ad96c026b90e3d47e20fa2b3d7b0c87a68239/models/silero_vad.onnx.gz",
+          "sha256": "4f4fd094f7d05a852d037c5c190c91fd2c0b87047f4f788da63ad7322e7fbc13",
+          "size_bytes": 1936861
+        },
+        {
+          "name": "tinylid.bin.gz",
+          "url": "https://huggingface.co/TelegramMessenger/TinyASR/resolve/0b8ad96c026b90e3d47e20fa2b3d7b0c87a68239/models/tinylid.bin.gz",
+          "sha256": "40237963d6012b31ac8a62a3efe887f0a1a1a07ed6dd99bf0b3e48b739029876",
+          "size_bytes": 3877996
+        }
+      ]
+    },
+    {
+      "id": "tinyasr-ta-te-kn-ml",
+      "name": "TinyASR South Indian",
+      "icon": "tamil",
+      "tier": "lite",
+      "status": "testing",
+      "recommend_min_ram_bytes": null,
+      "languages": ["ta", "te", "kn", "ml"],
+      "license": "Apache-2.0",
+      "attribution": "TinyASR and tinylid by Telegram, Apache-2.0 (https://huggingface.co/TelegramMessenger/TinyASR). Speech detection: Silero VAD by the Silero Team, MIT (https://github.com/snakers4/silero-vad).",
+      "engine": {
+        "type": "tiny-asr",
+        "model": "ta-te-kn-ml.tzf.gz",
+        "vad": "silero_vad.onnx.gz",
+        "lid": "tinylid.bin.gz"
+      },
+      "files": [
+        {
+          "name": "ta-te-kn-ml.tzf.gz",
+          "url": "https://huggingface.co/TelegramMessenger/TinyASR/resolve/0b8ad96c026b90e3d47e20fa2b3d7b0c87a68239/models/ta-te-kn-ml.tzf.gz",
+          "sha256": "650a602c38c3472f0edc7aed79419fa059dc1b8887dc2e49e2333503add04853",
+          "size_bytes": 38749394
+        },
+        {
+          "name": "silero_vad.onnx.gz",
+          "url": "https://huggingface.co/TelegramMessenger/TinyASR/resolve/0b8ad96c026b90e3d47e20fa2b3d7b0c87a68239/models/silero_vad.onnx.gz",
+          "sha256": "4f4fd094f7d05a852d037c5c190c91fd2c0b87047f4f788da63ad7322e7fbc13",
+          "size_bytes": 1936861
+        },
+        {
+          "name": "tinylid.bin.gz",
+          "url": "https://huggingface.co/TelegramMessenger/TinyASR/resolve/0b8ad96c026b90e3d47e20fa2b3d7b0c87a68239/models/tinylid.bin.gz",
+          "sha256": "40237963d6012b31ac8a62a3efe887f0a1a1a07ed6dd99bf0b3e48b739029876",
+          "size_bytes": 3877996
+        }
+      ]
+    },
+    {
+      "id": "tinyasr-gu-bn-pa-si-or-as",
+      "name": "TinyASR Indic",
+      "icon": "globe",
+      "tier": "lite",
+      "status": "testing",
+      "recommend_min_ram_bytes": null,
+      "languages": ["gu", "bn", "pa", "si", "or", "as"],
+      "license": "Apache-2.0",
+      "attribution": "TinyASR and tinylid by Telegram, Apache-2.0 (https://huggingface.co/TelegramMessenger/TinyASR). Speech detection: Silero VAD by the Silero Team, MIT (https://github.com/snakers4/silero-vad).",
+      "engine": {
+        "type": "tiny-asr",
+        "model": "gu-bn-pa-si-or-as.tzf.gz",
+        "vad": "silero_vad.onnx.gz",
+        "lid": "tinylid.bin.gz"
+      },
+      "files": [
+        {
+          "name": "gu-bn-pa-si-or-as.tzf.gz",
+          "url": "https://huggingface.co/TelegramMessenger/TinyASR/resolve/0b8ad96c026b90e3d47e20fa2b3d7b0c87a68239/models/gu-bn-pa-si-or-as.tzf.gz",
+          "sha256": "5199fb8981ed019731d7baa1b078043607814b9c10ee76f0ef741a4583d9c83d",
+          "size_bytes": 38290793
+        },
+        {
+          "name": "silero_vad.onnx.gz",
+          "url": "https://huggingface.co/TelegramMessenger/TinyASR/resolve/0b8ad96c026b90e3d47e20fa2b3d7b0c87a68239/models/silero_vad.onnx.gz",
+          "sha256": "4f4fd094f7d05a852d037c5c190c91fd2c0b87047f4f788da63ad7322e7fbc13",
+          "size_bytes": 1936861
+        },
+        {
+          "name": "tinylid.bin.gz",
+          "url": "https://huggingface.co/TelegramMessenger/TinyASR/resolve/0b8ad96c026b90e3d47e20fa2b3d7b0c87a68239/models/tinylid.bin.gz",
+          "sha256": "40237963d6012b31ac8a62a3efe887f0a1a1a07ed6dd99bf0b3e48b739029876",
+          "size_bytes": 3877996
         }
       ]
     }

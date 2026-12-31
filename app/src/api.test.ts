@@ -63,6 +63,26 @@ const models = [
     attribution: "Kokoro-82M by hexgrad, Apache-2.0 (https://huggingface.co/hexgrad/Kokoro-82M), converted to int8 ONNX with US English lexicon by k2-fsa/sherpa-onnx.",
     sizeBytes: 148419067, state: "notDownloaded", recommended: false, inCatalog: true,
   },
+  {
+    id: "tinyasr-en-es-it-pt", kind: "stt", tier: "lite", status: "testing", languages: ["en", "es", "it", "pt"], license: "Apache-2.0",
+    attribution: "TinyASR and tinylid by Telegram, Apache-2.0 (https://huggingface.co/TelegramMessenger/TinyASR). Speech detection: Silero VAD by the Silero Team, MIT (https://github.com/snakers4/silero-vad).",
+    sizeBytes: 38016698, state: "notDownloaded", recommended: false, inCatalog: true,
+  },
+  {
+    id: "tinyasr-hi-mr-ur", kind: "stt", tier: "lite", status: "testing", languages: ["hi", "mr", "ur"], license: "Apache-2.0",
+    attribution: "TinyASR and tinylid by Telegram, Apache-2.0 (https://huggingface.co/TelegramMessenger/TinyASR). Speech detection: Silero VAD by the Silero Team, MIT (https://github.com/snakers4/silero-vad).",
+    sizeBytes: 37660439, state: "notDownloaded", recommended: false, inCatalog: true,
+  },
+  {
+    id: "tinyasr-ta-te-kn-ml", kind: "stt", tier: "lite", status: "testing", languages: ["ta", "te", "kn", "ml"], license: "Apache-2.0",
+    attribution: "TinyASR and tinylid by Telegram, Apache-2.0 (https://huggingface.co/TelegramMessenger/TinyASR). Speech detection: Silero VAD by the Silero Team, MIT (https://github.com/snakers4/silero-vad).",
+    sizeBytes: 44564251, state: "notDownloaded", recommended: false, inCatalog: true,
+  },
+  {
+    id: "tinyasr-gu-bn-pa-si-or-as", kind: "stt", tier: "lite", status: "testing", languages: ["gu", "bn", "pa", "si", "or", "as"], license: "Apache-2.0",
+    attribution: "TinyASR and tinylid by Telegram, Apache-2.0 (https://huggingface.co/TelegramMessenger/TinyASR). Speech detection: Silero VAD by the Silero Team, MIT (https://github.com/snakers4/silero-vad).",
+    sizeBytes: 44105650, state: "notDownloaded", recommended: false, inCatalog: true,
+  },
 ] satisfies ModelView[];
 const voiceSettings = {
   speed: 1.25, cleanMarkdown: true, speakers: { "supertonic-tts-int8": 3 },

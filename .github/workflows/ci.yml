@@ -44,12 +44,12 @@ jobs:
         run: cargo fmt --check
       - name: Run Clippy
         run: cargo clippy --workspace --all-targets -- -D warnings
-      - name: Run sherpa-onnx Clippy
-        run: cargo clippy -p wispr-core --features sherpa,bench --all-targets -- -D warnings
+      - name: Run speech engine Clippy
+        run: cargo clippy -p wispr-core --features sherpa,tinyasr,bench --all-targets -- -D warnings
       - name: Run Rust tests
         run: cargo test --workspace
-      - name: Run sherpa-onnx tests
-        run: cargo test -p wispr-core --features sherpa,bench --all-targets
+      - name: Run speech engine tests
+        run: cargo test -p wispr-core --features sherpa,tinyasr,bench --all-targets
 
   web:
     name: Web

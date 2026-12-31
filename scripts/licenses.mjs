@@ -25,7 +25,7 @@ const JSON_FILE = "app/src/licenses.json";
 // webpki-roots), and its one condition is to pass on its text.
 const ALLOWED = [
   "MIT", "Apache-2.0", "Apache-2.0 WITH LLVM-exception", "ISC", "Zlib", "BSD-3-Clause", "BSD-2-Clause",
-  "Unicode-3.0", "MPL-2.0", "CC0-1.0", "CDLA-Permissive-2.0",
+  "Unicode-3.0", "MPL-2.0", "CC0-1.0", "CDLA-Permissive-2.0", "GPL-3.0-or-later",
 ];
 
 // Texts for packages that ship none. Only licenses without a copyright line to fill in.
@@ -42,6 +42,7 @@ const SIGNATURES = {
   "MPL-2.0": /mozilla public license,? version 2\.0/i,
   "CC0-1.0": /cc0 1\.0 universal/i,
   "CDLA-Permissive-2.0": /community data license agreement/i,
+  "GPL-3.0-or-later": /gnu general public license version 3, 29 june 2007/i,
   "Unlicense": /free and unencumbered software/i,
 };
 
@@ -85,6 +86,12 @@ const MODEL_TEXTS = {
   "supertonic-3-tts-int8": ["supertonic-openrail-m.txt", "supertonic.txt"],
   // LICENSE in csukuangfj/kokoro-int8-multi-lang-v1_0@d384ef1 is the plain Apache-2.0 text.
   "kokoro-int8-en-v1-0": ["Apache-2.0.txt"],
+  // LICENSE in TelegramMessenger/TinyASR@0b8ad96 is the plain Apache-2.0 text. Each pack comes with
+  // Silero VAD, whose own license is LICENSE in github.com/snakers4/silero-vad.
+  "tinyasr-en-es-it-pt": ["Apache-2.0.txt", "silero-vad-mit.txt"],
+  "tinyasr-hi-mr-ur": ["Apache-2.0.txt", "silero-vad-mit.txt"],
+  "tinyasr-ta-te-kn-ml": ["Apache-2.0.txt", "silero-vad-mit.txt"],
+  "tinyasr-gu-bn-pa-si-or-as": ["Apache-2.0.txt", "silero-vad-mit.txt"],
 };
 
 const squeeze = (text) => text.replace(/\s+/g, " ").trim();
@@ -329,7 +336,7 @@ function dataFiles() {
   }];
 }
 
-function models(store) {
+export function models(store) {
   return JSON.parse(fromRoot("crates/wispr-core/assets/models.json")).models.map((model) => {
     const terms = MODEL_LICENSES[model.license] ?? (MODEL_TEXTS[model.id] && { textFiles: MODEL_TEXTS[model.id] });
     if (!terms) throw new Error(`${model.id}: no terms for the model license ${model.license}`);
