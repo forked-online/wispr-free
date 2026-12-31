@@ -332,3 +332,89 @@ fn a_saved_entry_for_another_id_or_a_corrupt_one_is_not_trusted() {
         "falls back to the list for a corrupt saved entry"
     );
 }
+
+#[test]
+fn stt_and_tts_active_models_are_independent_and_reject_cross_kind() {
+    use wispr_core::manifest::ModelKind;
+
+    let root = tempfile::tempdir().expect("root");
+    let mixed = ModelManifest::parse(
+        &serde_json::json!({
+            "version": 1,
+            "models": [
+                {
+                    "id": "stt-one", "tier": "lite", "languages": ["en"],
+                    "license": "MIT", "attribution": "test", "recommend_min_ram_bytes": 0,
+                    "engine": {"type": "moonshine-v2", "encoder": "model.bin", "merged_decoder": "model.bin", "tokens": "model.bin"},
+                    "files": [{"name": "model.bin", "url": "https://huggingface.co/example/stt/resolve/0123456789abcdef0123456789abcdef01234567/model.bin", "sha256": "0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef", "size_bytes": 4}]
+                },
+                {
+                    "id": "tts-one", "tier": "standard", "languages": ["en"],
+                    "license": "MIT", "attribution": "test", "recommend_min_ram_bytes": 0,
+                    "engine": {"type": "kokoro", "model": "model.bin", "voices": "model.bin", "tokens": "model.bin", "lexicon": "model.bin"},
+                    "files": [{"name": "model.bin", "url": "https://huggingface.co/example/tts/resolve/0123456789abcdef0123456789abcdef01234567/model.bin", "sha256": "0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef", "size_bytes": 4}]
+                }
+            ]
+        })
+        .to_string(),
+    )
+    .expect("mixed manifest");
+
+    install_model(root.path(), "stt-one");
+    install_model(root.path(), "tts-one");
+    let store = wispr_core::store::ModelStore::new(root.path());
+
+    assert_eq!(
+        store.installed_for(&mixed, ModelKind::Stt),
+        vec![model_id("stt-one")]
+    );
+    assert_eq!(
+        store.installed_for(&mixed, ModelKind::Tts),
+        vec![model_id("tts-one")]
+    );
+
+    // Cross-kind activation is refused.
+    assert!(matches!(
+        store.activate_for(&mixed, ModelKind::Stt, &model_id("tts-one")),
+        Err(CoreError::WrongModelKind)
+    ));
+    assert!(matches!(
+        store.activate_for(&mixed, ModelKind::Tts, &model_id("stt-one")),
+        Err(CoreError::WrongModelKind)
+    ));
+
+    // Both kinds can be active simultaneously without overwriting each other.
+    store
+        .activate_for(&mixed, ModelKind::Stt, &model_id("stt-one"))
+        .expect("activate stt");
+    store
+        .activate_for(&mixed, ModelKind::Tts, &model_id("tts-one"))
+        .expect("activate tts");
+    assert_eq!(
+        store
+            .active_for(&mixed, ModelKind::Stt)
+            .map(|e| e.id().clone()),
+        Some(model_id("stt-one"))
+    );
+    assert_eq!(
+        store
+            .active_for(&mixed, ModelKind::Tts)
+            .map(|e| e.id().clone()),
+        Some(model_id("tts-one"))
+    );
+    assert!(root.path().join("active-model.json").exists());
+    assert!(root.path().join("active-tts-model.json").exists());
+
+    // Deleting the TTS model clears active-tts-model.json and leaves STT active.
+    store
+        .delete(&mixed, &model_id("tts-one"))
+        .expect("delete tts");
+    assert!(store.active_for(&mixed, ModelKind::Tts).is_none());
+    assert!(!root.path().join("active-tts-model.json").exists());
+    assert_eq!(
+        store
+            .active_for(&mixed, ModelKind::Stt)
+            .map(|e| e.id().clone()),
+        Some(model_id("stt-one"))
+    );
+}

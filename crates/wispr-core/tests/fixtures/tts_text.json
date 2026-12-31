@@ -1,0 +1,32 @@
+[
+  {
+    "name": "skips multiline fenced code block and unwraps inline code",
+    "clean_markdown": true,
+    "input": "Check `EngineHolder`:\n```kotlin\nval x = 1\nval y = 2\n```\nAll green.",
+    "expected": "Check Engine Holder: Code block skipped. All green."
+  },
+  {
+    "name": "strips markdown headings bold links and bullets",
+    "clean_markdown": true,
+    "input": "## Summary\n- **Build** passed in [PR #131](https://github.com/forked-online/wispr-free/pull/131)\n- *Zero* regressions",
+    "expected": "Summary. Build passed in PR number one hundred thirty one. Zero regressions."
+  },
+  {
+    "name": "shortens urls and deep file paths",
+    "clean_markdown": true,
+    "input": "Edited /home/vixyz/Workspace/wispr-free/crates/wispr-core/src/sherpa.rs and see https://www.github.com/forked-online/wispr-free/issues/134.",
+    "expected": "Edited sherpa.rs and see link to github.com."
+  },
+  {
+    "name": "expands versions percentages decimals and identifiers",
+    "clean_markdown": true,
+    "input": "Release v0.1.0 hit 0.04 RTF with 85% accuracy in active_model.",
+    "expected": "Release version zero point one point zero hit zero point zero four RTF with eighty five percent accuracy in active model."
+  },
+  {
+    "name": "raw mode preserves markdown but still expands numbers",
+    "clean_markdown": false,
+    "input": "**PR #131** ready",
+    "expected": "**PR number one hundred thirty one** ready"
+  }
+]

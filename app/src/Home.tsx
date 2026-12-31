@@ -1,8 +1,10 @@
 import type { ReactNode } from "react";
 import { useAction, type Download } from "./actions";
-import { downloadText, modelInfo } from "./copy";
+import type { ModelKind } from "./api";
+import { downloadText, modelInfo, READ_ALOUD_HOW, speedText } from "./copy";
 import { activeModel, needsBatteryHelp, type Setup } from "./setup";
 import { HowTo, Icon, Notice, Title } from "./ui";
+import { defaultSpeaker, useSpeakers, useTtsSettings } from "./Voices";
 
 interface RowProps {
   name: string;
@@ -28,7 +30,7 @@ interface Props {
   setup: Setup;
   download: Download;
   refresh: () => Promise<void>;
-  onOpenModels: () => void;
+  onOpenModels: (kind: ModelKind) => void;
   onOpenAi: () => void;
   onOpenLicenses: () => void;
 }
@@ -37,6 +39,16 @@ export function Home({ setup, download, refresh, onOpenModels, onOpenAi, onOpenL
   const { status, models } = setup;
   const action = useAction(refresh);
   const active = activeModel(models);
+  const voice = activeModel(models, "tts");
+  const { settings } = useTtsSettings();
+  const speakers = useSpeakers(voice?.id);
+  // "Kokoro · Heart · 1.25×"; the parts not read yet are left out.
+  const reading = voice && [
+    modelInfo(voice).name,
+    settings && defaultSpeaker(speakers, settings, voice.id)?.name,
+    settings && speedText(settings.speed),
+  ].filter(Boolean).join(" · ");
+  const hasVoice = models.some((model) => model.kind === "tts" && model.state !== "notDownloaded");
   const serviceOn = status.accessibilityEnabled;
   const microphoneOn = status.microphone === "granted";
   const vivo = needsBatteryHelp(status);
@@ -62,7 +74,7 @@ export function Home({ setup, download, refresh, onOpenModels, onOpenAi, onOpenL
       </section>
 
       <Notice>{action.problem}</Notice>
-      <Notice>{finished && download.result && downloadText(download.result.outcome, finished, active, status.freeBytes)}</Notice>
+      <Notice>{finished && download.result && downloadText(download.result.outcome, finished, activeModel(models, finished.kind), status.freeBytes)}</Notice>
       {downloading && <p className="notice">Downloading {modelInfo(downloading).name}: {percent}%</p>}
 
       <ul className="rows">
@@ -83,7 +95,7 @@ export function Home({ setup, download, refresh, onOpenModels, onOpenAi, onOpenL
         <Row name="Speech model" ok={active !== undefined} text={active
           ? `${modelInfo(active).name} (${modelInfo(active).exactName})`
           : "A speech model turns your voice into text. Download one to start."}>
-          <button type="button" className="btn go" onClick={onOpenModels}>Choose a model</button>
+          <button type="button" className="btn go" onClick={() => onOpenModels("stt")}>Choose a model</button>
         </Row>
         {vivo && (
           <Row name="Battery" ok={status.batteryUnrestricted} text={status.batteryUnrestricted
@@ -93,7 +105,16 @@ export function Home({ setup, download, refresh, onOpenModels, onOpenAi, onOpenL
           </Row>
         )}
       </ul>
-      {active && <button type="button" className="btn" onClick={onOpenModels}>See all models</button>}
+      {active && <button type="button" className="btn" onClick={() => onOpenModels("stt")}>See all models</button>}
+
+      {/* Optional, so a missing voice is never one of the things to fix. */}
+      <section className="card read-aloud" aria-labelledby="read-aloud-title">
+        <h2 id="read-aloud-title">Read aloud</h2>
+        <p>{reading ? reading
+          : hasVoice ? "No voice in use. Choose one of those on your phone." : "No voice downloaded yet."}</p>
+        <p className="fine">{READ_ALOUD_HOW}</p>
+        <button type="button" className="btn" onClick={() => onOpenModels("tts")}>Choose a voice</button>
+      </section>
 
       <section className="section">
         <h2>How to use it</h2>

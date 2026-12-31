@@ -59,6 +59,15 @@ class OverlayWindow(service: AccessibilityService, private val actions: Actions)
         /** The downloaded models, the active one marked; read when the menu opens. */
         fun models(): List<ModelChoice>
         fun chooseModel(id: String)
+
+        /** The downloaded voices, the active one marked, and how fast they read; read when the menu opens. */
+        fun voices(): List<VoiceChoice>
+        fun readingSpeed(): Float
+        fun chooseVoice(id: String)
+        fun cycleReadingSpeed()
+
+        /** The app's list of voices, where each speaker can be heard. */
+        fun openVoices()
         fun confirm()
         fun cancel()
         fun copyAgain(text: String)
@@ -176,8 +185,11 @@ class OverlayWindow(service: AccessibilityService, private val actions: Actions)
         if (overlay == Overlay.Menu) {
             val location = IntArray(2)
             bubble.getLocationOnScreen(location)
-            // With AI writing off (perhaps turned off since the hold) the menu offers only STT and Model.
-            menu.show(location[0] + bubble.width / 2f, location[1] + bubble.height / 2f, profiles, actions.models())
+            // With AI writing off (perhaps turned off since the hold) the menu has no Generate, Polish or Profile.
+            menu.show(
+                location[0] + bubble.width / 2f, location[1] + bubble.height / 2f,
+                profiles, actions.models(), actions.voices(), actions.readingSpeed(),
+            )
         } else {
             menu.dismiss()
         }

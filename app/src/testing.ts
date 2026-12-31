@@ -1,7 +1,7 @@
 import { act, cleanup } from "@testing-library/react";
 import { vi } from "vitest";
 import * as api from "./api";
-import type { AiSettings, ApiError, DownloadProgress, ModelState, ModelView, SystemStatus } from "./api";
+import type { AiSettings, ApiError, DownloadProgress, ModelState, ModelView, SpeakerInfo, SystemStatus, TtsSettings } from "./api";
 import { firstUnusedColor } from "./copy";
 import { CONSENT_KEY } from "./setup";
 import aiProfilesFixture from "../fixtures/ai-profiles.json";
@@ -10,6 +10,16 @@ import modelFixture from "../fixtures/model-view.json";
 export const LITE = "moonshine-tiny-en-v2";
 export const STANDARD = "parakeet-tdt-110m-int8";
 export const HIGH = "parakeet-tdt-0-6b-v2-int8";
+export const VOICE = "supertonic-tts-int8";
+export const KOKORO = "kokoro-int8-en-v1-0";
+
+/** Like the real Kokoro: 54 speakers, 28 of them English, number 3 is Heart. */
+export const KOKORO_SPEAKERS: SpeakerInfo[] = Array.from({ length: 54 }, (_, id) => ({
+  id,
+  name: id === 0 ? "Alloy" : id === 3 ? "Heart" : id === 28 ? "Dora" : `Speaker${id}`,
+  detail: id < 28 ? "US F" : "ES F",
+  language: id < 28 ? "en" : "es",
+}));
 
 /**
  * A pretend phone behind a mocked ./api. Tests change `phone` the way the user changes the real
@@ -30,11 +40,13 @@ export function fakePhone(status: Partial<SystemStatus> = {}, states: Record<str
   const phone = {
     status: {
       platform: "android", accessibilityEnabled: true, microphone: "granted", batteryUnrestricted: true,
-      vendor: "google", androidVersion: 36, freeBytes: 50e9, ...status,
+      vendor: "google", androidVersion: 36, freeBytes: 50e9,
+      ramTotalBytes: 8e9, ramAvailableBytes: 3e9, appRamBytes: 300e6, ...status,
     } satisfies SystemStatus as SystemStatus,
     models: (modelFixture as ModelView[]).map((model) => ({ ...model, state: states[model.id] ?? "notDownloaded" })),
     ai: cloneAi(aiProfilesFixture as AiSettings),
     hasKey: false,
+    tts: { speed: 1, cleanMarkdown: true, speakers: {} } as TtsSettings,
     aiModels: ["openai/gpt-4o-mini", "anthropic/claude-3.5-haiku"],
     setState(id: string, state: ModelState) {
       phone.models = phone.models.map((model) => (model.id === id ? { ...model, state } : model));
@@ -48,6 +60,7 @@ export function fakePhone(status: Partial<SystemStatus> = {}, states: Record<str
 
   vi.mocked(api.systemStatus).mockImplementation(async () => ({ ...phone.status }));
   vi.mocked(api.listModels).mockImplementation(async () => phone.models);
+  vi.mocked(api.takeOpenTab).mockResolvedValue(null);
   vi.mocked(api.storageUsed).mockResolvedValue(44243206);
   vi.mocked(api.refreshCatalog).mockResolvedValue();
   vi.mocked(api.openSettings).mockResolvedValue();
@@ -55,6 +68,18 @@ export function fakePhone(status: Partial<SystemStatus> = {}, states: Record<str
   vi.mocked(api.cancelDownload).mockResolvedValue();
   vi.mocked(api.activateModel).mockResolvedValue();
   vi.mocked(api.deleteModel).mockResolvedValue();
+  vi.mocked(api.ttsSettings).mockImplementation(async () => ({ ...phone.tts, speakers: { ...phone.tts.speakers } }));
+  vi.mocked(api.updateTtsSettings).mockImplementation(async ({ speaker, ...changed }) => {
+    const speakers = { ...phone.tts.speakers, ...(speaker && { [speaker[0]]: speaker[1] }) };
+    phone.tts = { ...phone.tts, ...changed, speakers };
+    return phone.tts;
+  });
+  vi.mocked(api.ttsModelSpeakers).mockImplementation(async (id) => id === KOKORO ? KOKORO_SPEAKERS
+    : [1, 2].map((number) => ({ id: number - 1, name: `Voice ${number}`, detail: null, language: null })));
+  vi.mocked(api.ttsPreviewPlay).mockResolvedValue(true);
+  vi.mocked(api.ttsPreviewStop).mockResolvedValue();
+  vi.mocked(api.ttsCompareStop).mockResolvedValue();
+  vi.mocked(api.ttsCompareCancel).mockResolvedValue();
   vi.mocked(api.aiSettings).mockImplementation(async () => cloneAi(phone.ai));
   vi.mocked(api.setAiEnabled).mockImplementation(async (enabled) => {
     phone.ai = { ...phone.ai, enabled };

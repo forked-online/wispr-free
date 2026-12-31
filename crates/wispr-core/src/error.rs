@@ -14,6 +14,12 @@ pub enum CoreError {
     NoSpeech,
     #[error("transcription failed: {0}")]
     Transcription(String),
+    #[error("synthesis failed: {0}")]
+    Synthesis(String),
+    #[error("model is the wrong kind")]
+    WrongModelKind,
+    #[error("invalid TTS settings: {0}")]
+    InvalidTtsSettings(String),
     #[error("download exceeds {limit} bytes")]
     TooLarge { limit: u64 },
     #[error("download was cancelled")]

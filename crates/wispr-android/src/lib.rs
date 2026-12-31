@@ -1,14 +1,19 @@
+use std::collections::HashMap;
 use std::num::NonZeroU8;
 use std::path::Path;
 use std::sync::{Arc, Mutex};
 use thiserror::Error;
 use wispr_core::audio::AudioBuffer;
 use wispr_core::insertion as core_insertion;
-use wispr_core::manifest::{ModelEntry, ModelId, ModelManifest, Status};
+use wispr_core::manifest::{ModelEntry, ModelId, ModelKind, ModelManifest, Status};
 use wispr_core::profiles::{AiSettings as CoreAiSettings, Profile as CoreProfile, ProfileStore};
 use wispr_core::rewrite as core_rewrite;
+use wispr_core::sherpa_tts::{f32_to_pcm16_le, SherpaTts, TtsSynthesizer};
 use wispr_core::store::ModelStore;
 use wispr_core::transcribe::Session;
+use wispr_core::tts_prefs::{
+    TtsSettings as CoreTtsSettings, TtsSettingsPatch as CoreTtsSettingsPatch, TtsSettingsStore,
+};
 use wispr_core::CoreError;
 
 /// No `Debug`: it would print the text in the user's field.
@@ -249,6 +254,9 @@ fn map_error(error: CoreError) -> BindError {
         | CoreError::Io(_)
         | CoreError::ChecksumMismatch
         | CoreError::Transcription(_)
+        | CoreError::Synthesis(_)
+        | CoreError::WrongModelKind
+        | CoreError::InvalidTtsSettings(_)
         | CoreError::TooLarge { .. }
         | CoreError::Cancelled
         | CoreError::Http(_)
@@ -340,30 +348,59 @@ pub struct InstalledModel {
     /// One of the drawings the overlay has (`bird`, `moon`, `deva`, `tamil`, `globe`).
     pub icon: Option<String>,
     pub testing: bool,
-    /// Transcription time from the last "Compare on your phone".
+    /// Time the last "Compare on your phone" took to transcribe or, for a voice, to speak.
     pub measured_ms: Option<u64>,
     pub active: bool,
 }
 
-/// Downloaded models, those of the bundled list first, then ones it no longer has.
+/// Downloaded speech-to-text models, those of the bundled list first, then ones it no longer has.
+/// Voices are left out: dictation can't use them.
 #[uniffi::export]
 pub fn installed_models(root: String) -> Vec<InstalledModel> {
+    let measured = wispr_core::compare::load(Path::new(&root));
+    let mut models = installed_of(root, ModelKind::Stt);
+    for model in &mut models {
+        model.measured_ms = measured
+            .iter()
+            .find(|m| m.id == model.id)
+            .map(|m| m.transcribe_ms);
+    }
+    models
+}
+
+/// Downloaded voices, in the same order.
+#[uniffi::export]
+pub fn installed_tts_models(root: String) -> Vec<InstalledModel> {
+    let measured = wispr_core::tts_compare::load(Path::new(&root));
+    let mut models = installed_of(root, ModelKind::Tts);
+    for model in &mut models {
+        model.measured_ms = measured
+            .iter()
+            .find(|m| m.id == model.id)
+            .map(|m| m.synth_ms);
+    }
+    models
+}
+
+fn installed_of(root: String, kind: ModelKind) -> Vec<InstalledModel> {
     let Ok(manifest) = ModelManifest::bundled() else {
         return Vec::new();
     };
-    let measured = wispr_core::compare::load(Path::new(&root));
     let store = ModelStore::new(root);
-    let active = store.active(&manifest).map(|entry| entry.id().clone());
+    let active = store
+        .active_for(&manifest, kind)
+        .map(|entry| entry.id().clone());
     store
-        .installed(&manifest)
+        .installed_for(&manifest, kind)
         .iter()
         .filter_map(|id| store.entry(&manifest, id))
         .map(|entry| {
             // Older installs saved the engine and files, before entries carried presentation data.
+            // The list may have reused the id for the other kind, whose name would be wrong here.
             let bundled = manifest
                 .models()
                 .iter()
-                .find(|model| model.id() == entry.id());
+                .find(|model| model.id() == entry.id() && model.kind() == kind);
             InstalledModel {
                 id: entry.id().to_string(),
                 name: entry
@@ -376,10 +413,7 @@ pub fn installed_models(root: String) -> Vec<InstalledModel> {
                     .or_else(|| bundled.and_then(ModelEntry::icon))
                     .map(|icon| icon.as_str().to_owned()),
                 testing: entry.status() == Status::Testing,
-                measured_ms: measured
-                    .iter()
-                    .find(|m| m.id == entry.id().as_str())
-                    .map(|m| m.transcribe_ms),
+                measured_ms: None,
                 active: active.as_ref() == Some(entry.id()),
             }
         })
@@ -389,19 +423,138 @@ pub fn installed_models(root: String) -> Vec<InstalledModel> {
 /// Makes a downloaded model the one dictation uses; it loads on the next dictation.
 #[uniffi::export]
 pub fn activate_model(root: String, id: String) -> std::result::Result<(), BindError> {
+    activate_of(root, ModelKind::Stt, id)
+}
+
+/// Makes a downloaded voice the one that reads aloud; it loads with the next sentence.
+#[uniffi::export]
+pub fn activate_tts_model(root: String, id: String) -> std::result::Result<(), BindError> {
+    activate_of(root, ModelKind::Tts, id)
+}
+
+fn activate_of(root: String, kind: ModelKind, id: String) -> std::result::Result<(), BindError> {
     let manifest = ModelManifest::bundled().map_err(map_error)?;
     let id = ModelId::try_from(id).map_err(|_| BindError::ModelNotInstalled)?;
     ModelStore::new(root)
-        .activate(&manifest, &id)
+        .activate_for(&manifest, kind, &id)
         .map_err(map_error)
 }
 
 #[uniffi::export]
 pub fn active_model(root: String) -> Option<String> {
+    active_of(root, ModelKind::Stt)
+}
+
+#[uniffi::export]
+pub fn active_tts_model(root: String) -> Option<String> {
+    active_of(root, ModelKind::Tts)
+}
+
+fn active_of(root: String, kind: ModelKind) -> Option<String> {
     let manifest = ModelManifest::bundled().ok()?;
     ModelStore::new(root)
-        .active(&manifest)
+        .active_for(&manifest, kind)
         .map(|entry| entry.id().to_string())
+}
+
+/// Cleans text for speech and splits it into the sentences to read one after the other.
+/// Empty when there is nothing to speak.
+#[uniffi::export]
+pub fn prepare_tts_sentences(raw: String, clean_markdown: bool) -> Vec<String> {
+    wispr_core::tts_text::prepare_for_speech(&raw, clean_markdown)
+}
+
+#[derive(Clone, Debug, PartialEq, uniffi::Record)]
+pub struct TtsSettings {
+    pub speed: f32,
+    pub clean_markdown: bool,
+    /// The speaker chosen for each voice, by model id; 0 for those not listed.
+    pub speakers: HashMap<String, i32>,
+}
+impl From<CoreTtsSettings> for TtsSettings {
+    fn from(value: CoreTtsSettings) -> Self {
+        Self {
+            speed: value.speed,
+            clean_markdown: value.clean_markdown,
+            speakers: value.speakers.into_iter().collect(),
+        }
+    }
+}
+
+#[derive(Clone, Debug, uniffi::Record)]
+pub struct SpeakerChoice {
+    pub model_id: String,
+    pub speaker: i32,
+}
+
+/// What one tap changes; the rest stays as it is.
+#[derive(Clone, Debug, Default, uniffi::Record)]
+pub struct TtsSettingsPatch {
+    /// 0.5 to 2.5; anything else is refused.
+    #[uniffi(default = None)]
+    pub speed: Option<f32>,
+    #[uniffi(default = None)]
+    pub clean_markdown: Option<bool>,
+    #[uniffi(default = None)]
+    pub speaker: Option<SpeakerChoice>,
+}
+impl From<TtsSettingsPatch> for CoreTtsSettingsPatch {
+    fn from(value: TtsSettingsPatch) -> Self {
+        Self {
+            speed: value.speed,
+            clean_markdown: value.clean_markdown,
+            speaker: value.speaker.map(|it| (it.model_id, it.speaker)),
+        }
+    }
+}
+
+#[uniffi::export]
+pub fn tts_settings(root: String) -> TtsSettings {
+    TtsSettingsStore::new(root).load().into()
+}
+
+/// Changes what `patch` names, safely also while another process does the same. Returns all settings.
+#[uniffi::export]
+pub fn update_tts_settings(
+    root: String,
+    patch: TtsSettingsPatch,
+) -> std::result::Result<TtsSettings, BindError> {
+    TtsSettingsStore::new(root)
+        .update(&patch.into())
+        .map(Into::into)
+        .map_err(map_error)
+}
+
+/// One speaker of a voice; the rules for its words are in `wispr_core::tts_speakers`.
+#[derive(Clone, Debug, Eq, PartialEq, uniffi::Record)]
+pub struct TtsSpeaker {
+    pub id: i32,
+    /// "Heart", or "Voice 4" when the voice's files don't say.
+    pub name: String,
+    /// "US F"
+    pub detail: Option<String>,
+    pub language: Option<String>,
+}
+
+/// The speakers of a downloaded voice, in the engine's order; empty when they can't be read.
+#[uniffi::export]
+pub fn tts_model_speakers(root: String, id: String) -> Vec<TtsSpeaker> {
+    let (Ok(manifest), Ok(id)) = (ModelManifest::bundled(), ModelId::try_from(id)) else {
+        return Vec::new();
+    };
+    let store = ModelStore::new(root);
+    store
+        .entry(&manifest, &id)
+        .and_then(|entry| wispr_core::tts_speakers::tts_model_speakers(&store, &entry).ok())
+        .unwrap_or_default()
+        .into_iter()
+        .map(|speaker| TtsSpeaker {
+            id: speaker.id,
+            name: speaker.name,
+            detail: speaker.detail,
+            language: speaker.language,
+        })
+        .collect()
 }
 
 /// One loaded model. Loading takes seconds, so keep it for many dictations.
@@ -451,15 +604,93 @@ impl Engine {
 
 impl Engine {
     fn open(store: &ModelStore, entry: &ModelEntry) -> std::result::Result<Arc<Self>, BindError> {
-        let threads = std::thread::available_parallelism().map_or(1, |count| count.get().min(4));
-        let threads = NonZeroU8::new(u8::try_from(threads).unwrap_or(1)).unwrap_or(NonZeroU8::MIN);
-        let transcriber = wispr_core::sherpa::SherpaTranscriber::load(store, entry, threads)
-            .map_err(map_error)?;
+        let transcriber =
+            wispr_core::sherpa::SherpaTranscriber::load(store, entry, engine_threads())
+                .map_err(map_error)?;
         Ok(Arc::new(Self {
             model_id: entry.id().to_string(),
             session: Mutex::new(Session::new(transcriber)),
         }))
     }
+}
+
+/// One loaded voice. `synthesize_sentence_pcm16` blocks; call it from a worker thread.
+#[derive(uniffi::Object)]
+pub struct TtsEngine {
+    model_id: String,
+    sample_rate: u32,
+    num_speakers: u32,
+    synthesizer: Mutex<SherpaTts>,
+}
+
+#[uniffi::export]
+impl TtsEngine {
+    #[uniffi::constructor]
+    pub fn load(root: String) -> std::result::Result<Arc<Self>, BindError> {
+        let manifest = ModelManifest::bundled().map_err(map_error)?;
+        let store = ModelStore::new(root);
+        let entry = store
+            .active_for(&manifest, ModelKind::Tts)
+            .ok_or(BindError::NoActiveModel)?;
+        Self::open(&store, &entry)
+    }
+
+    /// Any installed voice, active or not.
+    #[uniffi::constructor]
+    pub fn load_model(root: String, model_id: String) -> std::result::Result<Arc<Self>, BindError> {
+        let manifest = ModelManifest::bundled().map_err(map_error)?;
+        let store = ModelStore::new(root);
+        let id = ModelId::try_from(model_id).map_err(|_| BindError::ModelNotInstalled)?;
+        let entry = store
+            .entry(&manifest, &id)
+            .ok_or(BindError::ModelNotInstalled)?;
+        Self::open(&store, &entry)
+    }
+
+    pub fn model_id(&self) -> String {
+        self.model_id.clone()
+    }
+
+    pub fn sample_rate(&self) -> u32 {
+        self.sample_rate
+    }
+
+    pub fn num_speakers(&self) -> u32 {
+        self.num_speakers
+    }
+
+    /// Little-endian mono PCM16 at `sample_rate`.
+    pub fn synthesize_sentence_pcm16(
+        &self,
+        text: String,
+        speed: f32,
+        sid: i32,
+    ) -> std::result::Result<Vec<u8>, BindError> {
+        let synthesizer = self.synthesizer.lock().map_err(|_| BindError::Failed {
+            detail: "synthesizer unavailable".into(),
+        })?;
+        let samples = synthesizer
+            .synthesize(&text, speed, sid)
+            .map_err(map_error)?;
+        Ok(f32_to_pcm16_le(&samples))
+    }
+}
+
+impl TtsEngine {
+    fn open(store: &ModelStore, entry: &ModelEntry) -> std::result::Result<Arc<Self>, BindError> {
+        let synthesizer = SherpaTts::load(store, entry, engine_threads()).map_err(map_error)?;
+        Ok(Arc::new(Self {
+            model_id: entry.id().to_string(),
+            sample_rate: synthesizer.sample_rate(),
+            num_speakers: synthesizer.num_speakers(),
+            synthesizer: Mutex::new(synthesizer),
+        }))
+    }
+}
+
+fn engine_threads() -> NonZeroU8 {
+    let threads = std::thread::available_parallelism().map_or(1, |count| count.get().min(4));
+    NonZeroU8::new(u8::try_from(threads).unwrap_or(1)).unwrap_or(NonZeroU8::MIN)
 }
 
 #[cfg(test)]
@@ -637,6 +868,269 @@ mod tests {
                 },
             ]
         );
+    }
+
+    #[test]
+    fn installed_models_leaves_out_voices_that_dictation_cannot_use() {
+        let root = tempfile::tempdir().unwrap();
+        let path = root.path().to_string_lossy().into_owned();
+        install(root.path(), "moonshine-tiny-en-v2", serde_json::json!({}));
+        install(
+            root.path(),
+            "a-voice",
+            serde_json::json!({"engine": {
+                "type": "kokoro", "model": "model.bin", "voices": "model.bin",
+                "tokens": "model.bin", "lexicon": "model.bin"
+            }}),
+        );
+        let store = ModelStore::new(root.path());
+        assert_eq!(
+            store
+                .installed_for(&ModelManifest::bundled().unwrap(), ModelKind::Tts)
+                .len(),
+            1,
+            "the voice itself is installed"
+        );
+        let ids: Vec<String> = installed_models(path).into_iter().map(|m| m.id).collect();
+        assert_eq!(ids, ["moonshine-tiny-en-v2"]);
+    }
+
+    fn a_voice() -> serde_json::Value {
+        serde_json::json!({"engine": {
+            "type": "kokoro", "model": "model.bin", "voices": "model.bin",
+            "tokens": "model.bin", "lexicon": "model.bin"
+        }})
+    }
+
+    #[test]
+    fn installed_models_never_borrow_a_name_or_icon_from_the_other_kind() {
+        let root = tempfile::tempdir().unwrap();
+        let path = root.path().to_string_lossy().into_owned();
+        // Each id is bundled, but for the other kind than the installed model.
+        install(root.path(), "supertonic-tts-int8", serde_json::json!({}));
+        install(root.path(), "moonshine-tiny-en-v2", a_voice());
+        let stt = installed_models(path.clone());
+        assert_eq!(stt.len(), 1);
+        assert_eq!(stt[0].name, "supertonic-tts-int8");
+        assert_eq!(stt[0].icon, None);
+        let tts = installed_tts_models(path);
+        assert_eq!(tts.len(), 1);
+        assert_eq!(tts[0].name, "moonshine-tiny-en-v2");
+        assert_eq!(tts[0].icon, None);
+    }
+
+    #[test]
+    fn voices_and_speech_models_are_listed_and_active_separately() {
+        let root = tempfile::tempdir().unwrap();
+        let path = root.path().to_string_lossy().into_owned();
+        assert!(installed_tts_models(path.clone()).is_empty());
+        assert_eq!(active_tts_model(path.clone()), None);
+        install(root.path(), "moonshine-tiny-en-v2", serde_json::json!({}));
+        install(root.path(), "supertonic-tts-int8", a_voice());
+        install(root.path(), "b-voice", a_voice());
+        activate_model(path.clone(), "moonshine-tiny-en-v2".into()).unwrap();
+        activate_tts_model(path.clone(), "supertonic-tts-int8".into()).unwrap();
+        // Each kind has its own results; a stray number must not reach the other.
+        wispr_core::compare::record(
+            root.path(),
+            &[wispr_core::compare::Measurement {
+                id: "supertonic-tts-int8".into(),
+                load_ms: 1,
+                transcribe_ms: 2,
+                peak_bytes: None,
+                audio_ms: 3,
+                date: 0,
+            }],
+            &[],
+        )
+        .unwrap();
+        wispr_core::tts_compare::record(
+            root.path(),
+            &["b-voice", "moonshine-tiny-en-v2"].map(|id| {
+                wispr_core::tts_compare::TtsMeasurement {
+                    id: id.into(),
+                    load_ms: 1,
+                    ttfa_ms: 2,
+                    synth_ms: 1_200,
+                    audio_ms: 15_000,
+                    peak_bytes: None,
+                    date: 0,
+                }
+            }),
+            &[],
+        )
+        .unwrap();
+        let tts: Vec<_> = installed_tts_models(path.clone())
+            .into_iter()
+            .map(|m| (m.id, m.name, m.measured_ms, m.active))
+            .collect();
+        assert_eq!(
+            tts,
+            [
+                (
+                    "supertonic-tts-int8".to_owned(),
+                    "Supertonic".to_owned(),
+                    None,
+                    true
+                ),
+                (
+                    "b-voice".to_owned(),
+                    "b-voice".to_owned(),
+                    Some(1_200),
+                    false
+                ),
+            ]
+        );
+        let stt: Vec<_> = installed_models(path.clone())
+            .into_iter()
+            .map(|m| (m.id, m.measured_ms, m.active))
+            .collect();
+        assert_eq!(stt, [("moonshine-tiny-en-v2".to_owned(), None, true)]);
+        assert_eq!(
+            active_tts_model(path.clone()).as_deref(),
+            Some("supertonic-tts-int8")
+        );
+        assert_eq!(active_model(path).as_deref(), Some("moonshine-tiny-en-v2"));
+    }
+
+    #[test]
+    fn a_downloaded_voice_lists_its_speakers_and_anything_else_none() {
+        let root = tempfile::tempdir().unwrap();
+        let path = root.path().to_string_lossy().into_owned();
+        install(root.path(), "moonshine-tiny-en-v2", serde_json::json!({}));
+        install(root.path(), "a-voice", a_voice());
+        // ModelProto.metadata_props with one entry: speaker_names = "af_sky,x".
+        let model = b"\x72\x19\x0a\x0dspeaker_names\x12\x08af_sky,x";
+        let entry = root
+            .path()
+            .join("models/a-voice")
+            .join(wispr_core::store::ENTRY_FILE);
+        let sized = std::fs::read_to_string(&entry)
+            .unwrap()
+            .replace("\"size_bytes\":4", "\"size_bytes\":27");
+        std::fs::write(entry, sized).unwrap();
+        std::fs::write(root.path().join("models/a-voice/model.bin"), model).unwrap();
+        assert_eq!(
+            tts_model_speakers(path.clone(), "a-voice".into()),
+            [
+                TtsSpeaker {
+                    id: 0,
+                    name: "Sky".into(),
+                    detail: Some("US F".into()),
+                    language: Some("en".into()),
+                },
+                TtsSpeaker {
+                    id: 1,
+                    name: "Voice 2".into(),
+                    detail: None,
+                    language: None,
+                },
+            ]
+        );
+        for id in [
+            "moonshine-tiny-en-v2",
+            "kokoro-int8-en-v1-0",
+            "no-such-voice",
+            "../a-voice",
+            "",
+        ] {
+            assert_eq!(tts_model_speakers(path.clone(), id.into()), [], "{id}");
+        }
+    }
+
+    #[test]
+    fn neither_kind_can_be_activated_or_loaded_as_the_other() {
+        let root = tempfile::tempdir().unwrap();
+        let path = root.path().to_string_lossy().into_owned();
+        install(root.path(), "moonshine-tiny-en-v2", serde_json::json!({}));
+        install(root.path(), "a-voice", a_voice());
+        assert!(activate_tts_model(path.clone(), "moonshine-tiny-en-v2".into()).is_err());
+        assert!(activate_model(path.clone(), "a-voice".into()).is_err());
+        for id in ["no-such-voice", "kokoro-int8-en-v1-0", "../x", ""] {
+            assert!(activate_tts_model(path.clone(), id.into()).is_err(), "{id}");
+            assert!(matches!(
+                TtsEngine::load_model(path.clone(), id.into()),
+                Err(BindError::ModelNotInstalled)
+            ));
+        }
+        assert!(!root.path().join("active-tts-model.json").exists());
+        assert!(!root.path().join("active-model.json").exists());
+        assert!(matches!(
+            TtsEngine::load(path.clone()),
+            Err(BindError::NoActiveModel)
+        ));
+        assert!(matches!(
+            TtsEngine::load_model(path, "moonshine-tiny-en-v2".into()),
+            Err(BindError::Failed { .. })
+        ));
+    }
+
+    #[test]
+    fn tts_sentences_are_cleaned_and_split() {
+        assert_eq!(
+            prepare_tts_sentences("# Merged #131\n\nAll the **tests** pass now.".into(), true),
+            [
+                "Merged number one hundred thirty one.",
+                "All the tests pass now."
+            ]
+        );
+        assert!(prepare_tts_sentences(" \n ".into(), true).is_empty());
+        assert!(
+            prepare_tts_sentences("All the **tests** pass now.".into(), false)[0].contains("**")
+        );
+    }
+
+    #[test]
+    fn tts_settings_round_trip_and_refuse_bad_values() {
+        let root = tempfile::tempdir().unwrap();
+        let path = root.path().to_string_lossy().into_owned();
+        let defaults = tts_settings(path.clone());
+        assert_eq!(
+            defaults,
+            TtsSettings {
+                speed: 1.0,
+                clean_markdown: true,
+                speakers: HashMap::new()
+            }
+        );
+        let changed = TtsSettings {
+            speed: 1.5,
+            clean_markdown: false,
+            speakers: HashMap::from([("supertonic-tts-int8".to_owned(), 3)]),
+        };
+        let patch = TtsSettingsPatch {
+            speed: Some(1.5),
+            clean_markdown: Some(false),
+            speaker: Some(SpeakerChoice {
+                model_id: "supertonic-tts-int8".to_owned(),
+                speaker: 3,
+            }),
+        };
+        assert_eq!(update_tts_settings(path.clone(), patch).unwrap(), changed);
+        assert_eq!(tts_settings(path.clone()), changed);
+        for speed in [f32::NAN, 0.0, 99.0] {
+            let bad = TtsSettingsPatch {
+                speed: Some(speed),
+                ..Default::default()
+            };
+            assert!(update_tts_settings(path.clone(), bad).is_err());
+        }
+        assert_eq!(tts_settings(path), changed);
+    }
+
+    /// Needs a real voice: `WISPR_TTS_ROOT=<models root> cargo test -- --ignored`.
+    #[test]
+    #[ignore = "needs a downloaded voice"]
+    fn a_real_voice_speaks_pcm16() {
+        let root = std::env::var("WISPR_TTS_ROOT").unwrap();
+        let engine = TtsEngine::load(root).unwrap();
+        assert!(engine.num_speakers() >= 1);
+        let pcm = engine
+            .synthesize_sentence_pcm16("The tests pass.".into(), 1.0, 0)
+            .unwrap();
+        assert_eq!(pcm.len() % 2, 0);
+        assert!(pcm.len() > engine.sample_rate() as usize / 2);
+        assert!(pcm.iter().any(|byte| *byte != 0));
     }
 
     #[test]

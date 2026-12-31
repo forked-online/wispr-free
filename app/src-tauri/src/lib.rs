@@ -3,6 +3,7 @@ use tauri::Manager;
 mod compare;
 mod error;
 mod models;
+mod preview;
 mod profiles;
 mod system;
 
@@ -28,12 +29,24 @@ pub fn run() {
             models::delete_model,
             models::storage_used,
             models::refresh_catalog,
+            models::check_hf_model,
+            models::tts_settings,
+            models::update_tts_settings,
+            models::tts_model_speakers,
             compare::compare_record,
             compare::compare_run,
             compare::compare_cancel,
+            compare::tts_compare_run,
+            compare::tts_compare_play,
+            compare::tts_compare_stop,
+            compare::tts_compare_cancel,
+            preview::tts_preview_play,
+            preview::tts_preview_wait,
+            preview::tts_preview_stop,
             system::system_status,
             system::request_microphone,
             system::open_settings,
+            system::take_open_tab,
             system::keep_screen_on,
             system::save_ai_key,
             system::has_ai_key,

@@ -24,10 +24,11 @@ import android.widget.TextView
 import online.forked.wisprfree.dictation.R
 import online.forked.wisprfree.dictation.session.AiProfiles
 import online.forked.wisprfree.dictation.session.RewriteMode
+import online.forked.wisprfree.dictation.tts.speedText
 
 /**
  * The hold menu: a full-screen window over the bubble's window that dims the screen and shows the
- * held icon with its actions. Focusing Profile or Model shows a picker beside that option.
+ * held icon with its actions. Focusing Profile, Model or Voice shows a picker beside that option.
  * It starts untouchable, so the finger that held the bubble keeps sliding in the
  * bubble's window, which forwards screen coordinates to [hover] and [release]. After a release on
  * nothing it takes taps: options and pills handle their own clicks, so the root's
@@ -61,6 +62,8 @@ internal class MenuWindow(private val context: Context, private val windows: Win
     private val origin = IntArray(2)
     private var profiles: AiProfiles? = null
     private var models = emptyList<ModelChoice>()
+    private var voices = emptyList<VoiceChoice>()
+    private var readingSpeed = 1f
     private var slots = emptyList<MenuSlot>()
     private var pills = emptyList<Pill>()
     private var pillViews = emptyList<View>()
@@ -82,23 +85,33 @@ internal class MenuWindow(private val context: Context, private val windows: Win
     }
 
     /** Opens the menu around the bubble whose centre is at ([centerX], [centerY]) on the screen. */
-    fun show(centerX: Float, centerY: Float, profiles: AiProfiles?, models: List<ModelChoice>) {
+    fun show(
+        centerX: Float,
+        centerY: Float,
+        profiles: AiProfiles?,
+        models: List<ModelChoice>,
+        voices: List<VoiceChoice>,
+        readingSpeed: Float,
+    ) {
         if (attached) return
         bubbleX = centerX
         bubbleY = centerY
         this.profiles = profiles
         this.models = models
+        this.voices = voices
+        this.readingSpeed = readingSpeed
         arranged = false
         val profile = profiles?.current
         val active = models.firstOrNull { it.active }
         icon.foreground = profile?.let { profileRing(Color.parseColor(it.color), density) }
 
-        choices = menuChoices(profiles != null)
+        choices = menuChoices(profiles != null, hasVoices = voices.isNotEmpty())
         val names = choices.map { choice ->
             when (choice) {
                 is MenuChoice.Mode -> context.getString(labelFor(choice.mode))
                 MenuChoice.Profile -> profile?.name ?: context.getString(R.string.overlay_profile)
                 MenuChoice.Model -> active?.name ?: context.getString(R.string.overlay_model)
+                MenuChoice.Voice -> voices.firstOrNull { it.active }?.name ?: context.getString(R.string.overlay_voice)
             }
         }
         options = choices.mapIndexed { index, choice ->
@@ -106,6 +119,7 @@ internal class MenuWindow(private val context: Context, private val windows: Win
                 is MenuChoice.Mode -> modeIcon(choice.mode)
                 MenuChoice.Profile -> profile?.let { dot(Color.parseColor(it.color), 20) }
                 MenuChoice.Model -> active?.let(::modelLogo) ?: image(R.drawable.ic_model_globe)
+                MenuChoice.Voice -> image(R.drawable.ic_tts_voice)
             }
             FrameLayout(context).apply {
                 elevation = dp(4).toFloat()
@@ -116,6 +130,7 @@ internal class MenuWindow(private val context: Context, private val windows: Win
                     is MenuChoice.Mode -> names[index]
                     MenuChoice.Profile -> context.getString(R.string.overlay_profile_option, names[index])
                     MenuChoice.Model -> context.getString(R.string.overlay_model_option, names[index])
+                    MenuChoice.Voice -> context.getString(R.string.overlay_voice_option, names[index])
                 }
                 setOnClickListener { choose(index) }
                 root.addView(this, FrameLayout.LayoutParams(dp(48), dp(48)))
@@ -190,7 +205,7 @@ internal class MenuWindow(private val context: Context, private val windows: Win
     private fun choose(index: Int) {
         when (val choice = choices[index]) {
             is MenuChoice.Mode -> actions.chooseMode(choice.mode)
-            MenuChoice.Profile, MenuChoice.Model -> openPicker(index)
+            MenuChoice.Profile, MenuChoice.Model, MenuChoice.Voice -> openPicker(index)
         }
     }
 
@@ -244,6 +259,7 @@ internal class MenuWindow(private val context: Context, private val windows: Win
                     modelNote(model, context.getString(R.string.overlay_testing)),
                 ) { actions.chooseModel(model.id) }
             }
+            MenuChoice.Voice -> voiceEntries()
             is MenuChoice.Mode -> return
         }
         val shown = when {
@@ -278,6 +294,22 @@ internal class MenuWindow(private val context: Context, private val windows: Win
                 .setInterpolator(OvershootInterpolator()).start()
             view.setOnClickListener { pillActions[pillIndex]() }
         }
+    }
+
+    /** The voices, the reading speed, and the way to the app, which also has the voices left out here. */
+    private fun voiceEntries(): List<PickerEntry> {
+        val speed = context.getString(R.string.tts_speed, speedText(readingSpeed))
+        return shownVoices(voices, MAX_PILLS - 2).map { voice ->
+            PickerEntry(voice.name, null, voice.active, voice.speakerName) { actions.chooseVoice(voice.id) }
+        } + PickerEntry(
+            context.getString(R.string.overlay_reading_speed, speed), null, false,
+            description = context.getString(R.string.overlay_reading_speed_description, speed),
+            pick = actions::cycleReadingSpeed,
+        ) + PickerEntry(
+            context.getString(R.string.overlay_preview_voices), null, false,
+            description = context.getString(R.string.overlay_preview_voices_description),
+            pick = actions::openVoices,
+        )
     }
 
     private fun setHot(target: Int?) {

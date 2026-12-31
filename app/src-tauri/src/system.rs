@@ -1,5 +1,6 @@
 use serde::{Deserialize, Serialize};
 use tauri::AppHandle;
+use wispr_core::manifest::ModelKind;
 use wispr_core::rewrite::Provider;
 
 use crate::error::ApiResult;
@@ -18,7 +19,28 @@ pub struct SystemStatus {
     android_version: u32,
     /// Free space for models. `None` on desktop, where reading it would need a dependency.
     free_bytes: Option<u64>,
+    /// From `/proc/meminfo`, filled in by Rust; `None` when it can't be read.
+    #[serde(default)]
+    ram_total_bytes: Option<u64>,
+    #[serde(default)]
+    ram_available_bytes: Option<u64>,
+    /// RAM all of the app's processes use now. Only Android reports it.
+    #[serde(default)]
+    app_ram_bytes: Option<u64>,
 }
+
+impl SystemStatus {
+    fn with_meminfo(self, meminfo: Option<&str>) -> Self {
+        let read = |key| meminfo.and_then(|text| crate::models::meminfo_bytes(text, key));
+        Self {
+            ram_total_bytes: read("MemTotal"),
+            ram_available_bytes: read("MemAvailable"),
+            ..self
+        }
+    }
+}
+
+static MEMINFO_WARNED: std::sync::Once = std::sync::Once::new();
 
 #[derive(Clone, Copy, Debug, Eq, PartialEq, Deserialize, Serialize)]
 #[serde(rename_all = "camelCase")]
@@ -43,6 +65,8 @@ pub enum SettingsTarget {
     Accessibility,
     AppInfo,
     Battery,
+    ModelSearch,
+    VoiceSearch,
 }
 
 #[derive(Clone, Copy, Debug, Eq, PartialEq, Deserialize, Serialize)]
@@ -75,7 +99,15 @@ pub struct AiKeyTestResult {
 
 #[tauri::command]
 pub async fn system_status(app: AppHandle) -> ApiResult<SystemStatus> {
-    platform::system_status(&app).await
+    let meminfo = crate::models::read_meminfo()
+        .inspect_err(|error| {
+            // Polled every 3 s by the Models screen: say it once.
+            MEMINFO_WARNED.call_once(|| eprintln!("Could not read /proc/meminfo: {error}"));
+        })
+        .ok();
+    Ok(platform::system_status(&app)
+        .await?
+        .with_meminfo(meminfo.as_deref()))
 }
 
 /// Shows the system dialog and returns after the user has answered.
@@ -87,6 +119,21 @@ pub async fn request_microphone(app: AppHandle) -> ApiResult<Microphone> {
 #[tauri::command]
 pub async fn open_settings(app: AppHandle, target: SettingsTarget) -> ApiResult<()> {
     platform::open_settings(&app, target).await
+}
+
+/// Answer from `SystemPlugin.takeOpenTab`.
+#[cfg_attr(not(target_os = "android"), allow(dead_code))] // only the Android side answers
+#[derive(Deserialize)]
+struct OpenTab {
+    #[serde(default)]
+    tab: Option<ModelKind>,
+}
+
+/// The Models tab the app was opened for, as by the read-aloud player when there is no voice.
+/// Answers once per launch.
+#[tauri::command]
+pub async fn take_open_tab(app: AppHandle) -> ApiResult<Option<ModelKind>> {
+    platform::take_open_tab(&app).await
 }
 
 /// For downloads: Android may freeze the app once the screen goes off.
@@ -127,11 +174,13 @@ pub(crate) mod platform {
     use serde_json::{json, Value};
     use tauri::plugin::{Builder, PluginHandle, TauriPlugin};
     use tauri::{AppHandle, Manager, Wry};
+    use wispr_core::manifest::ModelKind;
     use wispr_core::rewrite::Provider;
 
-    use super::{AiKeyTestResult, Microphone, SettingsTarget, SystemStatus};
-    use crate::compare::CompareRun;
+    use super::{AiKeyTestResult, Microphone, OpenTab, SettingsTarget, SystemStatus};
+    use crate::compare::{CompareRun, Played, TtsCompareRun};
     use crate::error::{ApiError, ApiResult, ErrorKind};
+    use crate::preview::Started;
 
     #[derive(Deserialize)]
     struct HasKey {
@@ -183,6 +232,11 @@ pub(crate) mod platform {
         call(app, "openSettings", json!({ "target": target })).await
     }
 
+    pub async fn take_open_tab(app: &AppHandle) -> ApiResult<Option<ModelKind>> {
+        let answer: OpenTab = call(app, "takeOpenTab", json!({})).await?;
+        Ok(answer.tab)
+    }
+
     pub async fn keep_screen_on(app: &AppHandle, on: bool) -> ApiResult<()> {
         call(app, "keepScreenOn", json!({ "on": on })).await
     }
@@ -215,15 +269,57 @@ pub(crate) mod platform {
     pub async fn compare_cancel(app: &AppHandle) -> ApiResult<()> {
         call(app, "compareCancel", json!({})).await
     }
+
+    pub async fn tts_compare_run(
+        app: &AppHandle,
+        seq: u64,
+        ids: &[String],
+    ) -> ApiResult<TtsCompareRun> {
+        call(app, "ttsCompareRun", json!({ "seq": seq, "ids": ids })).await
+    }
+
+    pub async fn tts_compare_play(app: &AppHandle, seq: u64, id: &str) -> ApiResult<bool> {
+        let answer: Played = call(app, "ttsComparePlay", json!({ "seq": seq, "id": id })).await?;
+        Ok(answer.played)
+    }
+
+    pub async fn tts_compare_stop(app: &AppHandle, seq: u64, keep: bool) -> ApiResult<()> {
+        call(app, "ttsCompareStop", json!({ "seq": seq, "keep": keep })).await
+    }
+
+    pub async fn tts_compare_cancel(app: &AppHandle, seq: u64) -> ApiResult<()> {
+        call(app, "ttsCompareCancel", json!({ "seq": seq })).await
+    }
+
+    pub async fn tts_preview_play(
+        app: &AppHandle,
+        seq: u64,
+        model: &str,
+        speaker: i32,
+        speed: f32,
+    ) -> ApiResult<bool> {
+        let args = json!({ "seq": seq, "model": model, "speaker": speaker, "speed": speed });
+        let answer: Started = call(app, "ttsPreviewPlay", args).await?;
+        Ok(answer.started)
+    }
+
+    pub async fn tts_preview_wait(app: &AppHandle, seq: u64) -> ApiResult<()> {
+        call(app, "ttsPreviewWait", json!({ "seq": seq })).await
+    }
+
+    pub async fn tts_preview_stop(app: &AppHandle, seq: u64) -> ApiResult<()> {
+        call(app, "ttsPreviewStop", json!({ "seq": seq })).await
+    }
 }
 
 #[cfg(not(target_os = "android"))]
 pub(crate) mod platform {
     use tauri::AppHandle;
+    use wispr_core::manifest::ModelKind;
     use wispr_core::rewrite::Provider;
 
     use super::{AiKeyTestResult, Microphone, Platform, SettingsTarget, SystemStatus};
-    use crate::compare::CompareRun;
+    use crate::compare::{CompareRun, TtsCompareRun};
     use crate::error::{ApiError, ApiResult, ErrorKind};
 
     pub fn desktop_status() -> SystemStatus {
@@ -235,6 +331,9 @@ pub(crate) mod platform {
             vendor: String::new(),
             android_version: 0,
             free_bytes: None,
+            ram_total_bytes: None,
+            ram_available_bytes: None,
+            app_ram_bytes: None,
         }
     }
 
@@ -255,6 +354,10 @@ pub(crate) mod platform {
 
     pub async fn open_settings(_app: &AppHandle, _target: SettingsTarget) -> ApiResult<()> {
         Err(unsupported())
+    }
+
+    pub async fn take_open_tab(_app: &AppHandle) -> ApiResult<Option<ModelKind>> {
+        Ok(None)
     }
 
     /// Desktop downloads go on with the screen off, so there is nothing to do.
@@ -293,6 +396,44 @@ pub(crate) mod platform {
     pub async fn compare_cancel(_app: &AppHandle) -> ApiResult<()> {
         Err(unsupported())
     }
+
+    pub async fn tts_compare_run(
+        _app: &AppHandle,
+        _seq: u64,
+        _ids: &[String],
+    ) -> ApiResult<TtsCompareRun> {
+        Err(unsupported())
+    }
+
+    pub async fn tts_compare_play(_app: &AppHandle, _seq: u64, _id: &str) -> ApiResult<bool> {
+        Err(unsupported())
+    }
+
+    pub async fn tts_compare_stop(_app: &AppHandle, _seq: u64, _keep: bool) -> ApiResult<()> {
+        Err(unsupported())
+    }
+
+    pub async fn tts_compare_cancel(_app: &AppHandle, _seq: u64) -> ApiResult<()> {
+        Err(unsupported())
+    }
+
+    pub async fn tts_preview_play(
+        _app: &AppHandle,
+        _seq: u64,
+        _model: &str,
+        _speaker: i32,
+        _speed: f32,
+    ) -> ApiResult<bool> {
+        Err(unsupported())
+    }
+
+    pub async fn tts_preview_wait(_app: &AppHandle, _seq: u64) -> ApiResult<()> {
+        Err(unsupported())
+    }
+
+    pub async fn tts_preview_stop(_app: &AppHandle, _seq: u64) -> ApiResult<()> {
+        Err(unsupported())
+    }
 }
 
 #[cfg(test)]
@@ -310,10 +451,25 @@ mod tests {
             serde_json::from_value(fixture.clone()).expect("the answer Kotlin sends");
         assert_eq!(status.microphone, Microphone::NotAsked);
         assert_eq!(status.free_bytes, Some(52_613_349_376));
+        assert_eq!(status.app_ram_bytes, Some(312_475_648));
+        // Kotlin leaves the RAM of the whole phone to Rust, which reads /proc/meminfo.
+        let status = status.with_meminfo(Some("MemTotal: 2 kB\nMemAvailable: 1 kB\n"));
+        let mut expected = fixture;
+        expected["ramTotalBytes"] = json!(2048);
+        expected["ramAvailableBytes"] = json!(1024);
         assert_eq!(
             serde_json::to_value(status).expect("serialize status"),
-            fixture
+            expected
         );
+    }
+
+    #[test]
+    fn unreadable_meminfo_leaves_ram_unknown() {
+        let status = platform::desktop_status().with_meminfo(None);
+        assert_eq!(status.ram_total_bytes, None);
+        let status = platform::desktop_status().with_meminfo(Some("MemTotal: 2 kB\n"));
+        assert_eq!(status.ram_total_bytes, Some(2048));
+        assert_eq!(status.ram_available_bytes, None);
     }
 
     #[test]
@@ -334,6 +490,17 @@ mod tests {
             assert_eq!(json!(target), name);
         }
         assert!(serde_json::from_value::<SettingsTarget>(json!("developer")).is_err());
+        assert_eq!(
+            serde_json::from_value::<SettingsTarget>(json!("modelSearch")).expect("known target"),
+            SettingsTarget::ModelSearch
+        );
+        assert_eq!(
+            json!(
+                serde_json::from_value::<SettingsTarget>(json!("voiceSearch"))
+                    .expect("known target")
+            ),
+            "voiceSearch"
+        );
     }
 
     #[test]
@@ -343,6 +510,7 @@ mod tests {
             json!({
                 "platform": "desktop", "accessibilityEnabled": false, "microphone": "notAsked",
                 "batteryUnrestricted": true, "vendor": "", "androidVersion": 0, "freeBytes": null,
+                "ramTotalBytes": null, "ramAvailableBytes": null, "appRamBytes": null,
             })
         );
     }
@@ -397,6 +565,17 @@ mod tests {
             assert_eq!(json!(kind), name);
         }
         assert!(serde_json::from_value::<AiKeyErrorKind>(json!("other")).is_err());
+    }
+
+    #[test]
+    fn open_tab_answers_use_the_names_kotlin_and_the_ui_know() {
+        let tab = |answer: Value| {
+            serde_json::from_value::<OpenTab>(answer).map(|answer| json!(answer.tab))
+        };
+        assert_eq!(tab(json!({ "tab": "tts" })).expect("voices"), "tts");
+        assert_eq!(tab(json!({ "tab": null })).expect("none"), Value::Null);
+        assert_eq!(tab(json!({})).expect("none"), Value::Null);
+        assert!(tab(json!({ "tab": "settings" })).is_err());
     }
 
     #[test]

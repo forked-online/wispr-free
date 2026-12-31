@@ -1,6 +1,6 @@
-import type { AiKeyErrorKind, AiProfile, AiProvider, ApiError, ModelView } from "./api";
+import type { AiKeyErrorKind, AiProfile, AiProvider, ApiError, HfProblem, ModelKind, ModelView, SettingsTarget, SpeakerInfo } from "./api";
 import type { DownloadOutcome } from "./actions";
-import { spaceNeeded } from "./setup";
+import { spaceNeeded, type MemoryNeed } from "./setup";
 
 interface ModelInfo {
   name: string;
@@ -24,8 +24,11 @@ const MODELS = new Map<string, ModelInfo>([
   }],
 ]);
 
-/** The app's own words for the models it ships with; they win over the list's name. */
-const MODELS_BY_ID = new Map<string, ModelInfo>([
+/**
+ * The app's own words for the models it ships with; they win over the list's name. By kind, because
+ * a newer list may reuse an id for a model of the other kind.
+ */
+const MODELS_BY_ID: Record<ModelKind, Map<string, ModelInfo>> = { stt: new Map([
   ["moonshine-tiny-en-v2", MODELS.get("lite")!],
   ["parakeet-tdt-110m-int8", MODELS.get("standard")!],
   ["parakeet-tdt-0-6b-v2-int8", MODELS.get("high")!],
@@ -41,22 +44,64 @@ const MODELS_BY_ID = new Map<string, ModelInfo>([
     name: "Many languages", exactName: "Omnilingual ASR 300M",
     description: "One model for many languages. A big download, still being tested on phones.",
   }],
-]);
+]), tts: new Map([
+  ["supertonic-tts-int8", {
+    name: "Supertonic", exactName: "Supertonic by Supertone",
+    description: "Ten English voices. The smallest and quickest to start speaking.",
+  }],
+  ["supertonic-3-tts-int8", {
+    name: "Supertonic 3", exactName: "Supertonic 3 by Supertone",
+    description: "A newer, larger Supertonic. Still being tested on phones.",
+  }],
+  ["kokoro-int8-en-v1-0", {
+    name: "Kokoro", exactName: "Kokoro 82M by hexgrad",
+    description: "Many voices, but slower to start speaking. Still being tested on phones.",
+  }],
+]) };
 
 /** Then the list's own name for a model the app has no words for, then its tier's, then its id. */
 export const modelInfo = (model: ModelView): ModelInfo =>
-  MODELS_BY_ID.get(model.id)
+  MODELS_BY_ID[model.kind].get(model.id)
   ?? (model.name ? { name: model.name, exactName: model.name, description: "" } : undefined)
-  ?? MODELS.get(model.tier)
+  ?? (model.kind === "stt" ? MODELS.get(model.tier) : undefined)
   ?? { name: model.id, exactName: model.id, description: "" };
 
 const languages = new Intl.DisplayNames("en", { type: "language" });
-export const languageName = (code: string): string => languages.of(code) ?? code;
+/** "und" is BCP-47 for a language nobody stated, as for most models added from Hugging Face. */
+export const languageName = (code: string): string => code === "und" ? "Unknown language" : languages.of(code) ?? code;
 export const languageNames = (model: ModelView): string => model.languages.map(languageName).join(", ");
 
 /** Counts in thousands, like Android's own storage screen. */
 export const formatBytes = (bytes: number): string =>
   bytes >= 1e9 ? `${(bytes / 1e9).toFixed(1)} GB` : `${Math.round(bytes / 1e6)} MB`;
+
+export const UNKNOWN = "unknown";
+
+export const ramText = (available: number | null, total: number | null): string =>
+  available !== null && total !== null ? `${formatBytes(available)} free of ${formatBytes(total)}`
+    : total !== null ? `${formatBytes(total)} in total` : UNKNOWN;
+
+export const memoryText = (need: MemoryNeed): string =>
+  need.measured ? `about ${formatBytes(need.bytes)}, measured on your phone` : `at least ${formatBytes(need.bytes)}`;
+
+export const MEASURE_HINT: Record<ModelKind, string> = {
+  stt: "Compare models to measure it",
+  tts: "Compare voices to measure it",
+};
+
+/** How fast a voice speaks; null when it was never measured or made no audio. */
+export function voiceSpeed(synthMs: number | undefined, audioMs: number | undefined): { rtf: string; text: string; slow: boolean } | null {
+  if (synthMs === undefined || !audioMs) return null;
+  const times = audioMs / Math.max(synthMs, 1);
+  const slow = synthMs > audioMs;
+  const text = slow ? "slower than speech"
+    : times < 1.1 ? "about as fast as speech"
+      : `${times >= 10 ? Math.floor(times) : times.toFixed(1).replace(".0", "")}× faster than speech`;
+  return { rtf: `${(synthMs / audioMs).toFixed(2)}×`, text, slow };
+}
+
+export const memoryWarning = (available: number, need: MemoryNeed): string =>
+  `Your phone has ${formatBytes(available)} free; this model needs about ${formatBytes(need.bytes)}. It may be slow or close other apps.`;
 
 const ERRORS: Record<ApiError["kind"], string> = {
   network: "We couldn’t get the file. Check your internet connection, then try again.",
@@ -93,6 +138,110 @@ export function downloadText(outcome: DownloadOutcome, model: ModelView, active:
       return active ? `${ERRORS[outcome]} ${modelInfo(active).name} still works.` : ERRORS[outcome];
   }
 }
+
+/** A model the user added from Hugging Face; its id is made by huggingface.rs. */
+export const isUserModel = (model: ModelView): boolean => model.id.startsWith("hf-") && !model.inCatalog;
+
+const ENGINES: Record<string, string> = {
+  "nemo-transducer": "NeMo transducer",
+  "moonshine-v2": "Moonshine v2",
+  "nemo-ctc": "NeMo CTC",
+  "omnilingual-ctc": "Omnilingual CTC",
+  whisper: "Whisper",
+  supertonic: "Supertonic",
+  kokoro: "Kokoro",
+};
+export const engineName = (engine: string): string => ENGINES[engine] ?? engine;
+
+export const HF_PRIVACY = "Checking contacts Hugging Face; it sees your IP address, as with any website.";
+export const MODEL_TAB_ADD = "Add a model";
+export const MODEL_CATALOG_TITLE = "From our catalog";
+export const MODEL_HF_TITLE = "From Hugging Face";
+
+/** What the Models screen says about each kind of model. */
+export const KINDS: Record<ModelKind, {
+  label: string;
+  lead: string;
+  none: string;
+  hfHelp: string;
+  search: { label: string; target: SettingsTarget; error: string };
+  /** Shown on a checked Hugging Face model while the other kind is on screen. */
+  elsewhere: string;
+}> = {
+  stt: {
+    label: "Speech to text",
+    lead: "A speech model turns your voice into text, right on your phone. Keep one or several.",
+    none: "No models on your phone yet. Open Add a model to get one.",
+    hfHelp: "Only sherpa-onnx speech models work here: NeMo transducer or CTC, Moonshine v2 and Whisper.",
+    search: {
+      label: "Find models that work", target: "modelSearch",
+      error: "The browser didn’t open. Search Hugging Face for “sherpa-onnx” instead.",
+    },
+    elsewhere: "This model turns speech into text. Once downloaded, it’s under Speech to text.",
+  },
+  tts: {
+    label: "Text to speech",
+    lead: "A voice reads text aloud, right on your phone. Keep one or several.",
+    none: "No voices on your phone yet. Open Add a model to get one.",
+    hfHelp: "Only sherpa-onnx voices work here: Supertonic, and Kokoro with its English lexicon.",
+    search: {
+      label: "Find voices that work", target: "voiceSearch",
+      error: "The browser didn’t open. Search Hugging Face for “sherpa-onnx-supertonic” instead.",
+    },
+    elsewhere: "This is a voice. Once downloaded, it’s under Text to speech.",
+  },
+};
+
+export function deleteText(model: ModelView): string {
+  const frees = `frees ${formatBytes(model.sizeBytes)}. You can download it again later.`;
+  const { name } = modelInfo(model);
+  if (model.state !== "active") return `Deleting ${name} ${frees}`;
+  return model.kind === "tts"
+    ? `Deleting ${name} stops reading aloud until you choose another voice. It ${frees}`
+    : `Deleting ${name} stops dictation until you choose another model. It ${frees}`;
+}
+
+/** "1.0×", "1.25×", as the hold menu and the player show it (speedText in TtsController.kt). */
+export const speedText = (speed: number): string => `${speed.toFixed(2).replace(/0$/, "")}×`;
+
+/** "Heart · US F"; only the name when the voice's files say no more. */
+export const speakerText = (speaker: SpeakerInfo): string =>
+  speaker.detail === null ? speaker.name : `${speaker.name} · ${speaker.detail}`;
+
+export const PREVIEW_PROBLEM = "That voice didn’t play. Try again.";
+export const FORMATTING_HELP = {
+  clean: "Skips code and leaves out Markdown signs.",
+  raw: "Reads everything as it is written, code and signs too.",
+};
+
+export const COMPARE_VOICES =
+  "Each voice on your phone speaks the same short text, one after another; no microphone needed. Then listen to each one. The samples are deleted when you leave.";
+export const VOICE_SLOW = "It will pause between sentences on this phone.";
+export const NO_SAMPLE = "Its sample wasn’t kept.";
+export const SAMPLE_PROBLEM = "The sample didn’t play. Try again.";
+export const SAMPLE_GONE = "That sample is gone. Run the benchmark again to hear it.";
+export const READ_ALOUD_HOW =
+  "Select text in any app and tap Speak. Or share it to Speak with Wispr or Add to Wispr queue.";
+
+const HF_PROBLEMS: Record<Exclude<HfProblem, "trainingWeights">, string> = {
+  badLink: "That isn’t a Hugging Face model link. Paste one like https://huggingface.co/owner/model.",
+  notFound: "We couldn’t find that model on Hugging Face. Check the link.",
+  private: "That model is private. Only public models can be added.",
+  gated: "That model asks you to accept terms on Hugging Face first. Only open models can be added.",
+  noCommit: "Hugging Face didn’t say which version to download. Try again later.",
+  moonshineV1: "This looks like Moonshine v1. Moonshine v1 is not supported; try a Moonshine v2 model.",
+  noEngine: "This repo holds no speech model we can run.",
+  missingLexicon: "This voice needs an English lexicon file, and the repo has none. Look for a Kokoro repo with lexicon-us-en.txt.",
+  severalModels: "This repo holds several models; link to one folder.",
+  tooLarge: "Its files are too large for the app (more than 2 GB).",
+  offline: "We couldn’t reach Hugging Face. Check your internet connection, then try again.",
+  alreadyAdded: "You already added this model. It’s in My models.",
+  badResponse: "Hugging Face sent an answer we couldn’t use. Try again later.",
+};
+/** `kind` is the one on screen: the text may name its search button. */
+export const hfProblemText = (problem: HfProblem, kind: ModelKind): string => problem === "trainingWeights"
+  ? `These are training weights, not a ready-to-run model. Tap ${KINDS[kind].search.label} and look for a sherpa-onnx version.`
+  : HF_PROBLEMS[problem];
 
 export const AI_MAX_NAME_CHARS = 40;
 export const AI_MAX_PROMPT_CHARS = 4000;

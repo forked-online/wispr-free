@@ -19,6 +19,9 @@ The app downloads these when the user asks for them. They are not in the APK.
 | indicconformer-hi-ctc-int8 | MIT | IndicConformer Hindi by AI4Bharat, MIT, Copyright (c) AI4Bharat. NeMo CTC converted to sherpa-onnx int8 by daxpatel235 (https://huggingface.co/daxpatel235/sherpa-onnx-indicconformer-hi-ctc-int8). | <https://huggingface.co/daxpatel235/sherpa-onnx-indicconformer-hi-ctc-int8/tree/a8ffc1367991f55519533c4f83f5bc383a7a35a4> |
 | indicconformer-ta-ctc-int8 | MIT | IndicConformer Tamil by AI4Bharat, MIT (https://huggingface.co/ai4bharat/indicconformer_stt_ta_hybrid_ctc_rnnt_large). NeMo CTC converted to sherpa-onnx int8 by csndhanasekar (https://huggingface.co/csndhanasekar/sherpa-onnx-indicconformer-ta-int8). | <https://huggingface.co/csndhanasekar/sherpa-onnx-indicconformer-ta-int8/tree/a41ba03ed8e489eda5e108cb49099b7c9cf83e8b> |
 | omnilingual-asr-300m-ctc-int8 | Apache-2.0 | Omnilingual ASR CTC 300M by Meta, Apache-2.0 (https://github.com/facebookresearch/omnilingual-asr), converted to ONNX and int8-quantized by k2-fsa/sherpa-onnx. | <https://huggingface.co/csukuangfj/sherpa-onnx-omnilingual-asr-1600-languages-300M-ctc-int8-2025-11-12/tree/6abf1ece20cd2308bdb7d13cd78ec1c44fa4c094> |
+| supertonic-tts-int8 | OpenRAIL-M | Supertonic TTS by Supertone Inc. (https://huggingface.co/Supertone/supertonic), model weights under OpenRAIL-M, sample code under MIT, int8 ONNX packaged by k2-fsa/sherpa-onnx. | <https://huggingface.co/csukuangfj2/sherpa-onnx-supertonic-tts-int8-2026-03-06/tree/5dec5897b86e2b293790eedb5e1f561a3295651f> |
+| supertonic-3-tts-int8 | OpenRAIL-M | Supertonic 3 TTS by Supertone Inc. (https://huggingface.co/Supertone/supertonic-3), model weights under OpenRAIL-M, sample code under MIT, int8 ONNX packaged by k2-fsa/sherpa-onnx. | <https://huggingface.co/csukuangfj2/sherpa-onnx-supertonic-3-tts-int8-2026-05-11/tree/cca5a0e6c96e1d2c720986bf7e75fcc81dee3ae4> |
+| kokoro-int8-en-v1-0 | Apache-2.0 | Kokoro-82M by hexgrad, Apache-2.0 (https://huggingface.co/hexgrad/Kokoro-82M), converted to int8 ONNX with US English lexicon by k2-fsa/sherpa-onnx. | <https://huggingface.co/csukuangfj/kokoro-int8-multi-lang-v1_0/tree/d384ef19c482b7ada4a247f3441a652c9c3a7c87> |
 
 ## Native libraries (28)
 
@@ -339,6 +342,12 @@ The app downloads these when the user asks for them. They are not in the APK.
 | react | 19.3.1 | MIT | <https://github.com/react/react> |
 | react-dom | 19.3.1 | MIT | <https://github.com/react/react> |
 | scheduler | 0.28.0 | MIT | <https://github.com/react/react> |
+
+## Data files (1)
+
+| Package | Version | License | Source |
+|---|---|---|---|
+| Unicode Character Database (NFKD table) | 15.0 | Unicode-3.0 | <https://www.unicode.org/Public/15.0.0/ucd/> |
 
 ### About the native libraries
 

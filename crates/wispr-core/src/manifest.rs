@@ -4,7 +4,7 @@ use std::collections::HashSet;
 use std::fmt;
 
 pub(crate) const MAX_MANIFEST_BYTES: usize = 1024 * 1024;
-const MAX_FILE_BYTES: u64 = 2 * 1024 * 1024 * 1024;
+pub(crate) const MAX_FILE_BYTES: u64 = 2 * 1024 * 1024 * 1024;
 
 #[derive(Clone, Copy, Debug, Deserialize, Eq, Hash, PartialEq, Serialize)]
 #[serde(rename_all = "lowercase")]
@@ -44,6 +44,13 @@ impl TryFrom<String> for ModelId {
     }
 }
 
+#[derive(Clone, Copy, Debug, Deserialize, Eq, Hash, PartialEq, Serialize)]
+#[serde(rename_all = "lowercase")]
+pub enum ModelKind {
+    Stt,
+    Tts,
+}
+
 #[derive(Clone, Debug, Eq, PartialEq, Serialize)]
 #[serde(tag = "type", rename_all = "kebab-case", deny_unknown_fields)]
 pub enum Engine {
@@ -66,6 +73,40 @@ pub enum Engine {
         model: SafeFileName,
         tokens: SafeFileName,
     },
+    Whisper {
+        encoder: SafeFileName,
+        decoder: SafeFileName,
+        tokens: SafeFileName,
+    },
+    Supertonic {
+        duration_predictor: SafeFileName,
+        text_encoder: SafeFileName,
+        vector_estimator: SafeFileName,
+        vocoder: SafeFileName,
+        tts_json: SafeFileName,
+        unicode_indexer: SafeFileName,
+        voice_style: SafeFileName,
+    },
+    Kokoro {
+        model: SafeFileName,
+        voices: SafeFileName,
+        tokens: SafeFileName,
+        lexicon: SafeFileName,
+    },
+}
+
+impl Engine {
+    /// Whether this engine transcribes speech (STT) or synthesizes it (TTS).
+    pub fn kind(&self) -> ModelKind {
+        match self {
+            Self::NemoTransducer { .. }
+            | Self::MoonshineV2 { .. }
+            | Self::NemoCtc { .. }
+            | Self::OmnilingualCtc { .. }
+            | Self::Whisper { .. } => ModelKind::Stt,
+            Self::Supertonic { .. } | Self::Kokoro { .. } => ModelKind::Tts,
+        }
+    }
 }
 
 /// `Testing` models are offered but never recommended; the maintainer still judges them on a phone.
@@ -256,6 +297,9 @@ impl ModelEntry {
     pub fn engine(&self) -> &Engine {
         &self.engine
     }
+    pub fn kind(&self) -> ModelKind {
+        self.engine.kind()
+    }
     pub fn files(&self) -> &[ModelFile] {
         &self.files
     }
@@ -332,14 +376,27 @@ impl ModelManifest {
     pub fn models(&self) -> &[ModelEntry] {
         &self.models
     }
+    /// The same list with only the models that `keep` accepts.
+    pub fn filtered(mut self, keep: impl FnMut(&ModelEntry) -> bool) -> Self {
+        self.models.retain(keep);
+        self
+    }
     pub fn recommendation_evidence(&self) -> Option<&str> {
         self.recommendation_evidence.as_deref()
     }
-    /// The best model for a device with this much memory: the highest threshold that fits, or the
-    /// lowest one when none does. `Testing` models are never picked. A validated manifest always
-    /// has a stable model with a threshold, so this is `Some`.
+    /// The best STT model for a device with this much memory.
     pub fn recommend(&self, total_ram_bytes: u64) -> Option<&ModelEntry> {
-        let candidates = || self.models.iter().filter(|model| model.is_recommendable());
+        self.recommend_for(ModelKind::Stt, total_ram_bytes)
+    }
+
+    /// The best model of `kind` for a device with this much memory: the highest threshold that
+    /// fits, or the lowest one when none does. `Testing` models are never picked.
+    pub fn recommend_for(&self, kind: ModelKind, total_ram_bytes: u64) -> Option<&ModelEntry> {
+        let candidates = || {
+            self.models
+                .iter()
+                .filter(|model| model.kind() == kind && model.is_recommendable())
+        };
         candidates()
             .filter(|model| model.recommend_min_ram_bytes <= Some(total_ram_bytes))
             .max_by_key(|model| model.recommend_min_ram_bytes)
@@ -401,6 +458,26 @@ enum RawEngine {
         model: String,
         tokens: String,
     },
+    Whisper {
+        encoder: String,
+        decoder: String,
+        tokens: String,
+    },
+    Supertonic {
+        duration_predictor: String,
+        text_encoder: String,
+        vector_estimator: String,
+        vocoder: String,
+        tts_json: String,
+        unicode_indexer: String,
+        voice_style: String,
+    },
+    Kokoro {
+        model: String,
+        voices: String,
+        tokens: String,
+        lexicon: String,
+    },
 }
 #[derive(Deserialize)]
 #[serde(deny_unknown_fields)]
@@ -437,19 +514,22 @@ impl TryFrom<RawManifest> for ModelManifest {
             })
             .collect::<Result<Vec<_>>>()?;
         let mut thresholds = HashSet::new();
-        for threshold in models
-            .iter()
-            .filter(|model| model.is_recommendable())
-            .filter_map(|model| model.recommend_min_ram_bytes)
-        {
-            if !thresholds.insert(threshold) {
+        let mut has_stt_threshold = false;
+        for model in models.iter().filter(|model| model.is_recommendable()) {
+            let Some(threshold) = model.recommend_min_ram_bytes else {
+                continue;
+            };
+            if !thresholds.insert((model.kind(), threshold)) {
                 return Err(invalid(
                     "recommend_min_ram_bytes",
                     "thresholds must be distinct",
                 ));
             }
+            if model.kind() == ModelKind::Stt {
+                has_stt_threshold = true;
+            }
         }
-        if thresholds.is_empty() {
+        if !has_stt_threshold {
             return Err(invalid(
                 "recommend_min_ram_bytes",
                 "at least one stable model must have a threshold",
@@ -572,6 +652,43 @@ fn validate_entry(entry: RawEntry) -> Result<ModelEntry> {
             model: SafeFileName::try_from(model)?,
             tokens: SafeFileName::try_from(tokens)?,
         },
+        RawEngine::Whisper {
+            encoder,
+            decoder,
+            tokens,
+        } => Engine::Whisper {
+            encoder: SafeFileName::try_from(encoder)?,
+            decoder: SafeFileName::try_from(decoder)?,
+            tokens: SafeFileName::try_from(tokens)?,
+        },
+        RawEngine::Supertonic {
+            duration_predictor,
+            text_encoder,
+            vector_estimator,
+            vocoder,
+            tts_json,
+            unicode_indexer,
+            voice_style,
+        } => Engine::Supertonic {
+            duration_predictor: SafeFileName::try_from(duration_predictor)?,
+            text_encoder: SafeFileName::try_from(text_encoder)?,
+            vector_estimator: SafeFileName::try_from(vector_estimator)?,
+            vocoder: SafeFileName::try_from(vocoder)?,
+            tts_json: SafeFileName::try_from(tts_json)?,
+            unicode_indexer: SafeFileName::try_from(unicode_indexer)?,
+            voice_style: SafeFileName::try_from(voice_style)?,
+        },
+        RawEngine::Kokoro {
+            model,
+            voices,
+            tokens,
+            lexicon,
+        } => Engine::Kokoro {
+            model: SafeFileName::try_from(model)?,
+            voices: SafeFileName::try_from(voices)?,
+            tokens: SafeFileName::try_from(tokens)?,
+            lexicon: SafeFileName::try_from(lexicon)?,
+        },
     };
     let roles: Vec<&SafeFileName> = match &engine {
         Engine::NemoTransducer {
@@ -582,12 +699,40 @@ fn validate_entry(entry: RawEntry) -> Result<ModelEntry> {
         } => vec![encoder, decoder, joiner, tokens],
         Engine::MoonshineV2 {
             encoder,
-            merged_decoder,
+            merged_decoder: decoder,
             tokens,
-        } => vec![encoder, merged_decoder, tokens],
+        }
+        | Engine::Whisper {
+            encoder,
+            decoder,
+            tokens,
+        } => vec![encoder, decoder, tokens],
         Engine::NemoCtc { model, tokens } | Engine::OmnilingualCtc { model, tokens } => {
             vec![model, tokens]
         }
+        Engine::Supertonic {
+            duration_predictor,
+            text_encoder,
+            vector_estimator,
+            vocoder,
+            tts_json,
+            unicode_indexer,
+            voice_style,
+        } => vec![
+            duration_predictor,
+            text_encoder,
+            vector_estimator,
+            vocoder,
+            tts_json,
+            unicode_indexer,
+            voice_style,
+        ],
+        Engine::Kokoro {
+            model,
+            voices,
+            tokens,
+            lexicon,
+        } => vec![model, voices, tokens, lexicon],
     };
     if roles.iter().any(|role| !names.contains(role.as_str())) {
         return Err(invalid(
@@ -631,7 +776,7 @@ fn invalid(field: &str, reason: &str) -> CoreError {
     CoreError::InvalidManifest(format!("{field}: {reason}"))
 }
 
-fn valid_language_tag(language: &str) -> bool {
+pub(crate) fn valid_language_tag(language: &str) -> bool {
     let mut subtags = language.split('-');
     let Some(primary) = subtags.next() else {
         return false;
@@ -644,7 +789,7 @@ fn valid_language_tag(language: &str) -> bool {
         })
 }
 
-fn is_lower_hex(value: &str) -> bool {
+pub(crate) fn is_lower_hex(value: &str) -> bool {
     value
         .bytes()
         .all(|b| b.is_ascii_digit() || (b'a'..=b'f').contains(&b))

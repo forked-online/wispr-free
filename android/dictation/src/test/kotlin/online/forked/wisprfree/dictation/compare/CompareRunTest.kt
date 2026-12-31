@@ -106,4 +106,12 @@ class CompareRunTest {
         assertEquals(null, peakBytes("VmHWM:\t lots kB\n"))
         assertEquals(null, peakBytes("VmHWM:\t 99999999999999999 kB\n"))
     }
+
+    @Test fun currentMemoryComesFromVmRss() {
+        val status = "Name:\twispr\nVmHWM:\t  123456 kB\nVmRSS:\t 4567 kB\n"
+        assertEquals(4567L * 1024, residentBytes(status))
+        assertEquals(null, residentBytes("VmHWM:\t 1 kB\n"))
+        assertEquals(null, residentBytes("VmRSS:\t 1 MB\n"))
+        assertEquals(null, residentBytes("VmRSS:\t 99999999999999999 kB\n"))
+    }
 }

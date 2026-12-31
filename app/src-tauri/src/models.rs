@@ -1,12 +1,16 @@
 use serde::Serialize;
+use std::collections::{HashMap, HashSet};
 use std::io::Read;
 use std::path::PathBuf;
 use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::{Arc, Mutex, MutexGuard};
 use std::time::{Duration, Instant};
 use tauri::{AppHandle, Emitter, State};
-use wispr_core::manifest::{ModelEntry, ModelId, ModelManifest, Status, Tier};
+use wispr_core::huggingface::{self, Problem};
+use wispr_core::manifest::{ModelEntry, ModelId, ModelKind, ModelManifest, Status, Tier};
 use wispr_core::store::ModelStore;
+use wispr_core::tts_prefs::{TtsSettings, TtsSettingsPatch, TtsSettingsStore};
+use wispr_core::tts_speakers::{self, SpeakerInfo};
 use wispr_core::{catalog, download};
 use wispr_core::{CoreError, Result as CoreResult};
 
@@ -20,6 +24,7 @@ const CATALOG_FILE: &str = "catalog.json";
 #[serde(rename_all = "camelCase")]
 pub struct ModelView {
     id: String,
+    kind: ModelKind,
     tier: Tier,
     status: Status,
     /// The display name for a model outside the bundled list.
@@ -33,9 +38,18 @@ pub struct ModelView {
     recommended: bool,
     /// False for a downloaded model that the current list no longer offers.
     in_catalog: bool,
-    /// Transcription time of the last "Compare on your phone" run, if any.
+    /// Time the last "Compare on your phone" run took to transcribe or, for a voice, to speak.
     #[serde(skip_serializing_if = "Option::is_none")]
     measured_ms: Option<u64>,
+    /// Voices only: length of the speech made in `measured_ms`.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    measured_audio_ms: Option<u64>,
+    /// Voices only: time to the first audio.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    measured_ttfa_ms: Option<u64>,
+    /// Peak memory of the last Compare run; absent when not measured or not reported.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    peak_bytes: Option<u64>,
 }
 
 #[derive(Clone, Debug, Eq, PartialEq, Serialize)]
@@ -62,6 +76,8 @@ pub struct ModelsState {
     root: PathBuf,
     catalog: Arc<Mutex<ModelManifest>>,
     downloads: Arc<DownloadSlot>,
+    /// Entries checked from Hugging Face, kept until downloaded or the app quits.
+    pending: Arc<Mutex<HashMap<ModelId, ModelEntry>>>,
 }
 
 impl ModelsState {
@@ -80,6 +96,7 @@ impl ModelsState {
             downloads: Arc::new(DownloadSlot {
                 cancellation: Mutex::new(None),
             }),
+            pending: Arc::new(Mutex::new(HashMap::new())),
         })
     }
 }
@@ -93,21 +110,46 @@ impl ModelsState {
         &self.root
     }
 
-    /// Ids come from the WebView: each must be a model installed on this phone.
+    /// For Compare, which transcribes. Ids come from the WebView: each must be a speech-to-text
+    /// model installed on this phone. A repeated id counts once.
     pub(crate) fn installed_ids(&self, raw: &[String]) -> ApiResult<Vec<String>> {
-        let (store, manifest) = (ModelStore::new(&self.root), self.catalog());
+        self.installed_of(ModelKind::Stt, raw)
+    }
+
+    /// The same for the comparison of voices.
+    pub(crate) fn installed_tts_ids(&self, raw: &[String]) -> ApiResult<Vec<String>> {
+        self.installed_of(ModelKind::Tts, raw)
+    }
+
+    /// A preview is for one voice, downloaded but not necessarily in use.
+    pub(crate) fn installed_voice(&self, raw: &str) -> ApiResult<ModelEntry> {
+        self.installed_entry(ModelKind::Tts, raw)
+    }
+
+    fn installed_of(&self, kind: ModelKind, raw: &[String]) -> ApiResult<Vec<String>> {
+        let mut seen = HashSet::new();
         raw.iter()
-            .map(|raw| {
-                let id = installed_or_listed_id(&store, &manifest, raw)?;
-                match store.entry(&manifest, &id) {
-                    Some(_) => Ok(id.to_string()),
-                    None => Err(ApiError {
-                        kind: ErrorKind::NotInstalled,
-                        message: "the model is not downloaded".into(),
-                    }),
-                }
-            })
+            .filter(|raw| seen.insert(raw.as_str()))
+            .map(|raw| Ok(self.installed_entry(kind, raw)?.id().to_string()))
             .collect()
+    }
+
+    fn installed_entry(&self, kind: ModelKind, raw: &str) -> ApiResult<ModelEntry> {
+        let (store, manifest) = (ModelStore::new(&self.root), self.catalog());
+        let id = installed_or_listed_id(&store, &manifest, raw)?;
+        store
+            .entry(&manifest, &id)
+            .filter(|entry| entry.kind() == kind)
+            .ok_or_else(|| ApiError {
+                kind: ErrorKind::NotInstalled,
+                message: "not a downloaded model of this kind".into(),
+            })
+    }
+
+    /// The speakers of a downloaded voice.
+    fn voice_speakers(&self, raw: &str) -> ApiResult<Vec<SpeakerInfo>> {
+        let entry = self.installed_voice(raw)?;
+        tts_speakers::tts_model_speakers(&ModelStore::new(&self.root), &entry).map_err(api_error)
     }
 }
 
@@ -117,15 +159,16 @@ fn lock<T>(mutex: &Mutex<T>) -> MutexGuard<'_, T> {
         .unwrap_or_else(std::sync::PoisonError::into_inner)
 }
 
-fn parse_mem_total(meminfo: &str) -> Option<u64> {
+/// One `<key>: <n> kB` value of `/proc/meminfo`, in bytes. `None` for a missing key, another
+/// unit, zero, overflow or a file larger than 64 KiB.
+pub(crate) fn meminfo_bytes(meminfo: &str, key: &str) -> Option<u64> {
     if meminfo.len() > 64 * 1024 {
         return None;
     }
-    let line = meminfo.lines().find(|line| line.starts_with("MemTotal:"))?;
-    let mut parts = line.split_ascii_whitespace();
-    if parts.next()? != "MemTotal:" {
-        return None;
-    }
+    let rest = meminfo
+        .lines()
+        .find_map(|line| line.strip_prefix(key)?.strip_prefix(':'))?;
+    let mut parts = rest.split_ascii_whitespace();
     let kib = parts.next()?.parse::<u64>().ok()?;
     if parts.next()? != "kB" || parts.next().is_some() || kib == 0 {
         return None;
@@ -133,13 +176,19 @@ fn parse_mem_total(meminfo: &str) -> Option<u64> {
     kib.checked_mul(1024)
 }
 
+/// The text of `/proc/meminfo`, read up to one byte past the parser's bound.
+pub(crate) fn read_meminfo() -> std::io::Result<String> {
+    let file = std::fs::File::open("/proc/meminfo")?;
+    let mut text = String::with_capacity(64 * 1024);
+    file.take(64 * 1024 + 1).read_to_string(&mut text)?;
+    Ok(text)
+}
+
 fn total_ram_bytes() -> u64 {
-    let meminfo = std::fs::File::open("/proc/meminfo").and_then(|file| {
-        let mut text = String::with_capacity(64 * 1024);
-        file.take(64 * 1024 + 1).read_to_string(&mut text)?;
-        Ok(text)
-    });
-    match meminfo.ok().and_then(|text| parse_mem_total(&text)) {
+    match read_meminfo()
+        .ok()
+        .and_then(|text| meminfo_bytes(&text, "MemTotal"))
+    {
         Some(bytes) => bytes,
         None => {
             eprintln!(
@@ -194,9 +243,12 @@ fn api_error(error: CoreError) -> ApiError {
         CoreError::Io(_)
         | CoreError::InvalidManifest(_)
         | CoreError::InvalidProfiles(_)
+        | CoreError::InvalidTtsSettings(_)
+        | CoreError::WrongModelKind
         | CoreError::InvalidAudio
         | CoreError::NoSpeech
-        | CoreError::Transcription(_) => ErrorKind::Internal,
+        | CoreError::Transcription(_)
+        | CoreError::Synthesis(_) => ErrorKind::Internal,
     };
     ApiError {
         kind,
@@ -230,31 +282,60 @@ fn list_models_at(
     ram: u64,
 ) -> CoreResult<Vec<ModelView>> {
     let store = ModelStore::new(root);
-    let active = store.active(manifest).map(|entry| entry.id().clone());
-    let measured = wispr_core::compare::load(root);
+    let active = |kind| {
+        store
+            .active_for(manifest, kind)
+            .map(|entry| entry.id().clone())
+    };
+    let active = [active(ModelKind::Stt), active(ModelKind::Tts)];
+    let speech = wispr_core::compare::load(root);
+    let voices = wispr_core::tts_compare::load(root);
     let bundled = ModelManifest::bundled()?;
-    let recommended = wispr_core::compare::recommend(manifest, ram, &measured).map(ModelEntry::id);
-    let dropped: Vec<ModelEntry> = store
+    let installed: Vec<ModelEntry> = store
         .installed(manifest)
         .iter()
-        .filter(|id| !manifest.models().iter().any(|entry| entry.id() == *id))
         .filter_map(|id| store.entry(manifest, id))
         .collect();
-    manifest
-        .models()
+    let on_phone = |id: &ModelId| installed.iter().find(|entry| entry.id() == id);
+    // A list that reuses an installed id for the other kind means a different model. The one on
+    // the phone is what runs, so it is shown, as one the list dropped, until it is deleted.
+    let visible = manifest
+        .clone()
+        .filtered(|entry| on_phone(entry.id()).is_none_or(|own| own.kind() == entry.kind()));
+    let listed = visible.models();
+    // Only among those, or a hidden winner would leave its kind without a recommendation.
+    let recommended = [
+        wispr_core::compare::recommend(&visible, ram, &speech),
+        wispr_core::tts_compare::recommend(&visible, ram, &voices),
+    ]
+    .map(|entry| entry.map(ModelEntry::id));
+    let dropped = installed
+        .iter()
+        .filter(|own| !listed.iter().any(|entry| entry.id() == own.id()));
+    listed
         .iter()
         .map(|entry| (entry, true))
-        .chain(dropped.iter().map(|entry| (entry, false)))
+        .chain(dropped.map(|entry| (entry, false)))
         .map(|(entry, in_catalog)| {
-            let state = if active.as_ref() == Some(entry.id()) {
+            let own = on_phone(entry.id());
+            // Each kind has its own results; the other's say nothing about a model.
+            let id = entry.id().as_str();
+            let speech = speech
+                .iter()
+                .find(|m| entry.kind() == ModelKind::Stt && m.id == id);
+            let voice = voices
+                .iter()
+                .find(|m| entry.kind() == ModelKind::Tts && m.id == id);
+            let state = if active.iter().flatten().any(|id| id == entry.id()) {
                 ModelState::Active
-            } else if store.entry(manifest, entry.id()).is_some() {
+            } else if own.is_some() {
                 ModelState::Ready
             } else {
                 ModelState::NotDownloaded
             };
             Ok(ModelView {
                 id: entry.id().to_string(),
+                kind: entry.kind(),
                 tier: entry.tier(),
                 status: entry.status(),
                 name: entry
@@ -263,32 +344,52 @@ fn list_models_at(
                         !bundled
                             .models()
                             .iter()
-                            .any(|model| model.id() == entry.id())
+                            .any(|model| model.id() == entry.id() && model.kind() == entry.kind())
                     })
                     .map(str::to_owned),
                 languages: entry.languages().to_vec(),
                 license: entry.license().to_owned(),
                 attribution: entry.attribution().to_owned(),
-                size_bytes: size_bytes(entry).ok_or(CoreError::TooLarge { limit: u64::MAX })?,
+                // The files on the phone, which a newer list entry may no longer describe.
+                size_bytes: size_bytes(own.unwrap_or(entry))
+                    .ok_or(CoreError::TooLarge { limit: u64::MAX })?,
                 state,
-                recommended: Some(entry.id()) == recommended,
+                recommended: in_catalog && recommended.contains(&Some(entry.id())),
                 in_catalog,
-                measured_ms: measured
-                    .iter()
-                    .find(|m| m.id == entry.id().as_str())
-                    .map(|m| m.transcribe_ms),
+                measured_ms: speech
+                    .map(|m| m.transcribe_ms)
+                    .or(voice.map(|m| m.synth_ms)),
+                measured_audio_ms: voice.map(|m| m.audio_ms),
+                measured_ttfa_ms: voice.map(|m| m.ttfa_ms),
+                peak_bytes: speech
+                    .map_or_else(|| voice.and_then(|m| m.peak_bytes), |m| m.peak_bytes),
             })
         })
         .collect()
 }
 
-fn activate_if_none(store: &ModelStore, manifest: &ModelManifest, id: &ModelId) -> CoreResult<()> {
-    if store.active(manifest).is_none() {
-        store.activate(manifest, id)?;
+/// Makes a downloaded model the active one of its own kind.
+fn activate_at(store: &ModelStore, manifest: &ModelManifest, id: &ModelId) -> CoreResult<()> {
+    let entry = store
+        .entry(manifest, id)
+        .ok_or_else(|| CoreError::ModelNotInstalled(id.to_string()))?;
+    store.activate_for(manifest, entry.kind(), id)
+}
+
+/// The first downloaded model of a kind is used right away; the other kind keeps its own.
+fn activate_if_none(
+    store: &ModelStore,
+    manifest: &ModelManifest,
+    entry: &ModelEntry,
+) -> CoreResult<()> {
+    if store.active_for(manifest, entry.kind()).is_none() {
+        store.activate_for(manifest, entry.kind(), entry.id())?;
     }
     Ok(())
 }
 
+/// The old path, by listed id; the tests of activation after a download go through it.
+#[cfg(test)]
 fn download_and_activate<F>(
     store: &ModelStore,
     manifest: &ModelManifest,
@@ -303,8 +404,149 @@ where
         .iter()
         .find(|entry| entry.id() == id)
         .ok_or_else(|| CoreError::UnknownModel(id.to_string()))?;
+    download_entry_and_activate(store, manifest, &Mutex::default(), entry, download)
+}
+
+/// What Check found: the model as the list would show it, its engine and its files.
+#[derive(Clone, Debug, Eq, PartialEq, Serialize)]
+#[serde(rename_all = "camelCase")]
+pub struct HfPreview {
+    kind: ModelKind,
+    model: ModelView,
+    repo: String,
+    engine: String,
+    files: Vec<HfFile>,
+}
+
+#[derive(Clone, Debug, Eq, PartialEq, Serialize)]
+#[serde(rename_all = "camelCase")]
+struct HfFile {
+    name: String,
+    size_bytes: u64,
+}
+
+/// Either a preview, or the reason the link can't be added (`Problem::kind`).
+#[derive(Clone, Debug, Eq, PartialEq, Serialize)]
+#[serde(untagged)]
+pub enum HfCheck {
+    Ready { preview: Box<HfPreview> },
+    Refused { problem: &'static str },
+}
+
+fn hf_preview(entry: &ModelEntry) -> CoreResult<HfPreview> {
+    let engine = serde_json::to_value(entry.engine())
+        .map_err(|error| CoreError::InvalidManifest(error.to_string()))?;
+    Ok(HfPreview {
+        kind: entry.kind(),
+        model: ModelView {
+            id: entry.id().to_string(),
+            kind: entry.kind(),
+            tier: entry.tier(),
+            status: entry.status(),
+            name: entry.name().map(str::to_owned),
+            languages: entry.languages().to_vec(),
+            license: entry.license().to_owned(),
+            attribution: entry.attribution().to_owned(),
+            size_bytes: size_bytes(entry).ok_or(CoreError::TooLarge { limit: u64::MAX })?,
+            state: ModelState::NotDownloaded,
+            recommended: false,
+            in_catalog: false,
+            measured_ms: None,
+            measured_audio_ms: None,
+            measured_ttfa_ms: None,
+            peak_bytes: None,
+        },
+        repo: entry
+            .attribution()
+            .strip_suffix(" on Hugging Face")
+            .unwrap_or(entry.attribution())
+            .to_owned(),
+        engine: engine["type"].as_str().unwrap_or_default().to_owned(),
+        files: entry
+            .files()
+            .iter()
+            .map(|file| HfFile {
+                name: file.name().as_str().to_owned(),
+                size_bytes: file.size_bytes(),
+            })
+            .collect(),
+    })
+}
+
+/// Checks `link` and keeps the entry for `download_model`. A refusal is an answer, not an error.
+fn check_hf_model_at(
+    root: &std::path::Path,
+    manifest: &ModelManifest,
+    pending: &Mutex<HashMap<ModelId, ModelEntry>>,
+    link: &str,
+    check: impl FnOnce(&str, &dyn Fn(&ModelId) -> bool) -> Result<ModelEntry, Problem>,
+) -> CoreResult<HfCheck> {
+    let store = ModelStore::new(root);
+    let installed = |id: &ModelId| {
+        store.entry(manifest, id).is_some() || manifest.models().iter().any(|m| m.id() == id)
+    };
+    match check(link, &installed) {
+        Ok(entry) => {
+            let preview = Box::new(hf_preview(&entry)?);
+            lock(pending).insert(entry.id().clone(), entry);
+            Ok(HfCheck::Ready { preview })
+        }
+        Err(problem) => {
+            eprintln!("Hugging Face link refused: {problem}");
+            Ok(HfCheck::Refused {
+                problem: problem.kind(),
+            })
+        }
+    }
+}
+
+/// A listed model, or one checked from Hugging Face since the app started.
+fn requested_entry(
+    manifest: &ModelManifest,
+    pending: &Mutex<HashMap<ModelId, ModelEntry>>,
+    raw: &str,
+) -> ApiResult<ModelEntry> {
+    let listed = manifest
+        .models()
+        .iter()
+        .find(|entry| entry.id().as_str() == raw);
+    listed
+        .cloned()
+        .or_else(|| {
+            lock(pending)
+                .values()
+                .find(|entry| entry.id().as_str() == raw)
+                .cloned()
+        })
+        .ok_or_else(|| ApiError {
+            kind: ErrorKind::UnknownModel,
+            message: "the model is neither listed nor checked".into(),
+        })
+}
+
+/// Like `download_and_activate`, for an entry that may come from Hugging Face; a downloaded
+/// entry is no longer pending.
+fn download_entry_and_activate<F>(
+    store: &ModelStore,
+    manifest: &ModelManifest,
+    pending: &Mutex<HashMap<ModelId, ModelEntry>>,
+    entry: &ModelEntry,
+    download: F,
+) -> CoreResult<()>
+where
+    F: FnOnce(&ModelEntry, &std::path::Path) -> CoreResult<()>,
+{
     download(entry, &store.models_dir())?;
-    activate_if_none(store, manifest, id)
+    lock(pending).remove(entry.id());
+    activate_if_none(store, manifest, entry)
+}
+
+/// Only when the user taps Check: asks Hugging Face about the link.
+#[tauri::command]
+pub async fn check_hf_model(state: State<'_, ModelsState>, link: String) -> ApiResult<HfCheck> {
+    let (root, manifest) = (state.root.clone(), state.catalog());
+    let pending = state.pending.clone();
+    blocking(move || check_hf_model_at(&root, &manifest, &pending, &link, huggingface::check)).await
 }
 
 #[tauri::command]
@@ -380,7 +622,9 @@ pub async fn download_model(
     id: String,
 ) -> ApiResult<()> {
     let manifest = state.catalog();
-    let id = known_id(&manifest, &id)?;
+    let entry = requested_entry(&manifest, &state.pending, &id)?;
+    let id = entry.id().clone();
+    let pending = state.pending.clone();
     let store = ModelStore::new(&state.root);
     let lease = DownloadLease::acquire(state.downloads.clone())?;
     blocking(move || {
@@ -402,7 +646,7 @@ pub async fn download_model(
                 eprintln!("Could not report download progress: {error}");
             }
         };
-        download_and_activate(&store, &manifest, &id, |entry, models_dir| {
+        download_entry_and_activate(&store, &manifest, &pending, &entry, |entry, models_dir| {
             download::download_model(entry, models_dir, &mut on_progress, &is_cancelled)
         })
     })
@@ -420,7 +664,7 @@ pub fn cancel_download(state: State<'_, ModelsState>) {
 pub async fn activate_model(state: State<'_, ModelsState>, id: String) -> ApiResult<()> {
     let (store, manifest) = (ModelStore::new(&state.root), state.catalog());
     let id = installed_or_listed_id(&store, &manifest, &id)?;
-    blocking(move || store.activate(&manifest, &id)).await
+    blocking(move || activate_at(&store, &manifest, &id)).await
 }
 
 #[tauri::command]
@@ -428,6 +672,32 @@ pub async fn delete_model(state: State<'_, ModelsState>, id: String) -> ApiResul
     let (store, manifest) = (ModelStore::new(&state.root), state.catalog());
     let id = installed_or_listed_id(&store, &manifest, &id)?;
     blocking(move || store.delete(&manifest, &id)).await
+}
+
+/// How voices read aloud: speed, markdown cleaning and the speaker of each voice.
+#[tauri::command]
+pub async fn tts_settings(state: State<'_, ModelsState>) -> ApiResult<TtsSettings> {
+    let store = TtsSettingsStore::new(&state.root);
+    blocking(move || Ok(store.load())).await
+}
+
+/// Changes what `patch` names and answers with all settings, also those saved elsewhere meanwhile.
+#[tauri::command]
+pub async fn update_tts_settings(
+    state: State<'_, ModelsState>,
+    patch: TtsSettingsPatch,
+) -> ApiResult<TtsSettings> {
+    let store = TtsSettingsStore::new(&state.root);
+    blocking(move || store.update(&patch)).await
+}
+
+/// Who can speak with a downloaded voice.
+#[tauri::command]
+pub async fn tts_model_speakers(
+    state: State<'_, ModelsState>,
+    id: String,
+) -> ApiResult<Vec<SpeakerInfo>> {
+    state.voice_speakers(&id)
 }
 
 #[tauri::command]
@@ -462,13 +732,470 @@ mod tests {
         std::fs::write(dir.join("model.bin"), b"x").expect("model file");
     }
 
+    /// `small_manifest` and two voices, the first of them recommended.
+    fn manifest_with_voices() -> ModelManifest {
+        let mut list: serde_json::Value =
+            serde_json::from_str(&small_manifest().to_json().expect("json")).expect("value");
+        for (id, threshold) in [("voice-one", Some(0u64)), ("voice-two", None)] {
+            let mut voice = list["models"][0].clone();
+            voice["id"] = id.into();
+            voice["recommend_min_ram_bytes"] = serde_json::json!(threshold);
+            voice["engine"] = serde_json::json!({"type":"kokoro", "model":"model.bin",
+                "voices":"model.bin", "tokens":"model.bin", "lexicon":"model.bin"});
+            list["models"].as_array_mut().expect("models").push(voice);
+        }
+        ModelManifest::parse(&list.to_string()).expect("valid mixed manifest")
+    }
+
+    fn id(raw: &str) -> ModelId {
+        ModelId::try_from(raw.to_owned()).expect("valid id")
+    }
+
+    /// The ids `list_models` marks as active, and those it marks as recommended.
+    fn marked(root: &std::path::Path, manifest: &ModelManifest) -> (Vec<String>, Vec<String>) {
+        marked_with(root, manifest, 0)
+    }
+
+    fn marked_with(
+        root: &std::path::Path,
+        manifest: &ModelManifest,
+        ram: u64,
+    ) -> (Vec<String>, Vec<String>) {
+        let views = list_models_at(root, manifest, ram).expect("views");
+        let ids = |keep: &dyn Fn(&ModelView) -> bool| {
+            views
+                .iter()
+                .filter(|view| keep(view))
+                .map(|view| view.id.clone())
+                .collect()
+        };
+        (
+            ids(&|view| view.state == ModelState::Active),
+            ids(&|view| view.recommended),
+        )
+    }
+
+    #[test]
+    fn a_speech_model_and_a_voice_are_active_and_recommended_side_by_side() {
+        let root = tempfile::tempdir().expect("temp dir");
+        let manifest = manifest_with_voices();
+        let store = ModelStore::new(root.path());
+        for name in ["small-standard", "small-lite", "voice-one", "voice-two"] {
+            install_test_model(root.path(), name);
+        }
+        let recommended = vec!["small-lite".to_owned(), "voice-one".to_owned()];
+        assert_eq!(
+            marked(root.path(), &manifest),
+            (vec![], recommended.clone())
+        );
+        for (activated, active) in [
+            ("voice-two", vec!["voice-two"]),
+            ("small-standard", vec!["small-standard", "voice-two"]),
+            ("voice-one", vec!["small-standard", "voice-one"]),
+            ("small-lite", vec!["small-lite", "voice-one"]),
+        ] {
+            activate_at(&store, &manifest, &id(activated)).expect("activate");
+            let active: Vec<String> = active.into_iter().map(str::to_owned).collect();
+            assert_eq!(
+                marked(root.path(), &manifest),
+                (active, recommended.clone()),
+                "after {activated}"
+            );
+        }
+        store
+            .delete(&manifest, &id("voice-one"))
+            .expect("delete voice");
+        assert_eq!(marked(root.path(), &manifest).0, ["small-lite"]);
+        assert!(matches!(
+            activate_at(&store, &manifest, &id("voice-one")),
+            Err(CoreError::ModelNotInstalled(_))
+        ));
+    }
+
+    /// Installs `entry` as a download does, with its own entry saved next to the files.
+    fn install_with_entry(root: &std::path::Path, entry: &ModelEntry) {
+        install_test_model(root, entry.id().as_str());
+        let dir = root.join("models").join(entry.id().as_str());
+        std::fs::write(
+            dir.join(wispr_core::store::ENTRY_FILE),
+            entry.to_json().expect("entry"),
+        )
+        .expect("saved entry");
+    }
+
+    /// `manifest`, with the model `id` changed by `change`, as a refreshed list may do.
+    fn relisted(
+        manifest: &ModelManifest,
+        id: &str,
+        change: impl Fn(&mut serde_json::Value),
+    ) -> ModelManifest {
+        let mut list: serde_json::Value =
+            serde_json::from_str(&manifest.to_json().expect("json")).expect("value");
+        let models = list["models"].as_array_mut().expect("models");
+        change(
+            models
+                .iter_mut()
+                .find(|model| model["id"] == id)
+                .expect("listed"),
+        );
+        ModelManifest::parse(&list.to_string()).expect("valid new list")
+    }
+
+    #[test]
+    fn an_installed_model_keeps_its_kind_when_the_list_reuses_its_id_for_the_other() {
+        let old = manifest_with_voices();
+        let speech = serde_json::to_value(old.models()[0].engine()).expect("engine");
+        let voice = serde_json::to_value(old.models()[2].engine()).expect("engine");
+        // Each id is the recommended model of its new kind, so nothing else hides a mix-up.
+        for (reused, engine, kind, file, other_file) in [
+            (
+                "voice-one",
+                &speech,
+                ModelKind::Tts,
+                "active-tts-model.json",
+                "active-model.json",
+            ),
+            (
+                "small-lite",
+                &voice,
+                ModelKind::Stt,
+                "active-model.json",
+                "active-tts-model.json",
+            ),
+        ] {
+            let root = tempfile::tempdir().expect("temp dir");
+            let entry = old
+                .models()
+                .iter()
+                .find(|entry| entry.id().as_str() == reused)
+                .expect("listed");
+            install_with_entry(root.path(), entry);
+            let new = relisted(&old, reused, |model| {
+                model["engine"] = engine.clone();
+                model["recommend_min_ram_bytes"] = 5u64.into();
+            });
+            let row = || {
+                let views = list_models_at(root.path(), &new, 7).expect("views");
+                let mut rows: Vec<_> = views.into_iter().filter(|v| v.id == reused).collect();
+                assert_eq!(rows.len(), 1, "{reused} is shown once");
+                rows.remove(0)
+            };
+            let ready = row();
+            assert_eq!(
+                (ready.kind, ready.state, ready.recommended, ready.in_catalog),
+                (kind, ModelState::Ready, false, false),
+                "{reused}"
+            );
+            // The list's own entry is hidden, so the best one that can be seen gets the badge.
+            let runner_up = if kind == ModelKind::Tts {
+                "small-lite"
+            } else {
+                "voice-one"
+            };
+            assert!(
+                marked_with(root.path(), &new, 7)
+                    .1
+                    .contains(&runner_up.to_owned()),
+                "{reused}"
+            );
+
+            activate_at(&ModelStore::new(root.path()), &new, &id(reused)).expect("activate");
+            assert!(root.path().join(file).is_file(), "{reused}");
+            assert!(!root.path().join(other_file).exists(), "{reused}");
+            let active = row();
+            assert_eq!((active.kind, active.state), (kind, ModelState::Active));
+
+            // Deleting it brings the list's own entry back.
+            ModelStore::new(root.path())
+                .delete(&new, &id(reused))
+                .expect("delete");
+            let listed = row();
+            assert_ne!(listed.kind, kind);
+            assert_eq!(
+                (listed.state, listed.recommended, listed.in_catalog),
+                (ModelState::NotDownloaded, true, true)
+            );
+        }
+    }
+
+    #[test]
+    fn a_voice_reusing_a_measured_speech_models_id_gets_none_of_its_results_or_names() {
+        const REUSED: &str = "parakeet-tdt-110m-int8";
+        let root = tempfile::tempdir().expect("temp dir");
+        let bundled = ModelManifest::bundled().expect("bundled manifest");
+        let speech = bundled
+            .models()
+            .iter()
+            .find(|entry| entry.id().as_str() == REUSED)
+            .expect("bundled");
+        let dir = root.path().join("models").join(REUSED);
+        std::fs::create_dir_all(&dir).expect("model dir");
+        for file in speech.files() {
+            // Sparse: only the size is checked.
+            std::fs::File::create(dir.join(file.name().as_str()))
+                .and_then(|created| created.set_len(file.size_bytes()))
+                .expect("model file");
+        }
+        std::fs::write(
+            dir.join(wispr_core::store::ENTRY_FILE),
+            speech.to_json().expect("entry"),
+        )
+        .expect("saved entry");
+        let fast = wispr_core::compare::Measurement {
+            id: REUSED.into(),
+            load_ms: 1,
+            transcribe_ms: 100,
+            peak_bytes: Some(300),
+            audio_ms: 1_000,
+            date: 1,
+        };
+        wispr_core::compare::record(root.path(), &[fast], &[]).expect("measured");
+        let files: Vec<_> = speech.files().iter().map(|f| f.name().as_str()).collect();
+        let new = relisted(&bundled, REUSED, |model| {
+            model["engine"] = serde_json::json!({"type":"kokoro", "model":files[0],
+                "voices":files[1], "tokens":files[2], "lexicon":files[3]});
+            model["name"] = "Reused voice".into();
+            // Only a leaked measurement could recommend it.
+            model["recommend_min_ram_bytes"] = serde_json::Value::Null;
+        });
+        let views = |list| list_models_at(root.path(), list, 0).expect("views");
+        let row = |list| {
+            let row = views(list).into_iter().find(|view| view.id == REUSED);
+            row.expect("shown")
+        };
+        // The speech model keeps its results, whether the list still has it or not.
+        for (list, recommended) in [(&bundled, true), (&new, false)] {
+            let row = row(list);
+            assert_eq!(
+                (row.kind, row.measured_ms, row.peak_bytes, row.recommended),
+                (ModelKind::Stt, Some(100), Some(300), recommended)
+            );
+            assert_eq!(row.name, None, "the app has its own words for it");
+        }
+
+        ModelStore::new(root.path())
+            .delete(&new, &id(REUSED))
+            .expect("delete");
+        let voice = row(&new);
+        assert_eq!(
+            (voice.kind, voice.measured_ms, voice.peak_bytes),
+            (ModelKind::Tts, None, None)
+        );
+        assert_eq!(voice.name.as_deref(), Some("Reused voice"));
+        assert_eq!(
+            marked(root.path(), &new).1,
+            ["moonshine-tiny-en-v2", "supertonic-tts-int8"]
+        );
+    }
+
+    #[test]
+    fn an_installed_model_shows_its_own_size_and_the_lists_newer_words() {
+        let root = tempfile::tempdir().expect("temp dir");
+        let old = manifest_with_voices();
+        install_with_entry(root.path(), &old.models()[2]);
+        let new = relisted(&old, "voice-one", |model| {
+            model["license"] = "OpenRAIL-M".into();
+            model["files"][0]["size_bytes"] = 9u64.into();
+        });
+        let views = list_models_at(root.path(), &new, 0).expect("views");
+        let voice = views.iter().find(|v| v.id == "voice-one").expect("voice");
+        assert_eq!(
+            (voice.size_bytes, voice.license.as_str(), voice.in_catalog),
+            (1, "OpenRAIL-M", true)
+        );
+        assert_eq!(voice.state, ModelState::Ready);
+    }
+
+    #[test]
+    fn the_first_download_of_each_kind_is_activated_without_touching_the_other() {
+        let root = tempfile::tempdir().expect("temp dir");
+        let manifest = manifest_with_voices();
+        let store = ModelStore::new(root.path());
+        let download = |name: &str| {
+            install_test_model(root.path(), name);
+            download_and_activate(&store, &manifest, &id(name), |_, _| Ok(())).expect("download");
+            marked(root.path(), &manifest).0
+        };
+        assert_eq!(download("small-lite"), ["small-lite"]);
+        assert_eq!(download("voice-one"), ["small-lite", "voice-one"]);
+        assert_eq!(download("voice-two"), ["small-lite", "voice-one"]);
+        assert_eq!(download("small-standard"), ["small-lite", "voice-one"]);
+    }
+
+    #[test]
+    fn views_and_previews_say_what_kind_of_model_it_is() {
+        let root = tempfile::tempdir().expect("temp dir");
+        let manifest = manifest_with_voices();
+        let views = list_models_at(root.path(), &manifest, 0).expect("views");
+        let kinds: Vec<_> = views
+            .iter()
+            .map(|view| serde_json::to_value(view).expect("json")["kind"].clone())
+            .collect();
+        assert_eq!(kinds, ["stt", "stt", "tts", "tts"]);
+        for (entry, kind) in [
+            (&manifest.models()[0], "stt"),
+            (&manifest.models()[2], "tts"),
+        ] {
+            let preview = serde_json::to_value(hf_preview(entry).expect("preview")).expect("json");
+            assert_eq!(preview["kind"], kind);
+            assert_eq!(preview["model"]["kind"], kind);
+        }
+    }
+
+    #[test]
+    fn each_comparison_takes_installed_models_of_its_own_kind_only() {
+        let root = tempfile::tempdir().expect("temp dir");
+        install_test_model(root.path(), "small-lite");
+        install_test_model(root.path(), "voice-one");
+        let state = ModelsState {
+            root: root.path().to_path_buf(),
+            catalog: Arc::new(Mutex::new(manifest_with_voices())),
+            downloads: Arc::new(DownloadSlot {
+                cancellation: Mutex::new(None),
+            }),
+            pending: Arc::default(),
+        };
+        assert_eq!(
+            state.installed_ids(&["small-lite".into()]).expect("stt"),
+            ["small-lite"]
+        );
+        assert_eq!(
+            state
+                .installed_ids(&["small-lite".into(), "voice-one".into()])
+                .expect_err("a voice can't transcribe")
+                .kind,
+            ErrorKind::NotInstalled
+        );
+        assert_eq!(
+            state.installed_tts_ids(&["voice-one".into()]).expect("tts"),
+            ["voice-one"]
+        );
+        // A repeated id would run, and keep a sample, twice.
+        let twice = |id: &str| [id.to_owned(), id.to_owned()];
+        assert_eq!(
+            state.installed_ids(&twice("small-lite")).expect("stt"),
+            ["small-lite"]
+        );
+        assert_eq!(
+            state.installed_tts_ids(&twice("voice-one")).expect("tts"),
+            ["voice-one"]
+        );
+        for (wrong, kind) in [
+            ("small-lite", ErrorKind::NotInstalled),
+            ("voice-two", ErrorKind::NotInstalled),
+            ("../x", ErrorKind::UnknownModel),
+        ] {
+            assert_eq!(
+                state
+                    .installed_tts_ids(&["voice-one".into(), wrong.into()])
+                    .expect_err("not an installed voice")
+                    .kind,
+                kind,
+                "{wrong}"
+            );
+        }
+    }
+
+    #[test]
+    fn only_a_downloaded_voice_lists_its_speakers() {
+        let root = tempfile::tempdir().expect("temp dir");
+        let mut state = ModelsState::new(root.path().to_path_buf()).expect("state");
+        state.catalog = Arc::new(Mutex::new(manifest_with_voices()));
+        install_test_model(root.path(), "small-lite");
+        install_test_model(root.path(), "voice-one");
+        // One byte is no model file, so nothing is known about its speakers.
+        assert_eq!(state.voice_speakers("voice-one").expect("voice"), []);
+        for (wrong, kind) in [
+            ("small-lite", ErrorKind::NotInstalled),
+            ("voice-two", ErrorKind::NotInstalled),
+            ("../x", ErrorKind::UnknownModel),
+            ("", ErrorKind::UnknownModel),
+        ] {
+            let error = state.voice_speakers(wrong).expect_err("not a voice here");
+            assert_eq!(error.kind, kind, "{wrong}");
+        }
+    }
+
+    #[test]
+    fn speakers_match_the_shared_json_fixture() {
+        let fixture: serde_json::Value =
+            serde_json::from_str(include_str!("../../fixtures/tts-speakers.json"))
+                .expect("valid fixture");
+        let speakers = [
+            SpeakerInfo {
+                id: 0,
+                name: "Heart".into(),
+                detail: Some("US F".into()),
+                language: Some("en".into()),
+            },
+            SpeakerInfo {
+                id: 1,
+                name: "Voice 2".into(),
+                detail: None,
+                language: None,
+            },
+        ];
+        assert_eq!(serde_json::to_value(speakers).expect("json"), fixture);
+    }
+
+    #[test]
+    fn voice_settings_match_the_shared_json_fixture_and_survive_a_save() {
+        let fixture: serde_json::Value =
+            serde_json::from_str(include_str!("../../fixtures/tts-settings.json"))
+                .expect("valid fixture");
+        let settings: TtsSettings =
+            serde_json::from_value(fixture.clone()).expect("what the UI sends");
+        assert_eq!(settings.speaker_for("supertonic-tts-int8"), 3);
+        let root = tempfile::tempdir().expect("temp dir");
+        let store = TtsSettingsStore::new(root.path());
+        assert_eq!(store.load(), TtsSettings::default());
+        store.save(&settings).expect("save");
+        assert_eq!(
+            serde_json::to_value(store.load()).expect("what the UI gets"),
+            fixture
+        );
+    }
+
+    #[test]
+    fn voice_setting_changes_match_the_shared_json_fixture() {
+        let patches: Vec<TtsSettingsPatch> =
+            serde_json::from_str(include_str!("../../fixtures/tts-settings-patches.json"))
+                .expect("what the UI sends");
+        let root = tempfile::tempdir().expect("temp dir");
+        let store = TtsSettingsStore::new(root.path());
+        for patch in &patches {
+            store.update(patch).expect("update");
+        }
+        assert_eq!(
+            store.load(),
+            TtsSettings {
+                speed: 1.25,
+                clean_markdown: false,
+                speakers: [("supertonic-tts-int8".to_owned(), 3)].into(),
+            }
+        );
+        assert!(serde_json::from_str::<TtsSettingsPatch>(r#"{"sped":1}"#).is_err());
+    }
+
     #[test]
     fn parses_linux_meminfo_in_kib_with_bounds() {
-        assert_eq!(parse_mem_total("MemTotal: 1234 kB\n"), Some(1_263_616));
-        assert_eq!(parse_mem_total("MemTotal: 0 kB\n"), None);
-        assert_eq!(parse_mem_total("MemTotal: 18446744073709551615 kB\n"), None);
-        assert_eq!(parse_mem_total("MemFree: 1234 kB\n"), None);
-        assert_eq!(parse_mem_total(&"x".repeat(65_537)), None);
+        let both = "MemTotal: 1234 kB\nMemFree: 1 kB\nMemAvailable: 1000 kB\n";
+        assert_eq!(meminfo_bytes(both, "MemTotal"), Some(1_263_616));
+        assert_eq!(meminfo_bytes(both, "MemAvailable"), Some(1_024_000));
+        assert_eq!(meminfo_bytes("MemTotal: 1234 kB\n", "MemAvailable"), None);
+        assert_eq!(
+            meminfo_bytes("MemAvailable: 1000 MB\n", "MemAvailable"),
+            None
+        );
+        assert_eq!(meminfo_bytes("MemAvailable: 0 kB\n", "MemAvailable"), None);
+        assert_eq!(meminfo_bytes("MemAvailableX: 1 kB\n", "MemAvailable"), None);
+        assert_eq!(meminfo_bytes("MemTotal: 0 kB\n", "MemTotal"), None);
+        assert_eq!(
+            meminfo_bytes("MemTotal: 18446744073709551615 kB\n", "MemTotal"),
+            None
+        );
+        assert_eq!(meminfo_bytes("MemFree: 1234 kB\n", "MemTotal"), None);
+        assert_eq!(meminfo_bytes(&"x".repeat(65_537), "MemTotal"), None);
     }
 
     #[test]
@@ -640,6 +1367,8 @@ mod tests {
         .expect("record");
         let views = list_models_at(root.path(), &manifest, 0).expect("views");
         assert_eq!(views[0].measured_ms, Some(900));
+        assert_eq!(views[0].peak_bytes, Some(1));
+        assert_eq!(views[1].peak_bytes, None);
         assert!(views[0].recommended && !views[1].recommended);
         assert_eq!(
             serde_json::to_value(&views[0]).expect("json")["measuredMs"],
@@ -649,6 +1378,65 @@ mod tests {
             .expect("json")
             .get("measuredMs")
             .is_none());
+        assert_eq!(
+            serde_json::to_value(&views[0]).expect("json")["peakBytes"],
+            1
+        );
+        assert!(serde_json::to_value(&views[1])
+            .expect("json")
+            .get("peakBytes")
+            .is_none());
+    }
+
+    #[test]
+    fn a_measured_voice_shows_its_own_numbers_and_beats_the_ram_guess() {
+        let root = tempfile::tempdir().expect("temp dir");
+        let manifest = manifest_with_voices();
+        let measured = |id: &str| wispr_core::tts_compare::TtsMeasurement {
+            id: id.into(),
+            load_ms: 700,
+            ttfa_ms: 230,
+            synth_ms: 1_200,
+            audio_ms: 15_000,
+            peak_bytes: Some(9),
+            date: 1,
+        };
+        // A stray number for a speech-to-text model must not reach it.
+        wispr_core::tts_compare::record(
+            root.path(),
+            &[measured("voice-two"), measured("small-standard")],
+            &[],
+        )
+        .expect("record");
+        let views = list_models_at(root.path(), &manifest, 0).expect("views");
+        let json = |id: &str| {
+            let view = views.iter().find(|view| view.id == id).expect("listed");
+            serde_json::to_value(view).expect("json")
+        };
+        let voice = json("voice-two");
+        assert_eq!(
+            [
+                &voice["measuredMs"],
+                &voice["measuredAudioMs"],
+                &voice["measuredTtfaMs"],
+                &voice["peakBytes"]
+            ],
+            [1_200, 15_000, 230, 9]
+        );
+        for id in ["small-standard", "voice-one"] {
+            for key in [
+                "measuredMs",
+                "measuredAudioMs",
+                "measuredTtfaMs",
+                "peakBytes",
+            ] {
+                assert!(json(id).get(key).is_none(), "{id} {key}");
+            }
+        }
+        assert_eq!(
+            marked(root.path(), &manifest).1,
+            ["small-lite", "voice-two"]
+        );
     }
 
     #[test]
@@ -797,5 +1585,137 @@ mod tests {
             }
         }));
         assert!(DownloadLease::acquire(slot).is_ok());
+    }
+
+    fn hf_entry(bytes: &[u8]) -> ModelEntry {
+        let size = u64::try_from(bytes.len()).expect("size");
+        let digest = huggingface::verify_prefetched(bytes, size).expect("sha256");
+        let files = ["model.onnx", "tokens.txt"].map(|name| serde_json::json!({"name": name,
+            "url": format!("https://huggingface.co/o/user-model/resolve/0123456789abcdef0123456789abcdef01234567/{name}"),
+            "sha256": digest, "size_bytes": bytes.len()}));
+        ModelEntry::parse(&serde_json::json!({
+            "id": "hf-user-model", "tier": "standard", "status": "testing", "name": "user-model",
+            "languages": ["und"], "license": "unknown", "attribution": "o/user-model on Hugging Face",
+            "recommend_min_ram_bytes": null,
+            "engine": {"type":"nemo-ctc", "model":"model.onnx", "tokens":"tokens.txt"},
+            "files": files
+        }).to_string()).expect("user entry")
+    }
+
+    #[test]
+    fn a_checked_model_downloads_through_the_download_path_and_is_a_user_model() {
+        let root = tempfile::tempdir().expect("temp dir");
+        let manifest = small_manifest();
+        let pending = Mutex::new(HashMap::new());
+        let checked = check_hf_model_at(
+            root.path(),
+            &manifest,
+            &pending,
+            "o/user-model",
+            |link, installed| {
+                assert_eq!(link, "o/user-model");
+                let entry = hf_entry(b"data");
+                assert!(!installed(entry.id()));
+                Ok(entry)
+            },
+        )
+        .expect("check");
+        let json = serde_json::to_value(&checked).expect("json");
+        assert_eq!(json["preview"]["model"]["id"], "hf-user-model");
+        assert_eq!(json["preview"]["model"]["inCatalog"], false);
+        assert_eq!(json["preview"]["model"]["state"], "notDownloaded");
+        assert_eq!(json["preview"]["model"]["name"], "user-model");
+        assert_eq!(json["preview"]["model"]["sizeBytes"], 8);
+        assert_eq!(json["preview"]["repo"], "o/user-model");
+        assert_eq!(json["preview"]["engine"], "nemo-ctc");
+        assert_eq!(
+            json["preview"]["files"],
+            serde_json::json!([{"name":"model.onnx","sizeBytes":4},{"name":"tokens.txt","sizeBytes":4}])
+        );
+
+        let entry = requested_entry(&manifest, &pending, "hf-user-model").expect("pending entry");
+        let store = ModelStore::new(root.path());
+        download_entry_and_activate(&store, &manifest, &pending, &entry, |entry, models_dir| {
+            download::download_with_opener(entry, models_dir, &mut |_, _| {}, &|| false, |_| {
+                Ok((Box::new(std::io::Cursor::new(b"data".to_vec())), Some(4)))
+            })
+        })
+        .expect("download");
+        assert!(
+            lock(&pending).is_empty(),
+            "a downloaded entry is no longer pending"
+        );
+        let views = list_models_at(root.path(), &manifest, 0).expect("views");
+        let user = views
+            .iter()
+            .find(|view| view.id == "hf-user-model")
+            .expect("listed");
+        assert_eq!(
+            (user.state.clone(), user.in_catalog),
+            (ModelState::Active, false)
+        );
+        // Compare runs any installed model, listed or not.
+        let state = ModelsState {
+            root: root.path().to_path_buf(),
+            catalog: Arc::new(Mutex::new(manifest.clone())),
+            downloads: Arc::new(DownloadSlot {
+                cancellation: Mutex::new(None),
+            }),
+            pending: Arc::new(pending),
+        };
+        assert_eq!(
+            state
+                .installed_ids(&["hf-user-model".into()])
+                .expect("compare ids"),
+            ["hf-user-model"]
+        );
+        let again = check_hf_model_at(
+            root.path(),
+            &manifest,
+            &state.pending,
+            "o/user-model",
+            |_, installed| {
+                assert!(installed(
+                    &ModelId::try_from("hf-user-model".to_owned()).expect("id")
+                ));
+                Err(Problem::AlreadyAdded)
+            },
+        )
+        .expect("check");
+        assert_eq!(
+            serde_json::to_value(again).expect("json"),
+            serde_json::json!({"problem":"alreadyAdded"})
+        );
+    }
+
+    #[test]
+    fn a_refused_link_keeps_nothing_and_unknown_ids_stay_unknown() {
+        let root = tempfile::tempdir().expect("temp dir");
+        let manifest = small_manifest();
+        let pending = Mutex::new(HashMap::new());
+        let refused = check_hf_model_at(root.path(), &manifest, &pending, "x", |_, _| {
+            Err(Problem::MoonshineV1)
+        })
+        .expect("check");
+        assert_eq!(
+            refused,
+            HfCheck::Refused {
+                problem: "moonshineV1"
+            }
+        );
+        assert!(lock(&pending).is_empty());
+        assert_eq!(
+            requested_entry(&manifest, &pending, "hf-user-model")
+                .expect_err("not checked")
+                .kind,
+            ErrorKind::UnknownModel
+        );
+        assert_eq!(
+            requested_entry(&manifest, &pending, "small-lite")
+                .expect("listed")
+                .id()
+                .as_str(),
+            "small-lite"
+        );
     }
 }

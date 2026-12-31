@@ -1,5 +1,5 @@
 import { useCallback, useEffect, useRef, useState } from "react";
-import { listModels, storageUsed, systemStatus, toApiError, type ApiError, type ModelView, type SystemStatus } from "./api";
+import { listModels, storageUsed, systemStatus, toApiError, type ApiError, type ModelKind, type ModelView, type SystemStatus } from "./api";
 
 export const CONSENT_KEY = "accessibility-consent";
 
@@ -12,13 +12,28 @@ export interface Setup {
 }
 
 export const hasConsent = (): boolean => localStorage.getItem(CONSENT_KEY) !== null;
-export const activeModel = (models: ModelView[]): ModelView | undefined => models.find((model) => model.state === "active");
+/** One speech-to-text model and one voice can be active at the same time. */
+export const activeModel = (models: ModelView[], kind: ModelKind = "stt"): ModelView | undefined =>
+  models.find((model) => model.kind === kind && model.state === "active");
 
 /** These phones stop background apps on their own, so they get extra steps. */
 export const needsBatteryHelp = (status: SystemStatus): boolean => ["vivo", "iqoo"].includes(status.vendor);
 
 /** A little more than the model itself, so the phone isn't completely full afterwards. */
 export const spaceNeeded = (model: ModelView): number => model.sizeBytes * 1.1;
+
+export interface MemoryNeed {
+  bytes: number;
+  /** False: the file size, a floor, since the weights are loaded into memory. */
+  measured: boolean;
+  /** Above the phone's free RAM. Unknown free RAM never warns. */
+  warn: boolean;
+}
+
+export function memoryNeed(model: ModelView, availableBytes: number | null): MemoryNeed {
+  const bytes = model.peakBytes ?? model.sizeBytes;
+  return { bytes, measured: model.peakBytes !== undefined, warn: availableBytes !== null && bytes > availableBytes };
+}
 
 /** null means the app is ready to use. */
 export function firstIncompleteStep(status: SystemStatus, models: ModelView[], consented: boolean): Step | null {

@@ -101,6 +101,7 @@ describe("getting there and back", () => {
     await heading("Ready to talk");
     click("See all models");
     await heading("Speech models");
+    fireEvent.click(screen.getByRole("tab", { name: "Add a model" }));
     click("Download Balanced");
     click("Back");
     await heading("Ready to talk");

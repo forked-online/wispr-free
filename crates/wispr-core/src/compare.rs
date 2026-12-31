@@ -1,11 +1,11 @@
 //! Numbers from "Compare on your phone" (#93). Never the text: only times and memory.
 
-use serde::{Deserialize, Serialize};
+use serde::{de::DeserializeOwned, Deserialize, Serialize};
 use std::fs::{self, File};
 use std::io::Read;
 use std::path::Path;
 
-use crate::manifest::{ModelEntry, ModelId, ModelManifest, Status, Tier};
+use crate::manifest::{ModelEntry, ModelId, ModelKind, ModelManifest, Status, Tier};
 use crate::{CoreError, Result};
 
 pub const RESULTS_FILE: &str = "compare-results.json";
@@ -27,14 +27,23 @@ pub struct Measurement {
 const MAX_RESULTS_BYTES: u64 = 64 * 1024;
 
 #[derive(Deserialize, Serialize)]
-struct ResultsFile {
+struct ResultsFile<T> {
     version: u32,
-    results: Vec<Measurement>,
+    results: Vec<T>,
 }
 
 /// A missing, oversized, broken or unknown-version file counts as no measurements.
 pub fn load(root: &Path) -> Vec<Measurement> {
-    let path = root.join(RESULTS_FILE);
+    load_results(root, RESULTS_FILE, |m: &Measurement| &m.id)
+}
+
+/// Shared with `tts_compare`, which keeps other numbers in its own file.
+pub(crate) fn load_results<T: DeserializeOwned>(
+    root: &Path,
+    name: &str,
+    id: impl Fn(&T) -> &str,
+) -> Vec<T> {
+    let path = root.join(name);
     let Ok(metadata) = fs::symlink_metadata(&path) else {
         return Vec::new();
     };
@@ -45,21 +54,48 @@ pub fn load(root: &Path) -> Vec<Measurement> {
     if let Err(error) =
         File::open(&path).and_then(|file| file.take(MAX_RESULTS_BYTES).read_to_string(&mut json))
     {
-        eprintln!("Could not read {RESULTS_FILE}: {error}");
+        eprintln!("Could not read {name}: {error}");
         return Vec::new();
     }
-    match serde_json::from_str::<ResultsFile>(&json) {
+    match serde_json::from_str::<ResultsFile<T>>(&json) {
         Ok(file)
             if file.version == 1
                 && file
                     .results
                     .iter()
-                    .all(|m| ModelId::try_from(m.id.clone()).is_ok()) =>
+                    .all(|m| ModelId::try_from(id(m).to_owned()).is_ok()) =>
         {
             file.results
         }
         _ => Vec::new(),
     }
+}
+
+/// Leaves out the oldest results when the file would be too large for [`load_results`].
+pub(crate) fn save_results<T: Serialize>(
+    root: &Path,
+    name: &str,
+    results: Vec<T>,
+    date: impl Fn(&T) -> u64,
+) -> Result<()> {
+    let mut file = ResultsFile {
+        version: 1,
+        results,
+    };
+    let bytes = loop {
+        let bytes = serde_json::to_vec(&file)
+            .map_err(|error| CoreError::InvalidManifest(error.to_string()))?;
+        if u64::try_from(bytes.len()).is_ok_and(|len| len <= MAX_RESULTS_BYTES) {
+            break bytes;
+        }
+        let oldest = file.results.iter().enumerate().min_by_key(|(_, m)| date(m));
+        match oldest.map(|(index, _)| index) {
+            Some(index) => drop(file.results.remove(index)),
+            None => break bytes, // an empty list always fits
+        }
+    };
+    fs::create_dir_all(root)?;
+    crate::install::atomic_write(&root.join(name), &bytes)
 }
 
 /// Keeps one measurement per model: a new one replaces the old, a failed model loses its old one.
@@ -69,19 +105,23 @@ pub fn record(root: &Path, measured: &[Measurement], failed: &[&str]) -> Result<
         !failed.contains(&old.id.as_str()) && !measured.iter().any(|new| new.id == old.id)
     });
     results.extend_from_slice(measured);
-    let bytes = serde_json::to_vec(&ResultsFile {
-        version: 1,
-        results,
-    })
-    .map_err(|error| CoreError::InvalidManifest(error.to_string()))?;
-    fs::create_dir_all(root)?;
-    crate::install::atomic_write(&root.join(RESULTS_FILE), &bytes)
+    save_results(root, RESULTS_FILE, results, |m| m.date)
 }
 
-/// A measured, stable model that kept up with speech on this phone beats the RAM rule; among
-/// those, the one the list ranks highest (largest RAM threshold). Otherwise the RAM rule guesses.
+/// The speech-to-text model to suggest; see [`recommend_for`].
 pub fn recommend<'a>(
     manifest: &'a ModelManifest,
+    total_ram_bytes: u64,
+    measured: &[Measurement],
+) -> Option<&'a ModelEntry> {
+    recommend_for(manifest, ModelKind::Stt, total_ram_bytes, measured)
+}
+
+/// Looks only at models of `kind`. A measured, stable model that kept up with speech on this phone beats the RAM rule; among
+/// those, the one the list ranks highest (largest RAM threshold). Otherwise the RAM rule guesses.
+pub fn recommend_for<'a>(
+    manifest: &'a ModelManifest,
+    kind: ModelKind,
     total_ram_bytes: u64,
     measured: &[Measurement],
 ) -> Option<&'a ModelEntry> {
@@ -89,21 +129,24 @@ pub fn recommend<'a>(
         .models()
         .iter()
         // A model measured on this phone needs no RAM threshold: Parakeet 0.6B has none (#93).
-        .filter(|entry| entry.status() == Status::Stable)
+        .filter(|entry| entry.kind() == kind && entry.status() == Status::Stable)
         .filter(|entry| {
             measured
                 .iter()
                 .any(|m| m.id == entry.id().as_str() && m.transcribe_ms <= m.audio_ms)
         })
-        .max_by_key(|entry| {
-            let accuracy = match entry.tier() {
-                Tier::High => 2,
-                Tier::Standard => 1,
-                Tier::Lite => 0,
-            };
-            (accuracy, entry.recommend_min_ram_bytes())
-        })
-        .or_else(|| manifest.recommend(total_ram_bytes))
+        .max_by_key(|entry| rank(entry))
+        .or_else(|| manifest.recommend_for(kind, total_ram_bytes))
+}
+
+/// How the list ranks a model: by tier, then by RAM threshold.
+pub(crate) fn rank(entry: &ModelEntry) -> (u8, Option<u64>) {
+    let tier = match entry.tier() {
+        Tier::High => 2,
+        Tier::Standard => 1,
+        Tier::Lite => 0,
+    };
+    (tier, entry.recommend_min_ram_bytes())
 }
 
 #[cfg(test)]
@@ -176,6 +219,31 @@ mod tests {
         assert_eq!(load(root.path()).len(), 1, "a broken file is replaced");
     }
 
+    #[test]
+    fn a_full_file_drops_its_oldest_results_and_stays_readable() {
+        let root = tempfile::tempdir().unwrap();
+        let many: Vec<_> = (0..700u64)
+            .map(|n| Measurement {
+                // The newest come first, so that the date decides and not the position.
+                date: 10_000 - n,
+                ..measurement(&format!("{n:0>64}"), 1, 1)
+            })
+            .collect();
+        record(root.path(), &many, &[]).unwrap();
+        let saved = load(root.path());
+        assert!(saved.len() > 100, "kept {}", saved.len());
+        assert_eq!(saved, many[..saved.len()], "the newest ones");
+
+        let latest = Measurement {
+            date: 20_000,
+            ..measurement("latest", 1, 1)
+        };
+        record(root.path(), std::slice::from_ref(&latest), &[]).unwrap();
+        let saved = load(root.path());
+        assert_eq!(saved.last(), Some(&latest));
+        assert_eq!(saved.first(), many.first());
+    }
+
     fn manifest() -> ModelManifest {
         let model = |id: &str, tier: &str, threshold: Option<u64>, status: &str| {
             serde_json::json!({
@@ -238,5 +306,47 @@ mod tests {
             measurement("lite", 300, 3000),
         ];
         assert_eq!(pick(4_000_000_000, &measured).as_deref(), Some("unguessed"));
+    }
+
+    #[test]
+    fn recommend_for_never_mixes_speech_to_text_and_voices() {
+        let file = serde_json::json!({"name":"m.bin",
+            "url":"https://huggingface.co/t/m/resolve/0123456789abcdef0123456789abcdef01234567/m.bin",
+            "sha256":"0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef", "size_bytes":1});
+        let stt = serde_json::json!({"type":"moonshine-v2", "encoder":"m.bin", "merged_decoder":"m.bin", "tokens":"m.bin"});
+        let tts = serde_json::json!({"type":"kokoro", "model":"m.bin", "voices":"m.bin", "tokens":"m.bin", "lexicon":"m.bin"});
+        let model = |id: &str, tier: &str, threshold: u64, engine: &serde_json::Value| {
+            serde_json::json!({
+                "id": id, "tier": tier, "languages": ["en"], "license": "MIT", "attribution": "test",
+                "recommend_min_ram_bytes": threshold, "engine": engine, "files": [file.clone()]
+            })
+        };
+        let manifest = ModelManifest::parse(
+            &serde_json::json!({"version": 1, "models": [
+                model("stt-lite", "lite", 0, &stt),
+                model("stt-high", "high", 12_000_000_000, &stt),
+                model("tts-lite", "lite", 0, &tts),
+                model("tts-high", "high", 12_000_000_000, &tts),
+            ]})
+            .to_string(),
+        )
+        .unwrap();
+        let pick = |kind, measured: &[Measurement]| {
+            recommend_for(&manifest, kind, 4_000_000_000, measured).map(|e| e.id().to_string())
+        };
+        // No measurements: each kind falls back to its own RAM rule.
+        assert_eq!(pick(ModelKind::Stt, &[]).as_deref(), Some("stt-lite"));
+        assert_eq!(pick(ModelKind::Tts, &[]).as_deref(), Some("tts-lite"));
+        // A measurement counts only for its own kind.
+        let fast_tts = [measurement("tts-high", 1000, 3000)];
+        assert_eq!(pick(ModelKind::Stt, &fast_tts).as_deref(), Some("stt-lite"));
+        assert_eq!(pick(ModelKind::Tts, &fast_tts).as_deref(), Some("tts-high"));
+        let fast_stt = [measurement("stt-high", 1000, 3000)];
+        assert_eq!(pick(ModelKind::Stt, &fast_stt).as_deref(), Some("stt-high"));
+        assert_eq!(pick(ModelKind::Tts, &fast_stt).as_deref(), Some("tts-lite"));
+        assert_eq!(
+            recommend(&manifest, 4_000_000_000, &fast_stt).map(|e| e.id().as_str()),
+            Some("stt-high")
+        );
     }
 }

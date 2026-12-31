@@ -156,7 +156,8 @@ fn publish_directory(
     Ok(())
 }
 
-fn download_with_opener<F>(
+/// `download_model` with another way to open each file; the app's tests serve files from memory.
+pub fn download_with_opener<F>(
     entry: &ModelEntry,
     models_dir: &Path,
     on_progress: &mut dyn FnMut(u64, u64),

@@ -31,6 +31,17 @@ interface Platform {
     /** A short note that the model named [name] loads on the next dictation. */
     fun modelChosen(name: String)
 
+    /** Makes the downloaded voice [id] the one that reads aloud; its display name, or null when that failed. Blocks. */
+    fun activateVoice(id: String): String?
+    fun voiceChosen(name: String)
+
+    /** Saves the next reading speed and returns it, or null when that failed. Blocks. */
+    fun nextReadingSpeed(): Float?
+    fun readingSpeedChosen(speed: Float)
+
+    /** Opens the app on its voices. */
+    fun openVoices()
+
     /** Runs the task on the main thread; callable from any thread. */
     fun post(task: () -> Unit)
     fun schedule(delayMillis: Long, task: () -> Unit)
@@ -125,6 +136,30 @@ class DictationController(
         if (stopped || state.phase != Phase.Choosing) return
         dispatch(Event.CloseMenu)
         platform.openApp()
+    }
+
+    fun chooseVoice(id: String) = changeReading({ platform.activateVoice(id) }, platform::voiceChosen)
+
+    fun cycleReadingSpeed() = changeReading(platform::nextReadingSpeed, platform::readingSpeedChosen)
+
+    /** Closes the menu at once and saves off the main thread. Dictation uses none of it, so it may go on. */
+    private fun <T : Any> changeReading(save: () -> T?, saved: (T) -> Unit) {
+        if (stopped || state.phase != Phase.Choosing) return
+        dispatch(Event.CloseMenu)
+        aiWorker.execute {
+            val new = save()
+            platform.post {
+                if (stopped) return@post
+                if (new == null) platform.notice(NoticeKind.VOICE_CHANGE_FAILED) else saved(new)
+            }
+        }
+    }
+
+    /** "Preview voices…": the app has the speakers and their samples. */
+    fun openVoices() {
+        if (stopped || state.phase != Phase.Choosing) return
+        dispatch(Event.CloseMenu)
+        platform.openVoices()
     }
 
     fun chooseMode(mode: RewriteMode) {

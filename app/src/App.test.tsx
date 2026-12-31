@@ -1,9 +1,9 @@
-import { act, fireEvent, render, screen, waitFor } from "@testing-library/react";
+import { act, fireEvent, render, screen, waitFor, within } from "@testing-library/react";
 import { describe, expect, it, vi } from "vitest";
 import * as api from "./api";
 import App from "./App";
 import { CONSENT_KEY, firstIncompleteStep } from "./setup";
-import { fakePhone, LITE, STANDARD } from "./testing";
+import { fakePhone, KOKORO, LITE, STANDARD, VOICE } from "./testing";
 
 vi.mock("./api", { spy: true });
 
@@ -81,6 +81,55 @@ describe("where the app opens", () => {
   });
 });
 
+describe("opened from the read-aloud player", () => {
+  const voicesShown = async () => {
+    await heading("Speech models");
+    expect(screen.getByRole("button", { name: "Text to speech" }).getAttribute("aria-pressed")).toBe("true");
+  };
+
+  it("starts on the voices, and Back leads Home", async () => {
+    fakePhone();
+    vi.mocked(api.takeOpenTab).mockResolvedValueOnce("tts");
+    render(<App />);
+    await voicesShown();
+    click("Back");
+    await heading("Ready to talk");
+  });
+
+  it("goes to the voices when the app was already open", async () => {
+    const phone = fakePhone();
+    render(<App />);
+    await heading("Ready to talk");
+    vi.mocked(api.takeOpenTab).mockResolvedValueOnce("tts");
+    await phone.comeBack();
+    await voicesShown();
+  });
+
+  it("switches from the speech models to the voices, and one Back still leads Home", async () => {
+    const phone = fakePhone();
+    render(<App />);
+    await heading("Ready to talk");
+    click("Choose a voice");
+    await heading("Speech models");
+    click("Speech to text");
+    vi.mocked(api.takeOpenTab).mockResolvedValueOnce("tts");
+    await phone.comeBack();
+    await voicesShown();
+    click("Back");
+    await heading("Ready to talk");
+  });
+
+  it("shows the voices before the setup is done, and Back leads to the setup", async () => {
+    fakePhone();
+    localStorage.removeItem(CONSENT_KEY);
+    vi.mocked(api.takeOpenTab).mockResolvedValueOnce("tts");
+    render(<App />);
+    await voicesShown();
+    click("Back");
+    expect(await heading(/your voice/i)).toBeTruthy();
+  });
+});
+
 describe("Home", () => {
   it("shows every part as ready and how to use it", async () => {
     fakePhone({ vendor: "vivo" });
@@ -146,6 +195,51 @@ describe("Home", () => {
     expect(await heading("Speech models")).toBeTruthy();
   });
 
+  it("shows that no voice is downloaded, without calling it a problem, and opens the voices", async () => {
+    fakePhone();
+    render(<App />);
+    await heading("Ready to talk");
+    const card = within(screen.getByRole("region", { name: "Read aloud" }));
+    expect(card.getByText("No voice downloaded yet.")).toBeTruthy();
+    expect(card.getByText(/^Select text in any app and tap Speak/).textContent)
+      .toMatch(/share it to Speak with Wispr or Add to Wispr queue/);
+    expect(screen.queryByText(/coming soon/i)).toBeNull();
+    fireEvent.click(card.getByRole("button", { name: "Choose a voice" }));
+    await heading("Speech models");
+    expect(screen.getByRole("button", { name: "Text to speech" }).getAttribute("aria-pressed")).toBe("true");
+    expect(screen.getByRole("article", { name: "Supertonic" })).toBeTruthy();
+    click("Back");
+    await heading("Ready to talk");
+    click("See all models");
+    await heading("Speech models");
+    expect(screen.getByRole("button", { name: "Speech to text" }).getAttribute("aria-pressed")).toBe("true");
+  });
+
+  it("names the voice in use next to the speech model", async () => {
+    const phone = fakePhone({}, { [LITE]: "active", [VOICE]: "active" });
+    render(<App />);
+    await heading("Ready to talk");
+    const card = () => within(screen.getByRole("region", { name: "Read aloud" }));
+    expect(card().getByText(/Supertonic/)).toBeTruthy();
+    expect(screen.getByText("Light (Moonshine Tiny v2)")).toBeTruthy();
+    phone.setState(VOICE, "notDownloaded");
+    phone.setState(KOKORO, "ready");
+    await phone.comeBack();
+    expect(card().getByText("No voice in use. Choose one of those on your phone.")).toBeTruthy();
+  });
+
+  it("shows the speaker and the speed that read aloud, also after the hold menu changed them", async () => {
+    const phone = fakePhone({}, { [LITE]: "active", [KOKORO]: "active" });
+    phone.tts = { speed: 1.25, cleanMarkdown: true, speakers: { [KOKORO]: 3 } };
+    render(<App />);
+    await heading("Ready to talk");
+    const card = within(screen.getByRole("region", { name: "Read aloud" }));
+    expect(await card.findByText("Kokoro · Heart · 1.25×")).toBeTruthy();
+    phone.tts = { speed: 2, cleanMarkdown: true, speakers: { [KOKORO]: 99 } };
+    await phone.comeBack();
+    expect(await card.findByText("Kokoro · Speaker53 · 2.0×")).toBeTruthy();
+  });
+
   it("stays ready but offers the battery fix", async () => {
     fakePhone({ vendor: "vivo", batteryUnrestricted: false });
     render(<App />);
@@ -181,6 +275,7 @@ describe("moving between screens", () => {
     await heading("Ready to talk");
     click("See all models");
     await heading("Speech models");
+    fireEvent.click(screen.getByRole("tab", { name: "Add a model" }));
     click("Download Balanced");
     await waitFor(() => expect(api.downloadModel).toHaveBeenCalledWith(STANDARD));
     click("Back");
@@ -189,6 +284,7 @@ describe("moving between screens", () => {
     expect(screen.getByText(/Downloading Balanced: 50%/)).toBeTruthy();
     click("See all models");
     await heading("Speech models");
+    fireEvent.click(screen.getByRole("tab", { name: "Add a model" }));
     expect(screen.getByRole("button", { name: "Cancel download" })).toBeTruthy();
     click("Back");
     await heading("Ready to talk");
