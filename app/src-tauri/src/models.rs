@@ -489,13 +489,19 @@ fn check_hf_model_at(
     manifest: &ModelManifest,
     pending: &Mutex<HashMap<ModelId, ModelEntry>>,
     link: &str,
-    check: impl FnOnce(&str, &dyn Fn(&ModelId) -> bool) -> Result<ModelEntry, Problem>,
+    check: impl FnOnce(&str, &[ModelEntry], &[ModelEntry]) -> Result<ModelEntry, Problem>,
 ) -> CoreResult<HfCheck> {
     let store = ModelStore::new(root);
-    let installed = |id: &ModelId| {
-        store.entry(manifest, id).is_some() || manifest.models().iter().any(|m| m.id() == id)
-    };
-    match check(link, &installed) {
+    // A checked model may still be downloading, so its id is taken too. Read before the installed
+    // ones: a download that ends in between is then in both, not in neither.
+    let mut reserved = manifest.models().to_vec();
+    reserved.extend(lock(pending).values().cloned());
+    let installed: Vec<ModelEntry> = store
+        .installed(manifest)
+        .iter()
+        .filter_map(|id| store.entry(manifest, id))
+        .collect();
+    match check(link, &installed, &reserved) {
         Ok(entry) => {
             let preview = Box::new(hf_preview(&entry)?);
             lock(pending).insert(entry.id().clone(), entry);
@@ -1622,11 +1628,11 @@ mod tests {
             &manifest,
             &pending,
             "o/user-model",
-            |link, installed| {
+            |link, installed, reserved| {
                 assert_eq!(link, "o/user-model");
-                let entry = hf_entry(b"data");
-                assert!(!installed(entry.id()));
-                Ok(entry)
+                assert_eq!(installed, []);
+                assert_eq!(reserved, manifest.models());
+                Ok(hf_entry(b"data"))
             },
         )
         .expect("check");
@@ -1644,6 +1650,11 @@ mod tests {
         );
 
         let entry = requested_entry(&manifest, &pending, "hf-user-model").expect("pending entry");
+        check_hf_model_at(root.path(), &manifest, &pending, "x", |_, _, reserved| {
+            assert!(reserved.contains(&entry), "checked, not downloaded yet");
+            Err(Problem::NoEngine)
+        })
+        .expect("check");
         let store = ModelStore::new(root.path());
         download_entry_and_activate(&store, &manifest, &pending, &entry, |entry, models_dir| {
             download::download_with_opener(entry, models_dir, &mut |_, _| {}, &|| false, |_| {
@@ -1684,10 +1695,8 @@ mod tests {
             &manifest,
             &state.pending,
             "o/user-model",
-            |_, installed| {
-                assert!(installed(
-                    &ModelId::try_from("hf-user-model".to_owned()).expect("id")
-                ));
+            |_, installed, _| {
+                assert!(installed.contains(&entry));
                 Err(Problem::AlreadyAdded)
             },
         )
@@ -1703,7 +1712,7 @@ mod tests {
         let root = tempfile::tempdir().expect("temp dir");
         let manifest = small_manifest();
         let pending = Mutex::new(HashMap::new());
-        let refused = check_hf_model_at(root.path(), &manifest, &pending, "x", |_, _| {
+        let refused = check_hf_model_at(root.path(), &manifest, &pending, "x", |_, _, _| {
             Err(Problem::MoonshineV1)
         })
         .expect("check");

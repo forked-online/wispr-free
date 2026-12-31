@@ -579,16 +579,21 @@ fn slug(prefix: &str, name: &str) -> String {
 const ID_HASH_CHARS: usize = 8;
 
 /// The id of the model a link adds: `model_id`, or, for a link to one TinyASR pack of many,
-/// one with the owner and the pack ("hf-telegrammessenger-tinyasr-fr-de"). When the pack's name
-/// had to be changed or anything cut to fit, a hash of the real names follows, so that "fr_de"
-/// is not taken for "fr-de".
+/// one with the owner and the pack ("hf-telegrammessenger-tinyasr-fr-de"), and the folder unless
+/// it is the usual "models". When the folder's or the pack's name had to be changed or anything
+/// cut to fit, a hash of the real names follows, so that "fr_de" is not taken for "fr-de".
+/// Two models can still get one id; `free_id` settles that.
 pub fn link_id(link: &Link) -> Result<ModelId, Problem> {
     let Some(stem) = linked_pack(link) else {
         return model_id(&link.repo);
     };
     let mut repo = slug("hf-", &format!("{}/{}", link.owner, link.repo));
-    let mut pack = slug("-", stem);
-    let exact = pack.strip_prefix('-') == Some(stem) && !stem.ends_with('-');
+    let name = match link.dir.as_deref() {
+        None | Some("models") => stem.to_owned(),
+        Some(dir) => format!("{dir}-{stem}"),
+    };
+    let mut pack = slug("-", &name);
+    let exact = pack.strip_prefix('-') == Some(name.as_str()) && !name.ends_with('-');
     let whole = format!("{}{pack}", repo.trim_end_matches('-'));
     if exact && whole.len() <= MAX_ID_BYTES {
         return ModelId::try_from(whole).map_err(|_| Problem::BadLink);
@@ -604,6 +609,94 @@ pub fn link_id(link: &Link) -> Result<ModelId, Problem> {
     repo.truncate(room - pack.len());
     let id = format!("{}{pack}-{hash}", repo.trim_end_matches('-'));
     ModelId::try_from(id).map_err(|_| Problem::BadLink)
+}
+
+/// Where on Hugging Face a model comes from, whatever id it got. Without the revision, so that
+/// a newer commit of a model is still that model.
+#[derive(Debug, PartialEq, Eq)]
+struct Source {
+    /// "owner/repo", lowercased: ids never told repos apart by case.
+    repo: String,
+    dir: Option<String>,
+    /// The TinyASR pack, without its extension: the zipped and the plain file are the same.
+    /// `None` for other engines, of which a folder holds one model.
+    pack: Option<String>,
+}
+
+impl Source {
+    fn new(owner: &str, repo: &str, model_path: &str) -> Self {
+        let (dir, name) = match model_path.rsplit_once('/') {
+            Some((dir, name)) => (Some(dir), name),
+            None => (None, model_path),
+        };
+        Self {
+            repo: format!("{owner}/{repo}").to_ascii_lowercase(),
+            dir: dir.map(str::to_owned),
+            pack: tinyasr_stem(name).map(str::to_owned),
+        }
+    }
+
+    /// `None` for a model that isn't from Hugging Face.
+    fn of_entry(entry: &ModelEntry) -> Option<Self> {
+        let paths = entry.files().iter().filter_map(|file| {
+            let path = file.url().as_str().strip_prefix(HOST)?.strip_prefix('/')?;
+            let mut parts = path.splitn(5, '/');
+            match (parts.next()?, parts.next()?, parts.next()?, parts.next()?) {
+                (owner, repo, "resolve", _) => Some((owner, repo, parts.next()?)),
+                _ => None,
+            }
+        });
+        Self::of_model(paths)
+    }
+
+    fn of_detected(link: &Link, detected: &Detected) -> Option<Self> {
+        let files = detected.files.iter();
+        Self::of_model(files.map(|file| (link.owner.as_str(), link.repo.as_str(), &*file.path)))
+    }
+
+    /// Of the TinyASR pack among the files, else of any file: they share a folder.
+    fn of_model<'a>(files: impl Iterator<Item = (&'a str, &'a str, &'a str)>) -> Option<Self> {
+        let mut sources = files.map(|(owner, repo, path)| Self::new(owner, repo, path));
+        let first = sources.next()?;
+        if first.pack.is_some() {
+            return Some(first);
+        }
+        Some(
+            sources
+                .find(|source| source.pack.is_some())
+                .unwrap_or(first),
+        )
+    }
+
+    /// Whether `link` can only mean this model, as far as that shows before asking Hugging Face.
+    /// A link that names no pack never matches one: its folder may hold many.
+    fn is_target_of(&self, link: &Link) -> bool {
+        let whole_repo = link.dir.is_none() && link.file.is_none();
+        self.repo == format!("{}/{}", link.owner, link.repo).to_ascii_lowercase()
+            && self.pack.as_deref() == linked_pack(link)
+            && (whole_repo || self.dir == link.dir)
+    }
+}
+
+/// `id`, or with "-2", "-3", ... when a model from another source has it.
+fn free_id(id: ModelId, source: &Source, known: &[&ModelEntry]) -> Result<ModelId, Problem> {
+    let taken = |id: &ModelId| {
+        known
+            .iter()
+            .any(|entry| entry.id() == id && Source::of_entry(entry).as_ref() != Some(source))
+    };
+    let mut free = id.clone();
+    let mut number = 1usize;
+    // Ends: each round needs another entry of `known`.
+    while taken(&free) {
+        number += 1;
+        let suffix = format!("-{number}");
+        let mut name = id.as_str().to_owned();
+        name.truncate(MAX_ID_BYTES.saturating_sub(suffix.len()));
+        let name = format!("{}{suffix}", name.trim_end_matches('-'));
+        free = ModelId::try_from(name).map_err(|_| Problem::BadLink)?;
+    }
+    Ok(free)
 }
 
 fn sha256_hex(bytes: &[u8]) -> String {
@@ -674,6 +767,7 @@ fn pack_languages(link: &Link) -> Vec<String> {
 
 /// The list entry for a detected model whose files all have their sha256.
 pub fn build_entry(
+    id: &ModelId,
     link: &Link,
     info: &RepoInfo,
     detected: &Detected,
@@ -703,7 +797,7 @@ pub fn build_entry(
         languages.push("und".to_owned());
     }
     let entry = serde_json::json!({
-        "id": link_id(link)?.as_str(),
+        "id": id.as_str(),
         "tier": "standard",
         "status": "testing",
         "name": link_name(link),
@@ -719,18 +813,27 @@ pub fn build_entry(
 
 /// Asks Hugging Face about `link` and builds the entry to download. Only when the user taps
 /// Check: HTTPS only, 15 s per request, API answers at most 1 MiB and never redirected.
-pub fn check(link: &str, is_installed: &dyn Fn(&ModelId) -> bool) -> Result<ModelEntry, Problem> {
-    check_at(HOST, false, link, is_installed)
+///
+/// `installed` are the models on the phone. The ids of `reserved` are taken too: the models of
+/// the list, and those checked before.
+pub fn check(
+    link: &str,
+    installed: &[ModelEntry],
+    reserved: &[ModelEntry],
+) -> Result<ModelEntry, Problem> {
+    check_at(HOST, false, link, installed, reserved)
 }
 
 fn check_at(
     base: &str,
     allow_http: bool,
     link: &str,
-    is_installed: &dyn Fn(&ModelId) -> bool,
+    installed: &[ModelEntry],
+    reserved: &[ModelEntry],
 ) -> Result<ModelEntry, Problem> {
     let link = parse_link(link)?;
-    if is_installed(&link_id(&link)?) {
+    let sources: Vec<Source> = installed.iter().filter_map(Source::of_entry).collect();
+    if sources.iter().any(|source| source.is_target_of(&link)) {
         return Err(Problem::AlreadyAdded);
     }
     let api_limit = u64::try_from(MAX_MANIFEST_BYTES).map_err(|_| Problem::TooLarge)?;
@@ -747,6 +850,12 @@ fn check_at(
         api_limit,
     )?)?)?;
     let mut detected = detect_for_link(&link, &tree)?;
+    let source = Source::of_detected(&link, &detected).ok_or(Problem::NoEngine)?;
+    if sources.contains(&source) {
+        return Err(Problem::AlreadyAdded);
+    }
+    let known: Vec<&ModelEntry> = installed.iter().chain(reserved).collect();
+    let id = free_id(link_id(&link)?, &source, &known)?;
     // `resolve` answers with a same-host redirect to the file.
     let files = agent(allow_http, 5);
     for file in detected
@@ -764,7 +873,7 @@ fn check_at(
         let bytes = get(&files, &url, MAX_PREFETCH_BYTES)?;
         file.sha256 = Some(verify_prefetched(&bytes, file.size)?);
     }
-    build_entry(&link, &info, &detected)
+    build_entry(&id, &link, &info, &detected)
 }
 
 fn agent(allow_http: bool, max_redirects: u32) -> ureq::Agent {
@@ -1066,8 +1175,8 @@ mod tests {
             license: None,
             languages: vec!["en".into()],
         };
-        let entry = build_entry(&link("csukuangfj", WHISPER, "main", None), &info, &whisper)
-            .expect("entry");
+        let entry =
+            built(&link("csukuangfj", WHISPER, "main", None), &info, &whisper).expect("entry");
         assert!(matches!(entry.engine(), Engine::Whisper { .. }));
     }
 
@@ -1077,6 +1186,10 @@ mod tests {
             size: 10,
             sha256: Some("0".repeat(64)),
         }
+    }
+
+    fn built(link: &Link, info: &RepoInfo, detected: &Detected) -> Result<ModelEntry, Problem> {
+        build_entry(&link_id(link)?, link, info, detected)
     }
 
     /// The entry `check` would build, with a made-up sha256 for the files it would fetch.
@@ -1090,7 +1203,7 @@ mod tests {
             license: None,
             languages: Vec::new(),
         };
-        build_entry(&link(owner, repo, "main", None), &info, &detected).expect("entry")
+        built(&link(owner, repo, "main", None), &info, &detected).expect("entry")
     }
 
     #[test]
@@ -1233,10 +1346,7 @@ mod tests {
         let add = |file: &str| {
             let link = tinyasr_link(&format!("/blob/main/models/{file}"));
             let detected = detect_for_link(&link, &files).expect("pack");
-            (
-                build_entry(&link, &info, &detected).expect("entry"),
-                detected,
-            )
+            (built(&link, &info, &detected).expect("entry"), detected)
         };
         let (french, detected) = add("fr-de.tzf.gz");
         assert_eq!(
@@ -1324,7 +1434,7 @@ mod tests {
             let link = file_link("o", "r", "main", None, &name);
             let files = [small(&name), small("silero_vad.onnx")];
             let detected = detect_for_link(&link, &files).expect("pack");
-            build_entry(&link, &info(card), &detected)
+            built(&link, &info(card), &detected)
                 .expect("entry")
                 .languages()
                 .to_vec()
@@ -1349,7 +1459,7 @@ mod tests {
                 languages: Vec::new(),
             };
             let detected = detect_for_link(&link, &files).expect("pack");
-            build_entry(&link, &info, &detected).expect("entry")
+            built(&link, &info, &detected).expect("entry")
         };
         let (french, japanese) = (entry("fr-de"), entry("ja"));
         assert!(french.id().as_str().contains("-fr-de-"));
@@ -1391,30 +1501,215 @@ mod tests {
         }
     }
 
-    #[test]
-    fn a_tinyasr_pack_is_already_added_only_under_its_own_id() {
-        let base = serve(vec![
-            ok(
-                "/api/models/TelegramMessenger/TinyASR/revision/main",
-                fixture(TINYASR, "revision").into_bytes(),
-            ),
-            ok(
-                &format!("/api/models/TelegramMessenger/TinyASR/tree/{TINYASR_SHA}"),
-                fixture(TINYASR, "tree").into_bytes(),
-            ),
-        ]);
-        let check = |file: &str| {
-            let link =
-                format!("https://huggingface.co/TelegramMessenger/TinyASR/blob/main/models/{file}");
-            check_at(&base, true, &link, &|id| {
-                id.as_str() == "hf-telegrammessenger-tinyasr-fr-de"
+    /// Hugging Face with these files in every repo, and `check_at` of a link into it.
+    fn hub(
+        paths: &[&str],
+    ) -> impl Fn(&str, &[ModelEntry], &[ModelEntry]) -> Result<ModelEntry, Problem> {
+        let files: Vec<_> = paths
+            .iter()
+            .map(|path| {
+                let lfs = serde_json::json!({"oid": "0".repeat(64), "size": 10});
+                serde_json::json!({"type": "file", "path": path, "size": 10, "lfs": lfs})
             })
+            .collect();
+        let tree = serde_json::Value::from(files).to_string().into_bytes();
+        let revision = format!("{{\"sha\":\"{HI_SHA}\"}}").into_bytes();
+        let base = serve(
+            [
+                "TelegramMessenger/TinyASR",
+                "a-b/c",
+                "a/b-c",
+                "one/voice",
+                "two/voice",
+            ]
+            .iter()
+            .flat_map(|repo| {
+                [
+                    ok(&format!("/api/models/{repo}/revision/"), revision.clone()),
+                    ok(&format!("/api/models/{repo}/tree/"), tree.clone()),
+                ]
+            })
+            .collect(),
+        );
+        move |link, installed, reserved| {
+            let link = format!("https://huggingface.co/{link}");
+            check_at(&base, true, &link, installed, reserved)
+        }
+    }
+
+    /// Adds both links in both orders: each gets its own id, and neither can be added again.
+    fn both_can_be_added(paths: &[&str], links: [&str; 2]) {
+        let check = hub(paths);
+        for [first, second] in [links, [links[1], links[0]]] {
+            let one = check(first, &[], &[]).expect(first);
+            // Checked but not downloaded yet: the same link keeps its id, another gets its own.
+            assert_eq!(
+                check(first, &[], std::slice::from_ref(&one)),
+                Ok(one.clone())
+            );
+            let early = check(second, &[], std::slice::from_ref(&one)).expect(second);
+            let two = check(second, std::slice::from_ref(&one), &[]).expect(second);
+            assert_eq!(early, two);
+            assert_ne!(one.id(), two.id());
+            assert_ne!(one.files()[0].url(), two.files()[0].url());
+            assert!(two.id().as_str().starts_with("hf-"));
+            for installed in [[one.clone(), two.clone()], [two.clone(), one.clone()]] {
+                for link in links {
+                    assert_eq!(
+                        check(link, &installed, &[]),
+                        Err(Problem::AlreadyAdded),
+                        "{link}"
+                    );
+                }
+            }
+            // Its own id is remembered by its source, also without the model that had the first.
+            assert_eq!(check(second, &[two], &[]), Err(Problem::AlreadyAdded));
+        }
+    }
+
+    const PACK: &str = "TelegramMessenger/TinyASR/blob/main";
+
+    #[test]
+    fn the_same_pack_name_in_two_folders_is_two_models() {
+        let id = |dir: &str| {
+            link_id(&tinyasr_link(&format!("/blob/main/{dir}/fr-de.tzf.gz")))
+                .expect("id")
+                .to_string()
         };
-        assert_eq!(check("fr-de.tzf.gz"), Err(Problem::AlreadyAdded));
-        // The listing has no such file, so it gets past the "already added" check only.
-        assert_eq!(check("fr_de.tzf.gz"), Err(Problem::NoEngine));
-        let entry = check("ja.tzf.gz").expect("another pack");
-        assert_eq!(entry.id().as_str(), "hf-telegrammessenger-tinyasr-ja");
+        assert_eq!(id("models"), "hf-telegrammessenger-tinyasr-fr-de");
+        assert_eq!(id("int8"), "hf-telegrammessenger-tinyasr-int8-fr-de");
+        assert_eq!(id("fp16"), "hf-telegrammessenger-tinyasr-fp16-fr-de");
+        assert_ne!(id("int_8"), id("int-8"));
+        both_can_be_added(
+            &[
+                "int8/fr-de.tzf.gz",
+                "int8/silero_vad.onnx.gz",
+                "fp16/fr-de.tzf.gz",
+                "fp16/silero_vad.onnx.gz",
+            ],
+            [
+                &format!("{PACK}/int8/fr-de.tzf.gz"),
+                &format!("{PACK}/fp16/fr-de.tzf.gz"),
+            ],
+        );
+        // The root and models/ share the plain id.
+        both_can_be_added(
+            &[
+                "fr-de.tzf.gz",
+                "silero_vad.onnx.gz",
+                "models/fr-de.tzf.gz",
+                "models/silero_vad.onnx.gz",
+            ],
+            [
+                &format!("{PACK}/fr-de.tzf.gz"),
+                &format!("{PACK}/models/fr-de.tzf.gz"),
+            ],
+        );
+    }
+
+    #[test]
+    fn a_pack_named_like_the_hashed_id_of_another_is_its_own_model() {
+        let id = |stem: &str| {
+            link_id(&tinyasr_link(&format!("/blob/main/models/{stem}.tzf.gz"))).expect("id")
+        };
+        assert_eq!(id("fr_de"), id("fr-de-e5d26242"), "the case to handle");
+        both_can_be_added(
+            &[
+                "models/fr_de.tzf.gz",
+                "models/fr-de-e5d26242.tzf.gz",
+                "models/silero_vad.onnx.gz",
+            ],
+            [
+                &format!("{PACK}/models/fr_de.tzf.gz"),
+                &format!("{PACK}/models/fr-de-e5d26242.tzf.gz"),
+            ],
+        );
+    }
+
+    #[test]
+    fn repos_whose_names_make_one_id_are_different_models() {
+        both_can_be_added(
+            &["models/ja.tzf.gz", "models/silero_vad.onnx.gz"],
+            [
+                "a-b/c/blob/main/models/ja.tzf.gz",
+                "a/b-c/blob/main/models/ja.tzf.gz",
+            ],
+        );
+        // Other engines too: their ids leave out the owner.
+        both_can_be_added(&["model.onnx", "tokens.txt"], ["one/voice", "two/voice"]);
+    }
+
+    #[test]
+    fn a_model_in_two_folders_of_a_repo_is_two_models_with_any_engine() {
+        both_can_be_added(
+            &[
+                "int8/model.onnx",
+                "int8/tokens.txt",
+                "fp16/model.onnx",
+                "fp16/tokens.txt",
+            ],
+            ["one/voice/tree/main/int8", "one/voice/tree/main/fp16"],
+        );
+    }
+
+    #[test]
+    fn a_free_id_fits_the_limit_and_skips_every_taken_one() {
+        let detected = detect(HI, &tree(HI), None).expect("ctc");
+        let long = "x".repeat(80);
+        let source = Source::new("new", &long, "model.onnx");
+        let id = model_id(&long).expect("id");
+        assert_eq!(id.as_str().len(), MAX_ID_BYTES);
+        let mut known: Vec<ModelEntry> = Vec::new();
+        for n in 1..=11 {
+            let free = free_id(id.clone(), &source, &known.iter().collect::<Vec<_>>()).expect("id");
+            assert!(known.iter().all(|entry| entry.id() != &free));
+            assert!(
+                n == 1 || free.as_str().ends_with(&format!("x-{n}")),
+                "{free}"
+            );
+            let other = link(&format!("other{n}"), &long, "main", None);
+            let info = RepoInfo {
+                sha: HI_SHA.into(),
+                license: None,
+                languages: Vec::new(),
+            };
+            let mut detected = detected.clone();
+            for file in &mut detected.files {
+                file.sha256.get_or_insert_with(|| "1".repeat(64));
+            }
+            known.push(build_entry(&free, &other, &info, &detected).expect("entry"));
+        }
+    }
+
+    #[test]
+    fn a_pack_is_the_same_model_through_any_link_and_revision() {
+        let check = hub(&["ja.tzf.gz", "ja.tzf", "silero_vad.onnx.gz"]);
+        let links = [
+            "one/voice",
+            "one/voice/tree/v2",
+            "one/voice/blob/main/ja.tzf.gz",
+            "one/voice/blob/v2/ja.tzf",
+        ];
+        for first in links {
+            let installed = [check(first, &[], &[]).expect(first)];
+            for link in links {
+                assert_eq!(
+                    check(link, &installed, &[]),
+                    Err(Problem::AlreadyAdded),
+                    "{first}, then {link}"
+                );
+            }
+        }
+    }
+
+    #[test]
+    fn a_pack_of_the_list_is_already_added_once_it_is_on_the_phone() {
+        let list = crate::manifest::ModelManifest::bundled().expect("list");
+        let check = hub(&["models/hi-mr-ur.tzf.gz", "models/silero_vad.onnx.gz"]);
+        let link = format!("{PACK}/models/hi-mr-ur.tzf.gz");
+        assert_eq!(check(&link, list.models(), &[]), Err(Problem::AlreadyAdded));
+        let entry = check(&link, &[], list.models()).expect("not on the phone");
+        assert_eq!(entry.id().as_str(), "hf-telegrammessenger-tinyasr-hi-mr-ur");
     }
 
     #[test]
@@ -1494,8 +1789,7 @@ mod tests {
         for file in &mut detected.files {
             file.sha256.get_or_insert_with(|| "1".repeat(64));
         }
-        let entry =
-            build_entry(&link("daxpatel235", HI, "main", None), &info, &detected).expect("entry");
+        let entry = built(&link("daxpatel235", HI, "main", None), &info, &detected).expect("entry");
         assert_eq!(
             entry.id().as_str(),
             "hf-sherpa-onnx-indicconformer-hi-ctc-int8"
@@ -1526,11 +1820,11 @@ mod tests {
             license: Some("mit".into()),
             languages: vec!["hi".into()],
         };
-        let entry = build_entry(&link("o", &"x".repeat(50), "main", None), &long, &detected)
-            .expect("entry");
+        let entry =
+            built(&link("o", &"x".repeat(50), "main", None), &long, &detected).expect("entry");
         assert_eq!(entry.name().map(|n| n.chars().count()), Some(40));
         // Cut at 40 characters, a name never ends on a separator.
-        let cut = build_entry(
+        let cut = built(
             &link(
                 "o",
                 &format!("{}-{}", "a".repeat(39), "b".repeat(5)),
@@ -1624,10 +1918,6 @@ mod tests {
     const API: &str = "/api/models/daxpatel235/sherpa-onnx-indicconformer-hi-ctc-int8";
     const LINK: &str = "https://huggingface.co/daxpatel235/sherpa-onnx-indicconformer-hi-ctc-int8";
 
-    fn nothing_installed(_: &ModelId) -> bool {
-        false
-    }
-
     #[test]
     fn checks_revision_then_tree_then_prefetches_tokens() {
         let tokens = vec![b't'; 2700];
@@ -1638,7 +1928,7 @@ mod tests {
             (resolve, "HTTP/1.1 307 Temporary Redirect\r\nLocation: /cache/tokens.txt\r\nContent-Length: 0\r\nConnection: close\r\n\r\n".into(), Vec::new()),
             ok("/cache/tokens.txt", tokens.clone()),
         ]);
-        let entry = check_at(&base, true, LINK, &nothing_installed).expect("entry");
+        let entry = check_at(&base, true, LINK, &[], &[]).expect("entry");
         assert_eq!(
             entry.id().as_str(),
             "hf-sherpa-onnx-indicconformer-hi-ctc-int8"
@@ -1664,7 +1954,7 @@ mod tests {
     fn refuses_private_gated_missing_oversized_and_redirected_answers() {
         let revision =
             |body: String| serve(vec![ok(&format!("{API}/revision/main"), body.into_bytes())]);
-        let check = |base: String| check_at(&base, true, LINK, &nothing_installed);
+        let check = |base: String| check_at(&base, true, LINK, &[], &[]);
         assert_eq!(
             check(revision(format!(
                 "{{\"sha\":\"{HI_SHA}\",\"private\":true}}"
@@ -1695,7 +1985,7 @@ mod tests {
         )]);
         assert!(matches!(check(redirect), Err(Problem::BadResponse(_))));
         assert!(matches!(
-            check_at(&serve(Vec::new()), false, LINK, &nothing_installed),
+            check_at(&serve(Vec::new()), false, LINK, &[], &[]),
             Err(Problem::Offline(_))
         ));
         let closed = TcpListener::bind("127.0.0.1:0").expect("listener");
@@ -1705,16 +1995,18 @@ mod tests {
     }
 
     #[test]
-    fn an_installed_id_is_refused_before_any_network() {
+    fn an_installed_model_is_refused_before_any_network() {
+        let detected = detect(HI, &tree(HI), None).expect("ctc");
+        let installed = [entry_for("daxpatel235", HI, &detected)];
         let closed = TcpListener::bind("127.0.0.1:0").expect("listener");
         let offline = format!("http://{}", closed.local_addr().expect("address"));
         drop(closed);
         assert_eq!(
-            check_at(&offline, true, LINK, &|_| true),
+            check_at(&offline, true, LINK, &installed, &[]),
             Err(Problem::AlreadyAdded)
         );
         assert_eq!(
-            check_at(&offline, true, "bad link", &|_| true),
+            check_at(&offline, true, "bad link", &installed, &[]),
             Err(Problem::BadLink)
         );
     }
