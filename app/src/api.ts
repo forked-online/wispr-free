@@ -200,7 +200,8 @@ async function call<T>(command: string, args?: Record<string, string | string[] 
 }
 
 export const listModels = (): Promise<ModelView[]> => call("list_models");
-export const downloadModel = (id: string): Promise<void> => call("download_model", { id });
+/** `inCatalog` is the model's own: a listed model and one checked from Hugging Face can share an id. */
+export const downloadModel = (id: string, inCatalog: boolean): Promise<void> => call("download_model", { id, inCatalog });
 export const cancelDownload = (): Promise<void> => call("cancel_download");
 export const activateModel = (id: string): Promise<void> => call("activate_model", { id });
 export const deleteModel = (id: string): Promise<void> => call("delete_model", { id });

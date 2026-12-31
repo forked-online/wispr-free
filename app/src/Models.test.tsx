@@ -62,7 +62,7 @@ describe("compact Models screen", () => {
     expect(row.open).toBe(false);
     fireEvent.click(row.querySelector("summary")!);
     press("Balanced", /Download/);
-    await waitFor(() => expect(api.downloadModel).toHaveBeenCalledWith(STANDARD));
+    await waitFor(() => expect(api.downloadModel).toHaveBeenCalledWith(STANDARD, true));
     await phone.progress({ id: STANDARD, doneBytes: 50, totalBytes: 100 });
     expect(row.open).toBe(true);
     expect(row.querySelector("summary")?.textContent).toContain("50% downloaded");
@@ -180,7 +180,7 @@ describe("the model library", () => {
   it("shows progress and allows only one download at a time", async () => {
     const phone = await openModels();
     press("Balanced", /Download/);
-    await waitFor(() => expect(api.downloadModel).toHaveBeenCalledWith(STANDARD));
+    await waitFor(() => expect(api.downloadModel).toHaveBeenCalledWith(STANDARD, true));
     expect(api.keepScreenOn).toHaveBeenCalledWith(true);
     await phone.progress({ id: STANDARD, doneBytes: 34122605, totalBytes: 136490421 });
     expect((card("Balanced").getByRole("progressbar") as HTMLProgressElement).value).toBe(34122605);
@@ -251,7 +251,7 @@ describe("the model library", () => {
   it("downloads when the free space is unknown", async () => {
     await openModels({ [LITE]: "active" }, { freeBytes: null });
     press("Most accurate", /Download/);
-    await waitFor(() => expect(api.downloadModel).toHaveBeenCalledWith(HIGH));
+    await waitFor(() => expect(api.downloadModel).toHaveBeenCalledWith(HIGH, true));
   });
 
   it("switches to another model", async () => {
@@ -998,7 +998,7 @@ describe("speech to text and text to speech", () => {
     const phone = await openModels({ [LITE]: "active", [VOICE]: "active" });
     showVoices();
     press("Kokoro", /^Download/);
-    await waitFor(() => expect(api.downloadModel).toHaveBeenCalledWith(KOKORO));
+    await waitFor(() => expect(api.downloadModel).toHaveBeenCalledWith(KOKORO, true));
     await phone.failDownload("network");
     expect(card("Kokoro").getByText(/internet/).textContent).toContain("Supertonic still works");
   });
@@ -1006,7 +1006,7 @@ describe("speech to text and text to speech", () => {
   it("keeps the one download slot across both kinds", async () => {
     await openModels();
     press("Balanced", /Download/);
-    await waitFor(() => expect(api.downloadModel).toHaveBeenCalledWith(STANDARD));
+    await waitFor(() => expect(api.downloadModel).toHaveBeenCalledWith(STANDARD, true));
     showVoices();
     expect((card("Kokoro").getByRole("button") as HTMLButtonElement).disabled).toBe(true);
   });
@@ -1114,7 +1114,23 @@ describe("adding a model from Hugging Face", () => {
     }
     expect(card(name).queryByText("Best for your phone")).toBeNull();
     press(name, /^Download/);
-    await waitFor(() => expect(api.downloadModel).toHaveBeenCalledWith(user.id));
+    await waitFor(() => expect(api.downloadModel).toHaveBeenCalledWith(user.id, false));
+  });
+
+  it.each([
+    ["the listed model", "From the list", true],
+    ["the previewed model", "sherpa-onnx-nemo-parakeet-tdt-0.6b-v3-int8", false],
+  ])("downloads %s when a refreshed list has the id of the preview", async (_, name, inCatalog) => {
+    const phone = await openForm();
+    vi.mocked(api.checkHfModel).mockResolvedValue({ preview });
+    checkLink(LINK);
+    await screen.findByRole("article", { name: preview.model.name });
+    phone.models = [...phone.models, { ...user, name: "From the list", inCatalog: true }];
+    vi.mocked(api.refreshCatalog).mockResolvedValue(undefined);
+    fireEvent.click(screen.getByRole("button", { name: "Refresh" }));
+    await screen.findByRole("article", { name: "From the list" });
+    press(name, /^Download/);
+    await waitFor(() => expect(api.downloadModel).toHaveBeenCalledExactlyOnceWith(user.id, inCatalog));
   });
 
   it.each([
@@ -1170,7 +1186,7 @@ describe("adding a model from Hugging Face", () => {
     expect(screen.getByRole("article", { name: "kokoro-int8" })).toBeTruthy();
     expect(screen.queryByText(/This is a voice/)).toBeNull();
     press("kokoro-int8", /^Download/);
-    await waitFor(() => expect(api.downloadModel).toHaveBeenCalledWith("hf-kokoro"));
+    await waitFor(() => expect(api.downloadModel).toHaveBeenCalledWith("hf-kokoro", false));
   });
 
   it("explains an app failure during the check", async () => {

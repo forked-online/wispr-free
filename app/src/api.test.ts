@@ -143,7 +143,7 @@ describe("typed model API", () => {
   it("uses the Tauri command names and arguments", async () => {
     vi.mocked(invoke).mockResolvedValue([]);
     await listModels();
-    await downloadModel("moonshine-tiny-en-v2");
+    await downloadModel("moonshine-tiny-en-v2", true);
     await cancelDownload();
     await activateModel("moonshine-tiny-en-v2");
     await deleteModel("moonshine-tiny-en-v2");
@@ -151,6 +151,12 @@ describe("typed model API", () => {
     expect(vi.mocked(invoke).mock.calls.map(([command]) => command)).toEqual([
       "list_models", "download_model", "cancel_download", "activate_model", "delete_model", "storage_used",
     ]);
+  });
+
+  it.each([true, false])("says whether the model to download is the listed one (%s)", async (inCatalog) => {
+    vi.mocked(invoke).mockResolvedValue(null);
+    await downloadModel("hf-voice", inCatalog);
+    expect(invoke).toHaveBeenCalledExactlyOnceWith("download_model", { id: "hf-voice", inCatalog });
   });
 
   it("checks a Hugging Face link with the link as its argument", async () => {
