@@ -44,6 +44,22 @@ const MODELS_BY_ID: Record<ModelKind, Map<string, ModelInfo>> = { stt: new Map([
     name: "Many languages", exactName: "Omnilingual ASR 300M",
     description: "One model for many languages. A big download, still being tested on phones.",
   }],
+  ["tinyasr-en-es-it-pt", {
+    name: "TinyASR English", exactName: "TinyASR en-es-it-pt by Telegram",
+    description: "English, Spanish, Italian and Portuguese. A small download that finds the language itself. Still being tested on phones.",
+  }],
+  ["tinyasr-hi-mr-ur", {
+    name: "TinyASR Hindi", exactName: "TinyASR hi-mr-ur by Telegram",
+    description: "Hindi, Marathi and Urdu. A small download that finds the language itself. Still being tested on phones.",
+  }],
+  ["tinyasr-ta-te-kn-ml", {
+    name: "TinyASR South Indian", exactName: "TinyASR ta-te-kn-ml by Telegram",
+    description: "Tamil, Telugu, Kannada and Malayalam. A small download that finds the language itself. Still being tested on phones.",
+  }],
+  ["tinyasr-gu-bn-pa-si-or-as", {
+    name: "TinyASR Indic", exactName: "TinyASR gu-bn-pa-si-or-as by Telegram",
+    description: "Gujarati, Bengali, Punjabi, Sinhala, Odia and Assamese. A small download that finds the language itself. Still being tested on phones.",
+  }],
 ]), tts: new Map([
   ["supertonic-tts-int8", {
     name: "Supertonic", exactName: "Supertonic by Supertone",
@@ -148,6 +164,7 @@ const ENGINES: Record<string, string> = {
   "nemo-ctc": "NeMo CTC",
   "omnilingual-ctc": "Omnilingual CTC",
   whisper: "Whisper",
+  "tiny-asr": "TinyASR",
   supertonic: "Supertonic",
   kokoro: "Kokoro",
 };
@@ -232,7 +249,7 @@ const HF_PROBLEMS: Record<Exclude<HfProblem, "trainingWeights">, string> = {
   moonshineV1: "This looks like Moonshine v1. Moonshine v1 is not supported; try a Moonshine v2 model.",
   noEngine: "This repo holds no speech model we can run.",
   missingLexicon: "This voice needs an English lexicon file, and the repo has none. Look for a Kokoro repo with lexicon-us-en.txt.",
-  severalModels: "This repo holds several models; link to one folder.",
+  severalModels: "This repo holds several models; link to one folder, or to one .tzf.gz file.",
   tooLarge: "Its files are too large for the app (more than 2 GB).",
   offline: "We couldn’t reach Hugging Face. Check your internet connection, then try again.",
   alreadyAdded: "You already added this model. It’s in My models.",

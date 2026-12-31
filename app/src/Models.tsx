@@ -1,4 +1,4 @@
-import { useEffect, useRef, useState, type FormEvent, type ReactNode } from "react";
+import { useEffect, useId, useRef, useState, type FormEvent, type ReactNode } from "react";
 import { useAction, type Download } from "./actions";
 import {
   activateModel, checkHfModel, compareCancel, compareRecord, compareRun, deleteModel, keepScreenOn, refreshCatalog,
@@ -287,7 +287,7 @@ function ModelCard({ model, setup, download, refresh, ramAvailableBytes, childre
   const running = download.running?.id === model.id ? download.running : null;
   const downloaded = model.state === "ready" || model.state === "active";
   const speed = model.kind === "tts" ? voiceSpeed(model.measuredMs, model.measuredAudioMs) : null;
-  const titleId = `model-${model.id}`;
+  const titleId = useId();
 
   // The tapped button is about to disappear; without this the focus would jump to the page's top.
   const fromButton = (next: () => void) => () => {

@@ -277,7 +277,7 @@ describe("moving between screens", () => {
     await heading("Speech models");
     fireEvent.click(screen.getByRole("tab", { name: "Add a model" }));
     click("Download Balanced");
-    await waitFor(() => expect(api.downloadModel).toHaveBeenCalledWith(STANDARD));
+    await waitFor(() => expect(api.downloadModel).toHaveBeenCalledWith(STANDARD, true));
     click("Back");
     await heading("Ready to talk");
     await phone.progress({ id: STANDARD, doneBytes: 68245211, totalBytes: 136490421 });

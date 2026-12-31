@@ -25,6 +25,8 @@ const CATALOG_FILE: &str = "catalog.json";
 pub struct ModelView {
     id: String,
     kind: ModelKind,
+    /// The engine type, as in models.json.
+    engine: String,
     tier: Tier,
     status: Status,
     /// The display name for a model outside the bundled list.
@@ -77,6 +79,7 @@ pub struct ModelsState {
     catalog: Arc<Mutex<ModelManifest>>,
     downloads: Arc<DownloadSlot>,
     /// Entries checked from Hugging Face, kept until downloaded or the app quits.
+    /// Whoever holds both locks takes `catalog` first.
     pending: Arc<Mutex<HashMap<ModelId, ModelEntry>>>,
 }
 
@@ -276,6 +279,13 @@ fn size_bytes(entry: &ModelEntry) -> Option<u64> {
         .try_fold(0u64, |sum, file| sum.checked_add(file.size_bytes()))
 }
 
+/// The `type` of an engine in models.json.
+fn engine_type(entry: &ModelEntry) -> CoreResult<String> {
+    let engine = serde_json::to_value(entry.engine())
+        .map_err(|error| CoreError::InvalidManifest(error.to_string()))?;
+    Ok(engine["type"].as_str().unwrap_or_default().to_owned())
+}
+
 fn list_models_at(
     root: &std::path::Path,
     manifest: &ModelManifest,
@@ -336,6 +346,7 @@ fn list_models_at(
             Ok(ModelView {
                 id: entry.id().to_string(),
                 kind: entry.kind(),
+                engine: engine_type(own.unwrap_or(entry))?,
                 tier: entry.tier(),
                 status: entry.status(),
                 name: entry
@@ -434,13 +445,13 @@ pub enum HfCheck {
 }
 
 fn hf_preview(entry: &ModelEntry) -> CoreResult<HfPreview> {
-    let engine = serde_json::to_value(entry.engine())
-        .map_err(|error| CoreError::InvalidManifest(error.to_string()))?;
+    let engine = engine_type(entry)?;
     Ok(HfPreview {
         kind: entry.kind(),
         model: ModelView {
             id: entry.id().to_string(),
             kind: entry.kind(),
+            engine: engine.clone(),
             tier: entry.tier(),
             status: entry.status(),
             name: entry.name().map(str::to_owned),
@@ -461,7 +472,7 @@ fn hf_preview(entry: &ModelEntry) -> CoreResult<HfPreview> {
             .strip_suffix(" on Hugging Face")
             .unwrap_or(entry.attribution())
             .to_owned(),
-        engine: engine["type"].as_str().unwrap_or_default().to_owned(),
+        engine,
         files: entry
             .files()
             .iter()
@@ -476,19 +487,36 @@ fn hf_preview(entry: &ModelEntry) -> CoreResult<HfPreview> {
 /// Checks `link` and keeps the entry for `download_model`. A refusal is an answer, not an error.
 fn check_hf_model_at(
     root: &std::path::Path,
-    manifest: &ModelManifest,
+    catalog: &Mutex<ModelManifest>,
     pending: &Mutex<HashMap<ModelId, ModelEntry>>,
     link: &str,
-    check: impl FnOnce(&str, &dyn Fn(&ModelId) -> bool) -> Result<ModelEntry, Problem>,
+    check: impl FnOnce(&str, &[ModelEntry]) -> Result<ModelEntry, Problem>,
 ) -> CoreResult<HfCheck> {
     let store = ModelStore::new(root);
-    let installed = |id: &ModelId| {
-        store.entry(manifest, id).is_some() || manifest.models().iter().any(|m| m.id() == id)
+    let installed = |manifest: &ModelManifest| -> Vec<ModelEntry> {
+        let ids = store.installed(manifest);
+        ids.iter()
+            .filter_map(|id| store.entry(manifest, id))
+            .collect()
     };
-    match check(link, &installed) {
+    // Not under the locks: this asks the network, and other checks, downloads and a refresh of
+    // the list go on.
+    let snapshot = lock(catalog).clone();
+    let checked = check(link, &installed(&snapshot));
+    // Both are held until the entry is pending, so no other model can get its id in between.
+    let manifest = lock(catalog);
+    let mut pending = lock(pending);
+    let reserved = checked.and_then(|entry| {
+        // Read again, because any of those may have ended meanwhile. A download leaves `pending`
+        // only once it is installed, so under the lock no model is missed.
+        let mut reserved = manifest.models().to_vec();
+        reserved.extend(pending.values().cloned());
+        huggingface::reserve(entry, &installed(&manifest), &reserved)
+    });
+    match reserved {
         Ok(entry) => {
             let preview = Box::new(hf_preview(&entry)?);
-            lock(pending).insert(entry.id().clone(), entry);
+            pending.insert(entry.id().clone(), entry);
             Ok(HfCheck::Ready { preview })
         }
         Err(problem) => {
@@ -500,32 +528,29 @@ fn check_hf_model_at(
     }
 }
 
-/// A listed model, or one checked from Hugging Face since the app started.
+/// The model of the card the user tapped: a listed one, or one checked from Hugging Face since
+/// the app started. A refreshed list can bring a model with the id of a checked one, so the id
+/// alone doesn't tell, and neither ever stands in for the other.
 fn requested_entry(
     manifest: &ModelManifest,
     pending: &Mutex<HashMap<ModelId, ModelEntry>>,
     raw: &str,
+    in_catalog: bool,
 ) -> ApiResult<ModelEntry> {
-    let listed = manifest
-        .models()
-        .iter()
-        .find(|entry| entry.id().as_str() == raw);
-    listed
-        .cloned()
-        .or_else(|| {
-            lock(pending)
-                .values()
-                .find(|entry| entry.id().as_str() == raw)
-                .cloned()
-        })
-        .ok_or_else(|| ApiError {
-            kind: ErrorKind::UnknownModel,
-            message: "the model is neither listed nor checked".into(),
-        })
+    let has_id = |entry: &&ModelEntry| entry.id().as_str() == raw;
+    let entry = if in_catalog {
+        manifest.models().iter().find(has_id).cloned()
+    } else {
+        lock(pending).values().find(has_id).cloned()
+    };
+    entry.ok_or_else(|| ApiError {
+        kind: ErrorKind::UnknownModel,
+        message: "the model is neither listed nor checked".into(),
+    })
 }
 
-/// Like `download_and_activate`, for an entry that may come from Hugging Face; a downloaded
-/// entry is no longer pending.
+/// Like `download_and_activate`, for an entry that may come from Hugging Face. Nothing with its
+/// id is pending any more, also not another model: that one would be downloaded over this one.
 fn download_entry_and_activate<F>(
     store: &ModelStore,
     manifest: &ModelManifest,
@@ -544,9 +569,9 @@ where
 /// Only when the user taps Check: asks Hugging Face about the link.
 #[tauri::command]
 pub async fn check_hf_model(state: State<'_, ModelsState>, link: String) -> ApiResult<HfCheck> {
-    let (root, manifest) = (state.root.clone(), state.catalog());
+    let (root, catalog) = (state.root.clone(), state.catalog.clone());
     let pending = state.pending.clone();
-    blocking(move || check_hf_model_at(&root, &manifest, &pending, &link, huggingface::check)).await
+    blocking(move || check_hf_model_at(&root, &catalog, &pending, &link, huggingface::check)).await
 }
 
 #[tauri::command]
@@ -615,14 +640,16 @@ impl Drop for DownloadLease {
 }
 
 /// Returns when the download has finished; "download-progress" events arrive meanwhile.
+/// `in_catalog` is that of the `ModelView` the user tapped.
 #[tauri::command]
 pub async fn download_model(
     app: AppHandle,
     state: State<'_, ModelsState>,
     id: String,
+    in_catalog: bool,
 ) -> ApiResult<()> {
     let manifest = state.catalog();
-    let entry = requested_entry(&manifest, &state.pending, &id)?;
+    let entry = requested_entry(&manifest, &state.pending, &id, in_catalog)?;
     let id = entry.id().clone();
     let pending = state.pending.clone();
     let store = ModelStore::new(&state.root);
@@ -1602,21 +1629,181 @@ mod tests {
         }).to_string()).expect("user entry")
     }
 
+    /// `hf_entry` from another owner's repo of the same name, so with the same id.
+    fn other_hf_entry() -> ModelEntry {
+        let json = hf_entry(b"data").to_json().expect("json");
+        ModelEntry::parse(&json.replace("o/user-model", "p/user-model")).expect("other entry")
+    }
+
+    fn preview_id(checked: &HfCheck) -> String {
+        let json = serde_json::to_value(checked).expect("json");
+        json["preview"]["model"]["id"]
+            .as_str()
+            .expect("a preview")
+            .to_owned()
+    }
+
+    #[test]
+    fn two_overlapping_checks_never_get_one_id() {
+        let root = tempfile::tempdir().expect("temp dir");
+        let manifest = small_manifest();
+        let catalog = Mutex::new(manifest.clone());
+        let pending = Mutex::new(HashMap::new());
+        let mut fast = None;
+        // The slow check has started when the fast one runs from start to end.
+        let slow = check_hf_model_at(root.path(), &catalog, &pending, "o/user-model", |_, _| {
+            fast = Some(
+                check_hf_model_at(root.path(), &catalog, &pending, "p/user-model", |_, _| {
+                    Ok(other_hf_entry())
+                })
+                .expect("fast check"),
+            );
+            Ok(hf_entry(b"data"))
+        })
+        .expect("slow check");
+        let fast = preview_id(&fast.expect("fast check"));
+        let slow = preview_id(&slow);
+        assert_eq!(lock(&pending).len(), 2, "neither overwrote the other");
+        for (id, owner) in [(fast, "p"), (slow, "o")] {
+            let entry = requested_entry(&manifest, &pending, &id, false).expect("pending entry");
+            assert_eq!(entry.id().as_str(), id);
+            let repo = format!("https://huggingface.co/{owner}/user-model/");
+            assert!(entry.files()[0].url().as_str().starts_with(&repo), "{id}");
+        }
+    }
+
+    /// `small_manifest`, newer, with one more model that has the id of `hf_entry`.
+    fn list_with_the_id_of_hf_entry() -> String {
+        let mut list: serde_json::Value =
+            serde_json::from_str(&small_manifest().to_json().expect("json")).expect("value");
+        list["revision"] = 9.into();
+        let models = list["models"].as_array_mut().expect("models");
+        let mut taken = models[1].clone();
+        taken["id"] = "hf-user-model".into();
+        taken["recommend_min_ram_bytes"] = serde_json::Value::Null;
+        models.push(taken);
+        list.to_string()
+    }
+
+    #[test]
+    fn a_list_refreshed_during_a_check_keeps_its_ids() {
+        let root = tempfile::tempdir().expect("temp dir");
+        let cache = root.path().join(CATALOG_FILE);
+        let catalog = Mutex::new(small_manifest());
+        let pending = Mutex::new(HashMap::new());
+        let checked = check_hf_model_at(root.path(), &catalog, &pending, "o/user-model", |_, _| {
+            refresh_catalog_at(&catalog, &cache, || Ok(list_with_the_id_of_hf_entry()))
+                .expect("refresh");
+            Ok(hf_entry(b"data"))
+        })
+        .expect("check");
+        let id = preview_id(&checked);
+        assert_eq!(id, "hf-user-model-2");
+        let live = lock(&catalog).clone();
+        let previewed = requested_entry(&live, &pending, &id, false).expect("previewed");
+        assert_eq!(previewed.files(), hf_entry(b"data").files());
+        let listed = requested_entry(&live, &pending, "hf-user-model", true).expect("listed");
+        assert_eq!(Some(&listed), live.models().last());
+    }
+
+    #[test]
+    fn after_a_late_refresh_the_listed_and_the_previewed_model_stay_apart() {
+        let root = tempfile::tempdir().expect("temp dir");
+        let cache = root.path().join(CATALOG_FILE);
+        let catalog = Mutex::new(small_manifest());
+        let pending = Mutex::new(HashMap::new());
+        let checked = check_hf_model_at(root.path(), &catalog, &pending, "o/user-model", |_, _| {
+            Ok(hf_entry(b"data"))
+        })
+        .expect("check");
+        refresh_catalog_at(&catalog, &cache, || Ok(list_with_the_id_of_hf_entry()))
+            .expect("refresh");
+        let live = lock(&catalog).clone();
+        assert_eq!(live.models().len(), 3, "the list has the id too");
+        let id = preview_id(&checked);
+        let previewed = requested_entry(&live, &pending, &id, false).expect("previewed");
+        assert_eq!(previewed, hf_entry(b"data"));
+        let listed = requested_entry(&live, &pending, &id, true).expect("listed");
+        assert_eq!(Some(&listed), live.models().last());
+    }
+
+    #[test]
+    fn a_requested_model_is_never_looked_up_in_the_other_place() {
+        let manifest = small_manifest();
+        let entry = hf_entry(b"data");
+        let pending = Mutex::new(HashMap::from([(entry.id().clone(), entry)]));
+        for (id, in_catalog) in [("hf-user-model", true), ("small-lite", false)] {
+            let missing = requested_entry(&manifest, &pending, id, in_catalog);
+            assert_eq!(missing.expect_err(id).kind, ErrorKind::UnknownModel, "{id}");
+        }
+    }
+
+    #[test]
+    fn overlapping_checks_of_one_model_keep_one_entry() {
+        let root = tempfile::tempdir().expect("temp dir");
+        let manifest = small_manifest();
+        let catalog = Mutex::new(manifest.clone());
+        let pending = Mutex::new(HashMap::new());
+        let slow = check_hf_model_at(root.path(), &catalog, &pending, "x", |_, _| {
+            check_hf_model_at(root.path(), &catalog, &pending, "x", |_, _| {
+                Ok(hf_entry(b"data"))
+            })
+            .expect("fast check");
+            Ok(hf_entry(b"data"))
+        })
+        .expect("slow check");
+        assert_eq!(preview_id(&slow), "hf-user-model");
+        assert_eq!(lock(&pending).len(), 1);
+    }
+
+    #[test]
+    fn a_model_installed_while_it_is_checked_again_is_already_added() {
+        let root = tempfile::tempdir().expect("temp dir");
+        let manifest = small_manifest();
+        let catalog = Mutex::new(manifest.clone());
+        let pending = Mutex::new(HashMap::new());
+        let store = ModelStore::new(root.path());
+        let entry = hf_entry(b"data");
+        let checked = check_hf_model_at(root.path(), &catalog, &pending, "x", |_, _| {
+            download_entry_and_activate(
+                &store,
+                &manifest,
+                &pending,
+                &entry,
+                |entry, models_dir| {
+                    download::download_with_opener(
+                        entry,
+                        models_dir,
+                        &mut |_, _| {},
+                        &|| false,
+                        |_| Ok((Box::new(&b"data"[..]) as Box<dyn std::io::Read>, Some(4))),
+                    )
+                },
+            )
+            .expect("download");
+            Ok(hf_entry(b"data"))
+        })
+        .expect("check");
+        let json = serde_json::to_value(&checked).expect("json");
+        assert_eq!(json["problem"], "alreadyAdded");
+        assert!(lock(&pending).is_empty());
+    }
+
     #[test]
     fn a_checked_model_downloads_through_the_download_path_and_is_a_user_model() {
         let root = tempfile::tempdir().expect("temp dir");
         let manifest = small_manifest();
+        let catalog = Mutex::new(manifest.clone());
         let pending = Mutex::new(HashMap::new());
         let checked = check_hf_model_at(
             root.path(),
-            &manifest,
+            &catalog,
             &pending,
             "o/user-model",
             |link, installed| {
                 assert_eq!(link, "o/user-model");
-                let entry = hf_entry(b"data");
-                assert!(!installed(entry.id()));
-                Ok(entry)
+                assert_eq!(installed, []);
+                Ok(hf_entry(b"data"))
             },
         )
         .expect("check");
@@ -1633,7 +1820,8 @@ mod tests {
             serde_json::json!([{"name":"model.onnx","sizeBytes":4},{"name":"tokens.txt","sizeBytes":4}])
         );
 
-        let entry = requested_entry(&manifest, &pending, "hf-user-model").expect("pending entry");
+        let entry =
+            requested_entry(&manifest, &pending, "hf-user-model", false).expect("pending entry");
         let store = ModelStore::new(root.path());
         download_entry_and_activate(&store, &manifest, &pending, &entry, |entry, models_dir| {
             download::download_with_opener(entry, models_dir, &mut |_, _| {}, &|| false, |_| {
@@ -1671,13 +1859,11 @@ mod tests {
         );
         let again = check_hf_model_at(
             root.path(),
-            &manifest,
+            &state.catalog,
             &state.pending,
             "o/user-model",
             |_, installed| {
-                assert!(installed(
-                    &ModelId::try_from("hf-user-model".to_owned()).expect("id")
-                ));
+                assert!(installed.contains(&entry));
                 Err(Problem::AlreadyAdded)
             },
         )
@@ -1692,8 +1878,9 @@ mod tests {
     fn a_refused_link_keeps_nothing_and_unknown_ids_stay_unknown() {
         let root = tempfile::tempdir().expect("temp dir");
         let manifest = small_manifest();
+        let catalog = Mutex::new(manifest.clone());
         let pending = Mutex::new(HashMap::new());
-        let refused = check_hf_model_at(root.path(), &manifest, &pending, "x", |_, _| {
+        let refused = check_hf_model_at(root.path(), &catalog, &pending, "x", |_, _| {
             Err(Problem::MoonshineV1)
         })
         .expect("check");
@@ -1705,13 +1892,13 @@ mod tests {
         );
         assert!(lock(&pending).is_empty());
         assert_eq!(
-            requested_entry(&manifest, &pending, "hf-user-model")
+            requested_entry(&manifest, &pending, "hf-user-model", false)
                 .expect_err("not checked")
                 .kind,
             ErrorKind::UnknownModel
         );
         assert_eq!(
-            requested_entry(&manifest, &pending, "small-lite")
+            requested_entry(&manifest, &pending, "small-lite", true)
                 .expect("listed")
                 .id()
                 .as_str(),

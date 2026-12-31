@@ -14,7 +14,7 @@ model-tests = []
 bindgen = ["uniffi/cli"]
 
 [dependencies]
-wispr-core = { path = "../wispr-core", features = ["sherpa"] }
+wispr-core = { path = "../wispr-core", features = ["sherpa", "tinyasr"] }
 uniffi = "0.33"
 thiserror.workspace = true
 

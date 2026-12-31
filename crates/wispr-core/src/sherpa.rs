@@ -92,6 +92,7 @@ fn build_config(
         Engine::Supertonic { .. } | Engine::Kokoro { .. } => {
             return Err(CoreError::WrongModelKind);
         }
+        Engine::TinyAsr { .. } => return Err(not_sherpa()),
     };
     config.model_config.tokens = Some(model_path(dir, tokens)?);
     config.model_config.num_threads = i32::from(threads.get());
@@ -144,8 +145,13 @@ fn build_config(
         Engine::Supertonic { .. } | Engine::Kokoro { .. } => {
             return Err(CoreError::WrongModelKind);
         }
+        Engine::TinyAsr { .. } => return Err(not_sherpa()),
     }
     Ok(config)
+}
+
+fn not_sherpa() -> CoreError {
+    CoreError::Transcription("TinyASR models do not run in sherpa-onnx".into())
 }
 
 /// The entry's one language when its primary subtag is a 2-letter code, else "" (auto-detect).
@@ -292,6 +298,19 @@ mod tests {
         assert_eq!(config.model_config.num_threads, 1);
         assert_eq!(config.model_config.provider.as_deref(), Some("cpu"));
         assert!(!config.model_config.debug);
+    }
+
+    #[test]
+    fn a_tinyasr_model_is_refused_before_native_load() {
+        let engine = Engine::TinyAsr {
+            model: file_name("fr-de.tzf.gz"),
+            vad: file_name("silero_vad.onnx.gz"),
+            lid: None,
+        };
+        assert!(matches!(
+            build_config(Path::new("/models/x"), &engine, &[], NonZeroU8::MIN),
+            Err(CoreError::Transcription(message)) if message.contains("TinyASR")
+        ));
     }
 
     fn whisper_config(languages: &[&str]) -> OfflineRecognizerConfig {

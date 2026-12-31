@@ -5,12 +5,16 @@ use std::sync::{Arc, Mutex};
 use thiserror::Error;
 use wispr_core::audio::AudioBuffer;
 use wispr_core::insertion as core_insertion;
-use wispr_core::manifest::{ModelEntry, ModelId, ModelKind, ModelManifest, Status};
+use wispr_core::manifest::{
+    Engine as EngineSpec, ModelEntry, ModelId, ModelKind, ModelManifest, Status,
+};
 use wispr_core::profiles::{AiSettings as CoreAiSettings, Profile as CoreProfile, ProfileStore};
 use wispr_core::rewrite as core_rewrite;
+use wispr_core::sherpa::SherpaTranscriber;
 use wispr_core::sherpa_tts::{f32_to_pcm16_le, SherpaTts, TtsSynthesizer};
 use wispr_core::store::ModelStore;
-use wispr_core::transcribe::Session;
+use wispr_core::tinyasr_stt::TinyAsrTranscriber;
+use wispr_core::transcribe::{Session, Transcriber};
 use wispr_core::tts_prefs::{
     TtsSettings as CoreTtsSettings, TtsSettingsPatch as CoreTtsSettingsPatch, TtsSettingsStore,
 };
@@ -562,7 +566,7 @@ pub fn tts_model_speakers(root: String, id: String) -> Vec<TtsSpeaker> {
 #[derive(uniffi::Object)]
 pub struct Engine {
     model_id: String,
-    session: Mutex<Session<wispr_core::sherpa::SherpaTranscriber>>,
+    session: Mutex<Session<Box<dyn Transcriber>>>,
 }
 
 #[uniffi::export]
@@ -604,9 +608,14 @@ impl Engine {
 
 impl Engine {
     fn open(store: &ModelStore, entry: &ModelEntry) -> std::result::Result<Arc<Self>, BindError> {
-        let transcriber =
-            wispr_core::sherpa::SherpaTranscriber::load(store, entry, engine_threads())
-                .map_err(map_error)?;
+        let threads = engine_threads();
+        let transcriber: Box<dyn Transcriber> = match entry.engine() {
+            EngineSpec::TinyAsr { .. } => {
+                Box::new(TinyAsrTranscriber::load(store, entry, threads).map_err(map_error)?)
+            }
+            // It refuses a voice.
+            _ => Box::new(SherpaTranscriber::load(store, entry, threads).map_err(map_error)?),
+        };
         Ok(Arc::new(Self {
             model_id: entry.id().to_string(),
             session: Mutex::new(Session::new(transcriber)),

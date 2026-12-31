@@ -93,6 +93,13 @@ pub enum Engine {
         tokens: SafeFileName,
         lexicon: SafeFileName,
     },
+    /// Telegram's TinyASR. Without `lid` the recognizer tries each language itself.
+    TinyAsr {
+        model: SafeFileName,
+        vad: SafeFileName,
+        #[serde(skip_serializing_if = "Option::is_none")]
+        lid: Option<SafeFileName>,
+    },
 }
 
 impl Engine {
@@ -103,7 +110,8 @@ impl Engine {
             | Self::MoonshineV2 { .. }
             | Self::NemoCtc { .. }
             | Self::OmnilingualCtc { .. }
-            | Self::Whisper { .. } => ModelKind::Stt,
+            | Self::Whisper { .. }
+            | Self::TinyAsr { .. } => ModelKind::Stt,
             Self::Supertonic { .. } | Self::Kokoro { .. } => ModelKind::Tts,
         }
     }
@@ -268,6 +276,9 @@ impl ModelEntry {
     }
     pub fn id(&self) -> &ModelId {
         &self.id
+    }
+    pub(crate) fn with_id(self, id: ModelId) -> Self {
+        Self { id, ..self }
     }
     pub fn tier(&self) -> Tier {
         self.tier
@@ -477,6 +488,12 @@ enum RawEngine {
         voices: String,
         tokens: String,
         lexicon: String,
+    },
+    TinyAsr {
+        model: String,
+        vad: String,
+        #[serde(default)]
+        lid: Option<String>,
     },
 }
 #[derive(Deserialize)]
@@ -689,6 +706,11 @@ fn validate_entry(entry: RawEntry) -> Result<ModelEntry> {
             tokens: SafeFileName::try_from(tokens)?,
             lexicon: SafeFileName::try_from(lexicon)?,
         },
+        RawEngine::TinyAsr { model, vad, lid } => Engine::TinyAsr {
+            model: SafeFileName::try_from(model)?,
+            vad: SafeFileName::try_from(vad)?,
+            lid: lid.map(SafeFileName::try_from).transpose()?,
+        },
     };
     let roles: Vec<&SafeFileName> = match &engine {
         Engine::NemoTransducer {
@@ -733,6 +755,7 @@ fn validate_entry(entry: RawEntry) -> Result<ModelEntry> {
             tokens,
             lexicon,
         } => vec![model, voices, tokens, lexicon],
+        Engine::TinyAsr { model, vad, lid } => [model, vad].into_iter().chain(lid).collect(),
     };
     if roles.iter().any(|role| !names.contains(role.as_str())) {
         return Err(invalid(

@@ -74,7 +74,7 @@ export function useDownload(refresh: () => Promise<void>) {
       stopListening = await onDownloadProgress(({ id, doneBytes, totalBytes }) =>
         setRunning((now) => (now?.id === id ? { ...now, doneBytes, totalBytes } : now)),
       );
-      await downloadModel(model.id);
+      await downloadModel(model.id, model.inCatalog);
     } catch (reason: unknown) {
       const error = toApiError(reason);
       if (error.kind !== "cancelled") console.error(error);

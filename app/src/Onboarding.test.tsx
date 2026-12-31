@@ -91,7 +91,7 @@ describe("onboarding", () => {
     expect((screen.getByRole("radio", { name: /Light/ }) as HTMLInputElement).checked).toBe(true);
     expect(screen.queryByRole("button", { name: "Continue" })).toBeNull();
     click("Download Light (44 MB)");
-    await waitFor(() => expect(api.downloadModel).toHaveBeenCalledWith(LITE));
+    await waitFor(() => expect(api.downloadModel).toHaveBeenCalledWith(LITE, true));
     await phone.progress({ id: LITE, doneBytes: 25, totalBytes: 100 });
     expect((screen.getByRole("progressbar", { name: "Downloading Light" }) as HTMLProgressElement).value).toBe(25);
     phone.setState(LITE, "active");
@@ -106,7 +106,7 @@ describe("onboarding", () => {
     phone.models = [...phone.models].reverse();
     render(<App />);
     await heading("Pick a speech model");
-    expect(screen.getAllByRole("radio")).toHaveLength(6);
+    expect(screen.getAllByRole("radio")).toHaveLength(10);
     expect(screen.queryByText(/Supertonic|Kokoro/)).toBeNull();
     expect((screen.getByRole("radio", { name: /Light/ }) as HTMLInputElement).checked).toBe(true);
     expect(screen.queryByRole("button", { name: "Continue" })).toBeNull();
@@ -118,7 +118,7 @@ describe("onboarding", () => {
     await heading("Pick a speech model");
     fireEvent.click(screen.getByRole("radio", { name: /Balanced/ }));
     click("Download Balanced (136 MB)");
-    await waitFor(() => expect(api.downloadModel).toHaveBeenCalledWith(STANDARD));
+    await waitFor(() => expect(api.downloadModel).toHaveBeenCalledWith(STANDARD, true));
     click("Cancel download");
     expect(api.cancelDownload).toHaveBeenCalled();
     await phone.failDownload("cancelled");

@@ -241,7 +241,8 @@ fn build_tts_config(dir: &Path, engine: &Engine, threads: NonZeroU8) -> Result<O
         | Engine::MoonshineV2 { .. }
         | Engine::NemoCtc { .. }
         | Engine::OmnilingualCtc { .. }
-        | Engine::Whisper { .. } => return Err(CoreError::WrongModelKind),
+        | Engine::Whisper { .. }
+        | Engine::TinyAsr { .. } => return Err(CoreError::WrongModelKind),
     }
     Ok(OfflineTtsConfig {
         model,

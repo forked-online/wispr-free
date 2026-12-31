@@ -62,7 +62,7 @@ describe("compact Models screen", () => {
     expect(row.open).toBe(false);
     fireEvent.click(row.querySelector("summary")!);
     press("Balanced", /Download/);
-    await waitFor(() => expect(api.downloadModel).toHaveBeenCalledWith(STANDARD));
+    await waitFor(() => expect(api.downloadModel).toHaveBeenCalledWith(STANDARD, true));
     await phone.progress({ id: STANDARD, doneBytes: 50, totalBytes: 100 });
     expect(row.open).toBe(true);
     expect(row.querySelector("summary")?.textContent).toContain("50% downloaded");
@@ -107,16 +107,16 @@ describe("the model library", () => {
     const shown = () => screen.getAllByRole("article").map((article) => within(article).getByRole("heading").textContent);
     const filter = within(screen.getByRole("group", { name: "Language" }));
     expect(filter.getByRole("button", { name: "All languages" }).getAttribute("aria-pressed")).toBe("true");
-    expect(shown()).toHaveLength(6);
+    expect(shown()).toHaveLength(10);
     fireEvent.click(filter.getByRole("button", { name: "Hindi" }));
     expect(filter.getByRole("button", { name: "Hindi" }).getAttribute("aria-pressed")).toBe("true");
-    expect(shown()).toEqual(["Hindi", "Many languages"]);
+    expect(shown()).toEqual(["Hindi", "Many languages", "TinyASR Hindi"]);
     fireEvent.click(filter.getByRole("button", { name: "Tamil" }));
-    expect(shown()).toEqual(["Tamil", "Many languages"]);
+    expect(shown()).toEqual(["Tamil", "Many languages", "TinyASR South Indian"]);
     fireEvent.click(filter.getByRole("button", { name: "English" }));
-    expect(shown()).toEqual(["Most accurate", "Balanced", "Light", "Many languages"]);
+    expect(shown()).toEqual(["Most accurate", "Balanced", "Light", "Many languages", "TinyASR English"]);
     fireEvent.click(filter.getByRole("button", { name: "All languages" }));
-    expect(shown()).toHaveLength(6);
+    expect(shown()).toHaveLength(10);
   });
 
   it("asks before deleting the active model and does not switch to another", async () => {
@@ -180,7 +180,7 @@ describe("the model library", () => {
   it("shows progress and allows only one download at a time", async () => {
     const phone = await openModels();
     press("Balanced", /Download/);
-    await waitFor(() => expect(api.downloadModel).toHaveBeenCalledWith(STANDARD));
+    await waitFor(() => expect(api.downloadModel).toHaveBeenCalledWith(STANDARD, true));
     expect(api.keepScreenOn).toHaveBeenCalledWith(true);
     await phone.progress({ id: STANDARD, doneBytes: 34122605, totalBytes: 136490421 });
     expect((card("Balanced").getByRole("progressbar") as HTMLProgressElement).value).toBe(34122605);
@@ -251,7 +251,7 @@ describe("the model library", () => {
   it("downloads when the free space is unknown", async () => {
     await openModels({ [LITE]: "active" }, { freeBytes: null });
     press("Most accurate", /Download/);
-    await waitFor(() => expect(api.downloadModel).toHaveBeenCalledWith(HIGH));
+    await waitFor(() => expect(api.downloadModel).toHaveBeenCalledWith(HIGH, true));
   });
 
   it("switches to another model", async () => {
@@ -345,7 +345,7 @@ describe("the model tabs", () => {
     fireEvent.click(screen.getByRole("button", { name: "Refresh" }));
     expect(await screen.findByText(/Couldn’t refresh/)).toBeTruthy();
     expect(api.refreshCatalog).toHaveBeenCalledTimes(2);
-    expect(headings()).toHaveLength(6);
+    expect(headings()).toHaveLength(10);
   });
 });
 
@@ -952,7 +952,7 @@ describe("speech to text and text to speech", () => {
   it("starts with speech to text and shows only the chosen kind", async () => {
     await openModels({ [LITE]: "active", [VOICE]: "active", [KOKORO]: "ready" });
     expect(kind("Speech to text").getAttribute("aria-pressed")).toBe("true");
-    expect(headings()).toHaveLength(6);
+    expect(headings()).toHaveLength(10);
     showVoices();
     expect(kind("Speech to text").getAttribute("aria-pressed")).toBe("false");
     expect(kind("Text to speech").getAttribute("aria-pressed")).toBe("true");
@@ -983,7 +983,7 @@ describe("speech to text and text to speech", () => {
     expect(headings()).toHaveLength(3);
     expect(screen.queryByRole("group", { name: "Language" })).toBeNull();
     fireEvent.click(kind("Speech to text"));
-    expect(headings()).toHaveLength(6);
+    expect(headings()).toHaveLength(10);
   });
 
   it("says what deleting the voice in use stops", async () => {
@@ -998,7 +998,7 @@ describe("speech to text and text to speech", () => {
     const phone = await openModels({ [LITE]: "active", [VOICE]: "active" });
     showVoices();
     press("Kokoro", /^Download/);
-    await waitFor(() => expect(api.downloadModel).toHaveBeenCalledWith(KOKORO));
+    await waitFor(() => expect(api.downloadModel).toHaveBeenCalledWith(KOKORO, true));
     await phone.failDownload("network");
     expect(card("Kokoro").getByText(/internet/).textContent).toContain("Supertonic still works");
   });
@@ -1006,7 +1006,7 @@ describe("speech to text and text to speech", () => {
   it("keeps the one download slot across both kinds", async () => {
     await openModels();
     press("Balanced", /Download/);
-    await waitFor(() => expect(api.downloadModel).toHaveBeenCalledWith(STANDARD));
+    await waitFor(() => expect(api.downloadModel).toHaveBeenCalledWith(STANDARD, true));
     showVoices();
     expect((card("Kokoro").getByRole("button") as HTMLButtonElement).disabled).toBe(true);
   });
@@ -1072,7 +1072,7 @@ describe("speech to text and text to speech", () => {
 
 describe("adding a model from Hugging Face", () => {
   const user: ModelView = {
-    id: "hf-sherpa-onnx-nemo-parakeet-tdt-0-6b-v3-int8", kind: "stt", tier: "standard", status: "testing",
+    id: "hf-sherpa-onnx-nemo-parakeet-tdt-0-6b-v3-int8", kind: "stt", engine: "nemo-transducer", tier: "standard", status: "testing",
     name: "sherpa-onnx-nemo-parakeet-tdt-0.6b-v3-int8", languages: ["und"], license: "unknown",
     attribution: "csukuangfj/sherpa-onnx-nemo-parakeet-tdt-0.6b-v3-int8 on Hugging Face",
     sizeBytes: 671607391, state: "notDownloaded", recommended: false, inCatalog: false,
@@ -1114,7 +1114,23 @@ describe("adding a model from Hugging Face", () => {
     }
     expect(card(name).queryByText("Best for your phone")).toBeNull();
     press(name, /^Download/);
-    await waitFor(() => expect(api.downloadModel).toHaveBeenCalledWith(user.id));
+    await waitFor(() => expect(api.downloadModel).toHaveBeenCalledWith(user.id, false));
+  });
+
+  it.each([
+    ["the listed model", "From the list", true],
+    ["the previewed model", "sherpa-onnx-nemo-parakeet-tdt-0.6b-v3-int8", false],
+  ])("downloads %s when a refreshed list has the id of the preview", async (_, name, inCatalog) => {
+    const phone = await openForm();
+    vi.mocked(api.checkHfModel).mockResolvedValue({ preview });
+    checkLink(LINK);
+    await screen.findByRole("article", { name: preview.model.name });
+    phone.models = [...phone.models, { ...user, name: "From the list", inCatalog: true }];
+    vi.mocked(api.refreshCatalog).mockResolvedValue(undefined);
+    fireEvent.click(screen.getByRole("button", { name: "Refresh" }));
+    await screen.findByRole("article", { name: "From the list" });
+    press(name, /^Download/);
+    await waitFor(() => expect(api.downloadModel).toHaveBeenCalledExactlyOnceWith(user.id, inCatalog));
   });
 
   it.each([
@@ -1125,7 +1141,7 @@ describe("adding a model from Hugging Face", () => {
     ["noEngine", /no speech model we can run/i],
     ["missingLexicon", /needs an English lexicon file/i],
     ["trainingWeights", /These are training weights, not a ready-to-run model.*Find models that work.*sherpa-onnx version/i],
-    ["severalModels", /several models; link to one folder/],
+    ["severalModels", /several models; link to one folder, or to one \.tzf\.gz file/],
     ["tooLarge", /too large/i],
     ["offline", /couldn’t reach Hugging Face/i],
     ["alreadyAdded", /already added/i],
@@ -1138,12 +1154,26 @@ describe("adding a model from Hugging Face", () => {
     expect(screen.queryByText("Added by you")).toBeNull();
   });
 
-  it("names the Whisper, Supertonic and Kokoro engines", () => {
-    expect(["whisper", "supertonic", "kokoro"].map(engineName)).toEqual(["Whisper", "Supertonic", "Kokoro"]);
+  it("says which languages each bundled TinyASR pack knows", () => {
+    for (const [id, languages] of [
+      ["tinyasr-en-es-it-pt", ["English", "Spanish", "Italian", "Portuguese"]],
+      ["tinyasr-hi-mr-ur", ["Hindi", "Marathi", "Urdu"]],
+      ["tinyasr-ta-te-kn-ml", ["Tamil", "Telugu", "Kannada", "Malayalam"]],
+      ["tinyasr-gu-bn-pa-si-or-as", ["Gujarati", "Bengali", "Punjabi", "Sinhala", "Odia", "Assamese"]],
+    ] as const) {
+      const { exactName, description } = modelInfo({ ...user, id, kind: "stt" });
+      expect(exactName).toContain("TinyASR");
+      for (const language of languages) expect(description).toContain(language);
+      expect(description).toContain("Still being tested on phones.");
+    }
+  });
+
+  it("names the Whisper, Supertonic, Kokoro and TinyASR engines", () => {
+    expect(["whisper", "supertonic", "kokoro", "tiny-asr"].map(engineName)).toEqual(["Whisper", "Supertonic", "Kokoro", "TinyASR"]);
   });
 
   it("previews a voice, and says so when it is not the kind being looked at", async () => {
-    const voice: ModelView = { ...user, id: "hf-kokoro", kind: "tts", name: "kokoro-int8", sizeBytes: 148e6 };
+    const voice: ModelView = { ...user, id: "hf-kokoro", kind: "tts", engine: "kokoro", name: "kokoro-int8", sizeBytes: 148e6 };
     await openForm();
     vi.mocked(api.checkHfModel).mockResolvedValue({
       preview: { ...preview, kind: "tts", model: voice, engine: "kokoro" },
@@ -1156,7 +1186,7 @@ describe("adding a model from Hugging Face", () => {
     expect(screen.getByRole("article", { name: "kokoro-int8" })).toBeTruthy();
     expect(screen.queryByText(/This is a voice/)).toBeNull();
     press("kokoro-int8", /^Download/);
-    await waitFor(() => expect(api.downloadModel).toHaveBeenCalledWith("hf-kokoro"));
+    await waitFor(() => expect(api.downloadModel).toHaveBeenCalledWith("hf-kokoro", false));
   });
 
   it("explains an app failure during the check", async () => {

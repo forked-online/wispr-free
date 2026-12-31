@@ -22,6 +22,10 @@ The app downloads these when the user asks for them. They are not in the APK.
 | supertonic-tts-int8 | OpenRAIL-M | Supertonic TTS by Supertone Inc. (https://huggingface.co/Supertone/supertonic), model weights under OpenRAIL-M, sample code under MIT, int8 ONNX packaged by k2-fsa/sherpa-onnx. | <https://huggingface.co/csukuangfj2/sherpa-onnx-supertonic-tts-int8-2026-03-06/tree/5dec5897b86e2b293790eedb5e1f561a3295651f> |
 | supertonic-3-tts-int8 | OpenRAIL-M | Supertonic 3 TTS by Supertone Inc. (https://huggingface.co/Supertone/supertonic-3), model weights under OpenRAIL-M, sample code under MIT, int8 ONNX packaged by k2-fsa/sherpa-onnx. | <https://huggingface.co/csukuangfj2/sherpa-onnx-supertonic-3-tts-int8-2026-05-11/tree/cca5a0e6c96e1d2c720986bf7e75fcc81dee3ae4> |
 | kokoro-int8-en-v1-0 | Apache-2.0 | Kokoro-82M by hexgrad, Apache-2.0 (https://huggingface.co/hexgrad/Kokoro-82M), converted to int8 ONNX with US English lexicon by k2-fsa/sherpa-onnx. | <https://huggingface.co/csukuangfj/kokoro-int8-multi-lang-v1_0/tree/d384ef19c482b7ada4a247f3441a652c9c3a7c87> |
+| tinyasr-en-es-it-pt | Apache-2.0 | TinyASR and tinylid by Telegram, Apache-2.0 (https://huggingface.co/TelegramMessenger/TinyASR). Speech detection: Silero VAD by the Silero Team, MIT (https://github.com/snakers4/silero-vad). | <https://huggingface.co/TelegramMessenger/TinyASR/tree/0b8ad96c026b90e3d47e20fa2b3d7b0c87a68239/models> |
+| tinyasr-hi-mr-ur | Apache-2.0 | TinyASR and tinylid by Telegram, Apache-2.0 (https://huggingface.co/TelegramMessenger/TinyASR). Speech detection: Silero VAD by the Silero Team, MIT (https://github.com/snakers4/silero-vad). | <https://huggingface.co/TelegramMessenger/TinyASR/tree/0b8ad96c026b90e3d47e20fa2b3d7b0c87a68239/models> |
+| tinyasr-ta-te-kn-ml | Apache-2.0 | TinyASR and tinylid by Telegram, Apache-2.0 (https://huggingface.co/TelegramMessenger/TinyASR). Speech detection: Silero VAD by the Silero Team, MIT (https://github.com/snakers4/silero-vad). | <https://huggingface.co/TelegramMessenger/TinyASR/tree/0b8ad96c026b90e3d47e20fa2b3d7b0c87a68239/models> |
+| tinyasr-gu-bn-pa-si-or-as | Apache-2.0 | TinyASR and tinylid by Telegram, Apache-2.0 (https://huggingface.co/TelegramMessenger/TinyASR). Speech detection: Silero VAD by the Silero Team, MIT (https://github.com/snakers4/silero-vad). | <https://huggingface.co/TelegramMessenger/TinyASR/tree/0b8ad96c026b90e3d47e20fa2b3d7b0c87a68239/models> |
 
 ## Native libraries (28)
 
@@ -130,10 +134,11 @@ The app downloads these when the user asks for them. They are not in the APK.
 | org.jetbrains:annotations | 23.0.0 | Apache-2.0 | <https://github.com/JetBrains/java-annotations> |
 | org.jspecify:jspecify | 1.0.0 | Apache-2.0 | <http://jspecify.org/> |
 
-## Rust crates (199)
+## Rust crates (205)
 
 | Package | Version | License | Source |
 |---|---|---|---|
+| adler2 | 2.0.1 | MIT (offered: 0BSD OR MIT OR Apache-2.0) | <https://github.com/oyvindln/adler2> |
 | aho-corasick | 1.1.5 | MIT (offered: Unlicense OR MIT) | <https://github.com/BurntSushi/aho-corasick> |
 | alloc-no-stdlib | 3.0.0 | BSD-3-Clause | <https://github.com/dropbox/rust-alloc-no-stdlib> |
 | alloc-stdlib | 0.3.0 | BSD-3-Clause | <https://github.com/dropbox/rust-alloc-no-stdlib> |
@@ -159,6 +164,7 @@ The app downloads these when the user asks for them. They are not in the APK.
 | const-oid | 0.10.3 | MIT (offered: Apache-2.0 OR MIT) | <https://github.com/RustCrypto/formats> |
 | cookie | 0.18.4 | MIT (offered: MIT OR Apache-2.0) | <https://github.com/SergioBenitez/cookie-rs> |
 | cpufeatures | 0.3.2 | MIT (offered: MIT OR Apache-2.0) | <https://github.com/RustCrypto/utils> |
+| crc32fast | 1.5.6 | MIT (offered: MIT OR Apache-2.0) | <https://github.com/srijs/rust-crc32fast> |
 | crossbeam-channel | 0.5.17 | MIT (offered: MIT OR Apache-2.0) | <https://github.com/crossbeam-rs/crossbeam> |
 | crossbeam-utils | 0.8.23 | MIT (offered: MIT OR Apache-2.0) | <https://github.com/crossbeam-rs/crossbeam> |
 | crypto-common | 0.2.2 | MIT (offered: MIT OR Apache-2.0) | <https://github.com/RustCrypto/traits> |
@@ -178,6 +184,7 @@ The app downloads these when the user asks for them. They are not in the APK.
 | erased-serde | 0.4.12 | MIT (offered: MIT OR Apache-2.0) | <https://github.com/dtolnay/erased-serde> |
 | errno | 0.3.15 | MIT (offered: MIT OR Apache-2.0) | <https://github.com/lambda-fairy/rust-errno> |
 | fastrand | 2.5.0 | MIT (offered: Apache-2.0 OR MIT) | <https://github.com/smol-rs/fastrand> |
+| flate2 | 1.1.11 | MIT (offered: MIT OR Apache-2.0) | <https://github.com/rust-lang/flate2-rs> |
 | fnv | 1.0.7 | MIT (offered: Apache-2.0 / MIT) | <https://github.com/servo/rust-fnv> |
 | foldhash | 0.2.0 | Zlib | <https://github.com/orlp/foldhash> |
 | form_urlencoded | 1.2.3 | MIT (offered: MIT OR Apache-2.0) | <https://github.com/servo/rust-url> |
@@ -225,6 +232,7 @@ The app downloads these when the user asks for them. They are not in the APK.
 | markup5ever | 0.40.0 | MIT (offered: MIT OR Apache-2.0) | <https://github.com/servo/html5ever> |
 | memchr | 2.8.4 | MIT (offered: Unlicense OR MIT) | <https://github.com/BurntSushi/memchr> |
 | mime | 0.3.18 | MIT (offered: MIT OR Apache-2.0) | <https://github.com/hyperium/mime> |
+| miniz_oxide | 0.9.1 | MIT (offered: MIT OR Zlib OR Apache-2.0) | <https://github.com/Frommi/miniz_oxide/tree/master/miniz_oxide> |
 | mio | 1.2.6 | MIT | <https://github.com/tokio-rs/mio> |
 | ndk | 0.9.0 | Apache-2.0 (offered: MIT OR Apache-2.0) | <https://github.com/rust-mobile/ndk> |
 | ndk-context | 0.1.1 | Apache-2.0 (offered: MIT OR Apache-2.0) | <https://github.com/rust-windowing/android-ndk-rs> |
@@ -270,6 +278,7 @@ The app downloads these when the user asks for them. They are not in the APK.
 | sha2 | 0.11.3 | MIT (offered: MIT OR Apache-2.0) | <https://github.com/RustCrypto/hashes> |
 | sherpa-onnx | 2.0.4 | Apache-2.0 | <https://github.com/k2-fsa/sherpa-onnx> |
 | sherpa-onnx-sys | 2.0.4 | Apache-2.0 | <https://github.com/k2-fsa/sherpa-onnx> |
+| simd-adler32 | 0.3.10 | MIT | <https://github.com/mcountryman/simd-adler32> |
 | siphasher | 1.0.5 | MIT (offered: MIT OR Apache-2.0) | <https://github.com/jedisct1/rust-siphash> |
 | slab | 0.4.12 | MIT | <https://github.com/tokio-rs/slab> |
 | smallvec | 1.16.6 | MIT (offered: MIT OR Apache-2.0) | <https://github.com/smallvec/smallvec> |
@@ -290,6 +299,7 @@ The app downloads these when the user asks for them. They are not in the APK.
 | thiserror | 2.0.21 | MIT (offered: MIT OR Apache-2.0) | <https://github.com/dtolnay/thiserror> |
 | time | 0.3.55 | MIT (offered: MIT OR Apache-2.0) | <https://github.com/time-rs/time> |
 | time-core | 0.1.9 | MIT (offered: MIT OR Apache-2.0) | <https://github.com/time-rs/time> |
+| tinyasr | 0.1.0 | GPL-3.0-or-later | <https://github.com/dkaraush/tinyasr> |
 | tinystr | 0.8.5 | Unicode-3.0 | <https://github.com/unicode-org/icu4x> |
 | tokio | 1.54.2 | MIT | <https://github.com/tokio-rs/tokio> |
 | tokio-util | 0.7.20 | MIT | <https://github.com/tokio-rs/tokio> |

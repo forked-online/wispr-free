@@ -22,16 +22,20 @@ export const needsBatteryHelp = (status: SystemStatus): boolean => ["vivo", "iqo
 /** A little more than the model itself, so the phone isn't completely full afterwards. */
 export const spaceNeeded = (model: ModelView): number => model.sizeBytes * 1.1;
 
+/** TinyASR's files are zipped, so their size says too little: it took 177 MB on a laptop. */
+const TINYASR_MIN_BYTES = 180e6;
+
 export interface MemoryNeed {
   bytes: number;
-  /** False: the file size, a floor, since the weights are loaded into memory. */
+  /** False: a floor, normally the file size, since the weights are loaded into memory. */
   measured: boolean;
   /** Above the phone's free RAM. Unknown free RAM never warns. */
   warn: boolean;
 }
 
 export function memoryNeed(model: ModelView, availableBytes: number | null): MemoryNeed {
-  const bytes = model.peakBytes ?? model.sizeBytes;
+  const floor = model.engine === "tiny-asr" ? Math.max(model.sizeBytes, TINYASR_MIN_BYTES) : model.sizeBytes;
+  const bytes = model.peakBytes ?? floor;
   return { bytes, measured: model.peakBytes !== undefined, warn: availableBytes !== null && bytes > availableBytes };
 }
 
