@@ -277,6 +277,9 @@ impl ModelEntry {
     pub fn id(&self) -> &ModelId {
         &self.id
     }
+    pub(crate) fn with_id(self, id: ModelId) -> Self {
+        Self { id, ..self }
+    }
     pub fn tier(&self) -> Tier {
         self.tier
     }

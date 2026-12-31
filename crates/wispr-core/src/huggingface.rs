@@ -668,13 +668,16 @@ impl Source {
         )
     }
 
-    /// Whether `link` can only mean this model, as far as that shows before asking Hugging Face.
-    /// A link that names no pack never matches one: its folder may hold many.
-    fn is_target_of(&self, link: &Link) -> bool {
-        let whole_repo = link.dir.is_none() && link.file.is_none();
-        self.repo == format!("{}/{}", link.owner, link.repo).to_ascii_lowercase()
-            && self.pack.as_deref() == linked_pack(link)
-            && (whole_repo || self.dir == link.dir)
+    /// What a link to one TinyASR pack leads to. `None` for any other link: which model it means
+    /// shows only once the files of its revision are known.
+    fn of_link(link: &Link) -> Option<Self> {
+        linked_pack(link)?;
+        let file = link.file.as_deref()?;
+        let path = link
+            .dir
+            .as_deref()
+            .map_or_else(|| file.to_owned(), |dir| format!("{dir}/{file}"));
+        Some(Self::new(&link.owner, &link.repo, &path))
     }
 }
 
@@ -767,7 +770,6 @@ fn pack_languages(link: &Link) -> Vec<String> {
 
 /// The list entry for a detected model whose files all have their sha256.
 pub fn build_entry(
-    id: &ModelId,
     link: &Link,
     info: &RepoInfo,
     detected: &Detected,
@@ -797,7 +799,7 @@ pub fn build_entry(
         languages.push("und".to_owned());
     }
     let entry = serde_json::json!({
-        "id": id.as_str(),
+        "id": link_id(link)?.as_str(),
         "tier": "standard",
         "status": "testing",
         "name": link_name(link),
@@ -814,14 +816,30 @@ pub fn build_entry(
 /// Asks Hugging Face about `link` and builds the entry to download. Only when the user taps
 /// Check: HTTPS only, 15 s per request, API answers at most 1 MiB and never redirected.
 ///
-/// `installed` are the models on the phone. The ids of `reserved` are taken too: the models of
-/// the list, and those checked before.
-pub fn check(
-    link: &str,
+/// `installed` are the models on the phone. The answer takes a while, so `reserve` has to look
+/// again, and settle the id, before the entry is kept.
+pub fn check(link: &str, installed: &[ModelEntry]) -> Result<ModelEntry, Problem> {
+    check_at(HOST, false, link, installed)
+}
+
+/// `entry` with an id that no other model has. The caller holds the lock on the checked entries
+/// from reading them until the answer is one of them, so two checks never get one id.
+/// The ids of `reserved` are taken too: the models of the list, and those checked before.
+pub fn reserve(
+    entry: ModelEntry,
     installed: &[ModelEntry],
     reserved: &[ModelEntry],
 ) -> Result<ModelEntry, Problem> {
-    check_at(HOST, false, link, installed, reserved)
+    let source = Source::of_entry(&entry).ok_or(Problem::BadLink)?;
+    if installed
+        .iter()
+        .any(|entry| Source::of_entry(entry).as_ref() == Some(&source))
+    {
+        return Err(Problem::AlreadyAdded);
+    }
+    let known: Vec<&ModelEntry> = installed.iter().chain(reserved).collect();
+    let id = free_id(entry.id().clone(), &source, &known)?;
+    Ok(entry.with_id(id))
 }
 
 fn check_at(
@@ -829,11 +847,10 @@ fn check_at(
     allow_http: bool,
     link: &str,
     installed: &[ModelEntry],
-    reserved: &[ModelEntry],
 ) -> Result<ModelEntry, Problem> {
     let link = parse_link(link)?;
     let sources: Vec<Source> = installed.iter().filter_map(Source::of_entry).collect();
-    if sources.iter().any(|source| source.is_target_of(&link)) {
+    if Source::of_link(&link).is_some_and(|source| sources.contains(&source)) {
         return Err(Problem::AlreadyAdded);
     }
     let api_limit = u64::try_from(MAX_MANIFEST_BYTES).map_err(|_| Problem::TooLarge)?;
@@ -854,8 +871,6 @@ fn check_at(
     if sources.contains(&source) {
         return Err(Problem::AlreadyAdded);
     }
-    let known: Vec<&ModelEntry> = installed.iter().chain(reserved).collect();
-    let id = free_id(link_id(&link)?, &source, &known)?;
     // `resolve` answers with a same-host redirect to the file.
     let files = agent(allow_http, 5);
     for file in detected
@@ -873,7 +888,7 @@ fn check_at(
         let bytes = get(&files, &url, MAX_PREFETCH_BYTES)?;
         file.sha256 = Some(verify_prefetched(&bytes, file.size)?);
     }
-    build_entry(&id, &link, &info, &detected)
+    build_entry(&link, &info, &detected)
 }
 
 fn agent(allow_http: bool, max_redirects: u32) -> ureq::Agent {
@@ -1175,8 +1190,8 @@ mod tests {
             license: None,
             languages: vec!["en".into()],
         };
-        let entry =
-            built(&link("csukuangfj", WHISPER, "main", None), &info, &whisper).expect("entry");
+        let entry = build_entry(&link("csukuangfj", WHISPER, "main", None), &info, &whisper)
+            .expect("entry");
         assert!(matches!(entry.engine(), Engine::Whisper { .. }));
     }
 
@@ -1186,10 +1201,6 @@ mod tests {
             size: 10,
             sha256: Some("0".repeat(64)),
         }
-    }
-
-    fn built(link: &Link, info: &RepoInfo, detected: &Detected) -> Result<ModelEntry, Problem> {
-        build_entry(&link_id(link)?, link, info, detected)
     }
 
     /// The entry `check` would build, with a made-up sha256 for the files it would fetch.
@@ -1203,7 +1214,7 @@ mod tests {
             license: None,
             languages: Vec::new(),
         };
-        built(&link(owner, repo, "main", None), &info, &detected).expect("entry")
+        build_entry(&link(owner, repo, "main", None), &info, &detected).expect("entry")
     }
 
     #[test]
@@ -1346,7 +1357,10 @@ mod tests {
         let add = |file: &str| {
             let link = tinyasr_link(&format!("/blob/main/models/{file}"));
             let detected = detect_for_link(&link, &files).expect("pack");
-            (built(&link, &info, &detected).expect("entry"), detected)
+            (
+                build_entry(&link, &info, &detected).expect("entry"),
+                detected,
+            )
         };
         let (french, detected) = add("fr-de.tzf.gz");
         assert_eq!(
@@ -1434,7 +1448,7 @@ mod tests {
             let link = file_link("o", "r", "main", None, &name);
             let files = [small(&name), small("silero_vad.onnx")];
             let detected = detect_for_link(&link, &files).expect("pack");
-            built(&link, &info(card), &detected)
+            build_entry(&link, &info(card), &detected)
                 .expect("entry")
                 .languages()
                 .to_vec()
@@ -1459,7 +1473,7 @@ mod tests {
                 languages: Vec::new(),
             };
             let detected = detect_for_link(&link, &files).expect("pack");
-            built(&link, &info, &detected).expect("entry")
+            build_entry(&link, &info, &detected).expect("entry")
         };
         let (french, japanese) = (entry("fr-de"), entry("ja"));
         assert!(french.id().as_str().contains("-fr-de-"));
@@ -1501,7 +1515,7 @@ mod tests {
         }
     }
 
-    /// Hugging Face with these files in every repo, and `check_at` of a link into it.
+    /// Hugging Face with these files in every repo, and a check of a link into it.
     fn hub(
         paths: &[&str],
     ) -> impl Fn(&str, &[ModelEntry], &[ModelEntry]) -> Result<ModelEntry, Problem> {
@@ -1533,7 +1547,11 @@ mod tests {
         );
         move |link, installed, reserved| {
             let link = format!("https://huggingface.co/{link}");
-            check_at(&base, true, &link, installed, reserved)
+            reserve(
+                check_at(&base, true, &link, installed)?,
+                installed,
+                reserved,
+            )
         }
     }
 
@@ -1653,6 +1671,36 @@ mod tests {
     }
 
     #[test]
+    fn a_link_without_a_folder_is_judged_by_the_folder_it_leads_to() {
+        let folder = |dir: &str| hub(&[&format!("{dir}model.onnx"), &format!("{dir}tokens.txt")]);
+        for (old, new) in [("int8/", "fp16/"), ("", "fp16/"), ("int8/", "")] {
+            let installed = [folder(old)("one/voice", &[], &[]).expect("old")];
+            for link in ["one/voice", "one/voice/tree/v2"] {
+                let entry = folder(new)(link, &installed, &[]).expect(link);
+                assert_ne!(entry.id(), installed[0].id());
+                assert!(entry.files()[0]
+                    .url()
+                    .as_str()
+                    .ends_with(&format!("/{new}model.onnx")));
+                assert_eq!(
+                    folder(old)(link, &installed, &[]),
+                    Err(Problem::AlreadyAdded)
+                );
+            }
+        }
+    }
+
+    #[test]
+    fn a_folder_that_now_holds_another_kind_of_model_is_not_already_added() {
+        let installed =
+            [hub(&["a/model.onnx", "a/tokens.txt"])("one/voice", &[], &[]).expect("old")];
+        let entry =
+            hub(&["a/ja.tzf.gz", "a/silero_vad.onnx.gz"])("one/voice/tree/v2/a", &installed, &[])
+                .expect("a pack");
+        assert_ne!(entry.id(), installed[0].id());
+    }
+
+    #[test]
     fn a_free_id_fits_the_limit_and_skips_every_taken_one() {
         let detected = detect(HI, &tree(HI), None).expect("ctc");
         let long = "x".repeat(80);
@@ -1677,7 +1725,8 @@ mod tests {
             for file in &mut detected.files {
                 file.sha256.get_or_insert_with(|| "1".repeat(64));
             }
-            known.push(build_entry(&free, &other, &info, &detected).expect("entry"));
+            let entry = build_entry(&other, &info, &detected).expect("entry");
+            known.push(entry.with_id(free));
         }
     }
 
@@ -1789,7 +1838,8 @@ mod tests {
         for file in &mut detected.files {
             file.sha256.get_or_insert_with(|| "1".repeat(64));
         }
-        let entry = built(&link("daxpatel235", HI, "main", None), &info, &detected).expect("entry");
+        let entry =
+            build_entry(&link("daxpatel235", HI, "main", None), &info, &detected).expect("entry");
         assert_eq!(
             entry.id().as_str(),
             "hf-sherpa-onnx-indicconformer-hi-ctc-int8"
@@ -1820,11 +1870,11 @@ mod tests {
             license: Some("mit".into()),
             languages: vec!["hi".into()],
         };
-        let entry =
-            built(&link("o", &"x".repeat(50), "main", None), &long, &detected).expect("entry");
+        let entry = build_entry(&link("o", &"x".repeat(50), "main", None), &long, &detected)
+            .expect("entry");
         assert_eq!(entry.name().map(|n| n.chars().count()), Some(40));
         // Cut at 40 characters, a name never ends on a separator.
-        let cut = built(
+        let cut = build_entry(
             &link(
                 "o",
                 &format!("{}-{}", "a".repeat(39), "b".repeat(5)),
@@ -1928,7 +1978,7 @@ mod tests {
             (resolve, "HTTP/1.1 307 Temporary Redirect\r\nLocation: /cache/tokens.txt\r\nContent-Length: 0\r\nConnection: close\r\n\r\n".into(), Vec::new()),
             ok("/cache/tokens.txt", tokens.clone()),
         ]);
-        let entry = check_at(&base, true, LINK, &[], &[]).expect("entry");
+        let entry = check_at(&base, true, LINK, &[]).expect("entry");
         assert_eq!(
             entry.id().as_str(),
             "hf-sherpa-onnx-indicconformer-hi-ctc-int8"
@@ -1954,7 +2004,7 @@ mod tests {
     fn refuses_private_gated_missing_oversized_and_redirected_answers() {
         let revision =
             |body: String| serve(vec![ok(&format!("{API}/revision/main"), body.into_bytes())]);
-        let check = |base: String| check_at(&base, true, LINK, &[], &[]);
+        let check = |base: String| check_at(&base, true, LINK, &[]);
         assert_eq!(
             check(revision(format!(
                 "{{\"sha\":\"{HI_SHA}\",\"private\":true}}"
@@ -1985,7 +2035,7 @@ mod tests {
         )]);
         assert!(matches!(check(redirect), Err(Problem::BadResponse(_))));
         assert!(matches!(
-            check_at(&serve(Vec::new()), false, LINK, &[], &[]),
+            check_at(&serve(Vec::new()), false, LINK, &[]),
             Err(Problem::Offline(_))
         ));
         let closed = TcpListener::bind("127.0.0.1:0").expect("listener");
@@ -1995,18 +2045,19 @@ mod tests {
     }
 
     #[test]
-    fn an_installed_model_is_refused_before_any_network() {
-        let detected = detect(HI, &tree(HI), None).expect("ctc");
-        let installed = [entry_for("daxpatel235", HI, &detected)];
+    fn an_installed_pack_is_refused_before_any_network() {
+        const JA: &str = "https://huggingface.co/one/voice/blob/main/ja.tzf";
+        let pack = hub(&["ja.tzf.gz", "silero_vad.onnx.gz"]);
+        let installed = [pack("one/voice/blob/main/ja.tzf.gz", &[], &[]).expect("pack")];
         let closed = TcpListener::bind("127.0.0.1:0").expect("listener");
         let offline = format!("http://{}", closed.local_addr().expect("address"));
         drop(closed);
         assert_eq!(
-            check_at(&offline, true, LINK, &installed, &[]),
+            check_at(&offline, true, JA, &installed),
             Err(Problem::AlreadyAdded)
         );
         assert_eq!(
-            check_at(&offline, true, "bad link", &installed, &[]),
+            check_at(&offline, true, "bad link", &installed),
             Err(Problem::BadLink)
         );
     }

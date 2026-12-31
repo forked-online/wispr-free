@@ -489,22 +489,29 @@ fn check_hf_model_at(
     manifest: &ModelManifest,
     pending: &Mutex<HashMap<ModelId, ModelEntry>>,
     link: &str,
-    check: impl FnOnce(&str, &[ModelEntry], &[ModelEntry]) -> Result<ModelEntry, Problem>,
+    check: impl FnOnce(&str, &[ModelEntry]) -> Result<ModelEntry, Problem>,
 ) -> CoreResult<HfCheck> {
     let store = ModelStore::new(root);
-    // A checked model may still be downloading, so its id is taken too. Read before the installed
-    // ones: a download that ends in between is then in both, not in neither.
-    let mut reserved = manifest.models().to_vec();
-    reserved.extend(lock(pending).values().cloned());
-    let installed: Vec<ModelEntry> = store
-        .installed(manifest)
-        .iter()
-        .filter_map(|id| store.entry(manifest, id))
-        .collect();
-    match check(link, &installed, &reserved) {
+    let installed = || -> Vec<ModelEntry> {
+        let ids = store.installed(manifest);
+        ids.iter()
+            .filter_map(|id| store.entry(manifest, id))
+            .collect()
+    };
+    // Not under the lock: this asks the network, and other checks and downloads go on.
+    let checked = check(link, &installed());
+    let mut pending = lock(pending);
+    let reserved = checked.and_then(|entry| {
+        // Read again, because a check or download may have ended meanwhile. A download leaves
+        // `pending` only once it is installed, so under the lock no model is missed.
+        let mut reserved = manifest.models().to_vec();
+        reserved.extend(pending.values().cloned());
+        huggingface::reserve(entry, &installed(), &reserved)
+    });
+    match reserved {
         Ok(entry) => {
             let preview = Box::new(hf_preview(&entry)?);
-            lock(pending).insert(entry.id().clone(), entry);
+            pending.insert(entry.id().clone(), entry);
             Ok(HfCheck::Ready { preview })
         }
         Err(problem) => {
@@ -1618,6 +1625,97 @@ mod tests {
         }).to_string()).expect("user entry")
     }
 
+    /// `hf_entry` from another owner's repo of the same name, so with the same id.
+    fn other_hf_entry() -> ModelEntry {
+        let json = hf_entry(b"data").to_json().expect("json");
+        ModelEntry::parse(&json.replace("o/user-model", "p/user-model")).expect("other entry")
+    }
+
+    fn preview_id(checked: &HfCheck) -> String {
+        let json = serde_json::to_value(checked).expect("json");
+        json["preview"]["model"]["id"]
+            .as_str()
+            .expect("a preview")
+            .to_owned()
+    }
+
+    #[test]
+    fn two_overlapping_checks_never_get_one_id() {
+        let root = tempfile::tempdir().expect("temp dir");
+        let manifest = small_manifest();
+        let pending = Mutex::new(HashMap::new());
+        let mut fast = None;
+        // The slow check has started when the fast one runs from start to end.
+        let slow = check_hf_model_at(root.path(), &manifest, &pending, "o/user-model", |_, _| {
+            fast = Some(
+                check_hf_model_at(root.path(), &manifest, &pending, "p/user-model", |_, _| {
+                    Ok(other_hf_entry())
+                })
+                .expect("fast check"),
+            );
+            Ok(hf_entry(b"data"))
+        })
+        .expect("slow check");
+        let fast = preview_id(&fast.expect("fast check"));
+        let slow = preview_id(&slow);
+        assert_eq!(lock(&pending).len(), 2, "neither overwrote the other");
+        for (id, owner) in [(fast, "p"), (slow, "o")] {
+            let entry = requested_entry(&manifest, &pending, &id).expect("pending entry");
+            assert_eq!(entry.id().as_str(), id);
+            let repo = format!("https://huggingface.co/{owner}/user-model/");
+            assert!(entry.files()[0].url().as_str().starts_with(&repo), "{id}");
+        }
+    }
+
+    #[test]
+    fn overlapping_checks_of_one_model_keep_one_entry() {
+        let root = tempfile::tempdir().expect("temp dir");
+        let manifest = small_manifest();
+        let pending = Mutex::new(HashMap::new());
+        let slow = check_hf_model_at(root.path(), &manifest, &pending, "x", |_, _| {
+            check_hf_model_at(root.path(), &manifest, &pending, "x", |_, _| {
+                Ok(hf_entry(b"data"))
+            })
+            .expect("fast check");
+            Ok(hf_entry(b"data"))
+        })
+        .expect("slow check");
+        assert_eq!(preview_id(&slow), "hf-user-model");
+        assert_eq!(lock(&pending).len(), 1);
+    }
+
+    #[test]
+    fn a_model_installed_while_it_is_checked_again_is_already_added() {
+        let root = tempfile::tempdir().expect("temp dir");
+        let manifest = small_manifest();
+        let pending = Mutex::new(HashMap::new());
+        let store = ModelStore::new(root.path());
+        let entry = hf_entry(b"data");
+        let checked = check_hf_model_at(root.path(), &manifest, &pending, "x", |_, _| {
+            download_entry_and_activate(
+                &store,
+                &manifest,
+                &pending,
+                &entry,
+                |entry, models_dir| {
+                    download::download_with_opener(
+                        entry,
+                        models_dir,
+                        &mut |_, _| {},
+                        &|| false,
+                        |_| Ok((Box::new(&b"data"[..]) as Box<dyn std::io::Read>, Some(4))),
+                    )
+                },
+            )
+            .expect("download");
+            Ok(hf_entry(b"data"))
+        })
+        .expect("check");
+        let json = serde_json::to_value(&checked).expect("json");
+        assert_eq!(json["problem"], "alreadyAdded");
+        assert!(lock(&pending).is_empty());
+    }
+
     #[test]
     fn a_checked_model_downloads_through_the_download_path_and_is_a_user_model() {
         let root = tempfile::tempdir().expect("temp dir");
@@ -1628,10 +1726,9 @@ mod tests {
             &manifest,
             &pending,
             "o/user-model",
-            |link, installed, reserved| {
+            |link, installed| {
                 assert_eq!(link, "o/user-model");
                 assert_eq!(installed, []);
-                assert_eq!(reserved, manifest.models());
                 Ok(hf_entry(b"data"))
             },
         )
@@ -1650,11 +1747,6 @@ mod tests {
         );
 
         let entry = requested_entry(&manifest, &pending, "hf-user-model").expect("pending entry");
-        check_hf_model_at(root.path(), &manifest, &pending, "x", |_, _, reserved| {
-            assert!(reserved.contains(&entry), "checked, not downloaded yet");
-            Err(Problem::NoEngine)
-        })
-        .expect("check");
         let store = ModelStore::new(root.path());
         download_entry_and_activate(&store, &manifest, &pending, &entry, |entry, models_dir| {
             download::download_with_opener(entry, models_dir, &mut |_, _| {}, &|| false, |_| {
@@ -1695,7 +1787,7 @@ mod tests {
             &manifest,
             &state.pending,
             "o/user-model",
-            |_, installed, _| {
+            |_, installed| {
                 assert!(installed.contains(&entry));
                 Err(Problem::AlreadyAdded)
             },
@@ -1712,7 +1804,7 @@ mod tests {
         let root = tempfile::tempdir().expect("temp dir");
         let manifest = small_manifest();
         let pending = Mutex::new(HashMap::new());
-        let refused = check_hf_model_at(root.path(), &manifest, &pending, "x", |_, _, _| {
+        let refused = check_hf_model_at(root.path(), &manifest, &pending, "x", |_, _| {
             Err(Problem::MoonshineV1)
         })
         .expect("check");
